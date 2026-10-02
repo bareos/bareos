@@ -155,13 +155,13 @@ if(BUILD_TESTING AND TARGET webui-proxy-objects)
     test_proxy_config.cc
     test_proxy_log.cc
     test_proxy_session.cc
-    test_ws_codec.cc
     $<TARGET_OBJECTS:webui-proxy-objects>
   )
   target_link_libraries(
     test_webui_proxy
-    PRIVATE Bareos::Lib OpenSSL::SSL OpenSSL::Crypto Jansson::Jansson
-            GTest::gtest GTest::gtest_main Threads::Threads
+    PRIVATE Bareos::Lib Bareos::HttpProtocol Bareos::WebSocket OpenSSL::SSL
+            OpenSSL::Crypto Jansson::Jansson GTest::gtest GTest::gtest_main
+            Threads::Threads
   )
   target_compile_definitions(
     test_webui_proxy

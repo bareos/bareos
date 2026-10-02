@@ -25,13 +25,13 @@ find_package(Jansson REQUIRED)
 add_library(webui-proxy-objects OBJECT)
 target_sources(
   webui-proxy-objects
-  PRIVATE bareos_base64.cc http_protocol.cc director_connection.cc
-          proxy_config.cc proxy_auth_session.cc proxy_log.cc proxy_session.cc
-          ws_codec.cc
+  PRIVATE bareos_base64.cc director_connection.cc proxy_config.cc
+          proxy_auth_session.cc proxy_log.cc proxy_session.cc
 )
 target_link_libraries(
-  webui-proxy-objects PRIVATE Bareos::Lib OpenSSL::SSL OpenSSL::Crypto
-                              Jansson::Jansson Threads::Threads
+  webui-proxy-objects
+  PRIVATE Bareos::Lib Bareos::HttpProtocol Bareos::WebSocket OpenSSL::SSL
+          OpenSSL::Crypto Jansson::Jansson Threads::Threads
 )
 
 add_executable(
@@ -46,8 +46,9 @@ target_compile_definitions(
 )
 
 target_link_libraries(
-  bareos-webui-proxy PRIVATE Bareos::Lib OpenSSL::SSL OpenSSL::Crypto
-                             Jansson::Jansson Threads::Threads CLI11::CLI11
+  bareos-webui-proxy
+  PRIVATE Bareos::Lib OpenSSL::SSL OpenSSL::Crypto Jansson::Jansson
+          Threads::Threads CLI11::CLI11 Bareos::HttpProtocol Bareos::WebSocket
 )
 
 configure_file(
@@ -80,7 +81,7 @@ if(BUILD_TESTING)
   )
   target_link_libraries(
     bareos-webui-proxy-startup
-    PRIVATE Bareos::Lib OpenSSL::SSL OpenSSL::Crypto Jansson::Jansson
-            Threads::Threads CLI11::CLI11
+    PRIVATE Bareos::Lib Bareos::HttpProtocol Bareos::WebSocket OpenSSL::SSL
+            OpenSSL::Crypto Jansson::Jansson Threads::Threads CLI11::CLI11
   )
 endif()
