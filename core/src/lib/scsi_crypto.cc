@@ -36,6 +36,8 @@ static void IndentStatusMsg(POOLMEM*& status, const char* msg, int indent);
 
 #ifdef HAVE_LOWLEVEL_SCSI_INTERFACE
 
+#  include <openssl/crypto.h>
+
 /*
  * Clear an encryption key used by a tape drive
  * using a lowlevel SCSI interface.
@@ -71,8 +73,11 @@ bool SetScsiEncryptionKey(int fd, const char* device_name, char* encryption_key)
   auto cdb
       = BuildScsiSecurityCdb(SCSI_SPOUT_OPCODE, SPOUT_SET_DATA_ENCRYPTION_PAGE,
                              static_cast<uint32_t>(page.size()));
-  return send_scsi_cmd_page(fd, device_name, &cdb, sizeof(cdb), page.data(),
-                            static_cast<unsigned int>(page.size()));
+  const bool ok
+      = send_scsi_cmd_page(fd, device_name, &cdb, sizeof(cdb), page.data(),
+                           static_cast<unsigned int>(page.size()));
+  OPENSSL_cleanse(page.data(), page.size());
+  return ok;
 }
 
 /*
