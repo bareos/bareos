@@ -25,8 +25,10 @@
 #ifndef BAREOS_LIB_SCSI_CRYPTO_H_
 #define BAREOS_LIB_SCSI_CRYPTO_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 /* clang-format off */
 
@@ -369,6 +371,57 @@ constexpr SPP_SCSI_CDB BuildScsiSecurityCdb(uint8_t opcode,
       = static_cast<uint8_t>((transfer_length >> 8) & 0xff);
   cdb.allocation_length[3] = static_cast<uint8_t>(transfer_length & 0xff);
   return cdb;
+}
+
+constexpr std::array<uint8_t, kSppPageSdeHeaderLength>
+BuildDataEncryptionPageHeader(uint16_t payload_length,
+                              uint8_t encryption_mode,
+                              uint8_t decryption_mode,
+                              uint8_t algorithm_index,
+                              uint16_t key_length) noexcept
+{
+  std::array<uint8_t, kSppPageSdeHeaderLength> header{};
+  header[0]
+      = static_cast<uint8_t>((SPOUT_SET_DATA_ENCRYPTION_PAGE >> 8) & 0xff);
+  header[1] = static_cast<uint8_t>(SPOUT_SET_DATA_ENCRYPTION_PAGE & 0xff);
+  header[2] = static_cast<uint8_t>((payload_length >> 8) & 0xff);
+  header[3] = static_cast<uint8_t>(payload_length & 0xff);
+  header[4] = static_cast<uint8_t>((SPP_NEXUS_SC_ALL_I_T_NEXUS & 0x07) << 5);
+  header[5] = static_cast<uint8_t>((SPP_CEEM_NO_ENCR_CHECK & 0x03) << 6);
+  header[6] = encryption_mode;
+  header[7] = decryption_mode;
+  header[8] = algorithm_index;
+  header[9] = SPP_KAD_KEY_FORMAT_NORMAL;
+  // header[10..17] remain 0 (kadFormat = 0, reserved = 0).
+  header[18] = static_cast<uint8_t>((key_length >> 8) & 0xff);
+  header[19] = static_cast<uint8_t>(key_length & 0xff);
+  return header;
+}
+
+constexpr std::array<uint8_t, kSppPageSdeHeaderLength>
+BuildClearDataEncryptionPage(uint8_t algorithm_index = 0x01) noexcept
+{
+  return BuildDataEncryptionPageHeader(
+      kSppPageSdeHeaderLength - 4, SPP_ENCR_MODE_DISABLE, SPP_DECR_MODE_DISABLE,
+      algorithm_index, 0);
+}
+
+constexpr std::array<uint8_t, kSppPageSdeHeaderLength + SPP_KEY_LENGTH>
+BuildSetDataEncryptionPage(std::string_view key,
+                           uint8_t algorithm_index = 0x01) noexcept
+{
+  std::array<uint8_t, kSppPageSdeHeaderLength + SPP_KEY_LENGTH> page{};
+  const auto header = BuildDataEncryptionPageHeader(
+      kSppPageSdeHeaderLength + SPP_KEY_LENGTH - 4, SPP_ENCR_MODE_ENCRYPT,
+      SPP_DECR_MODE_MIXED, algorithm_index, SPP_KEY_LENGTH);
+  for (std::size_t i = 0; i < header.size(); ++i) { page[i] = header[i]; }
+  // Preserve bstrncpy(..., SPP_KEY_LENGTH) framing: copy at most
+  // SPP_KEY_LENGTH - 1 bytes before NUL and leave byte 31 as 0x00.
+  for (std::size_t i = 0; i + 1 < SPP_KEY_LENGTH && i < key.size(); ++i) {
+    if (key[i] == '\0') { break; }
+    page[kSppPageSdeHeaderLength + i] = static_cast<uint8_t>(key[i]);
+  }
+  return page;
 }
 
 bool ClearScsiEncryptionKey(int fd, const char* device);
