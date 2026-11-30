@@ -42,7 +42,6 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -146,10 +145,7 @@ class SeleniumVueTest(unittest.TestCase):
         """Login and verify the dashboard is shown."""
         self.login()
         self.wait_for(By.XPATH, '//*[normalize-space(.)="Running Jobs"]')
-        self.assertIn(
-            "Most recent job status per job name",
-            self.driver.page_source,
-        )
+        self.wait_for(By.XPATH, '//*[normalize-space(.)="Recent Jobs"]')
 
     def test_login_error_for_wrong_password(self):
         """Wrong credentials must show a login error."""
@@ -191,7 +187,7 @@ class SeleniumVueTest(unittest.TestCase):
         self.by_testid("nav-restore").click()
         self.wait_for_url("#/restore")
         self.wait_for(
-            By.CSS_SELECTOR, '[data-testid="restore-source-client"]', timeout=20
+            By.XPATH, '//*[@data-testid="restore-source-client"]/ancestor::label[1]'
         )
 
 

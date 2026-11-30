@@ -508,6 +508,7 @@ async function doRerun() {
           jobsJob: typeof route.query.jobsJob === 'string' ? route.query.jobsJob : '',
           jobsClient: typeof route.query.jobsClient === 'string' ? route.query.jobsClient : '',
           jobsSearch: typeof route.query.jobsSearch === 'string' ? route.query.jobsSearch : '',
+          jobsDays: route.query.jobsDays,
           clientName: clientOrigin.value?.name,
           clientDirector: clientOrigin.value?.director,
           clientsTab: clientOrigin.value?.clientsTab,

@@ -40,6 +40,45 @@ import bareos_unittest
 
 
 class PythonBareosAclTest(bareos_unittest.Json):
+    def test_catalog_status_without_authorized_catalog(self):
+        username = self.get_operator_username()
+        admin = bareos.bsock.DirectorConsoleJson(
+            address=self.director_address,
+            port=self.director_port,
+            name=username,
+            password=self.get_operator_password(username),
+            **self.director_extra_options,
+        )
+        name = "catalog-status-denied"
+        self.configure_add(
+            admin,
+            "consoles",
+            name,
+            f"console={name} password=secret profile=operator "
+            "catalogacl=!MyCatalog tlsenable=no tlsrequire=no",
+        )
+        for api in (False, True):
+            with self.subTest(api=api):
+                console = bareos.bsock.DirectorConsole(
+                    address=self.director_address,
+                    port=self.director_port,
+                    name=name,
+                    password=bareos.bsock.Password("secret"),
+                    **self.director_extra_options,
+                )
+                console.call("gui on")
+                if api:
+                    console.call(".api 2")
+                for command in ("status catalog catalog=MyCatalog", "status catalog"):
+                    with self.subTest(command=command):
+                        result = console.call(command).decode("utf-8")
+                        if api:
+                            self.assertRegex(result, r'"status"\s*:\s*"unavailable"')
+                        else:
+                            self.assertIn("Status: unavailable", result)
+                        self.assertIn("Failed to open catalog database", result)
+                self.assertIn("bareos", console.call("version").decode("utf-8").lower())
+
     def test_restore_with_client_acl(self):
         """
         Check if the restore command honors the client ACL.
@@ -62,7 +101,7 @@ class PythonBareosAclTest(bareos_unittest.Json):
             port=self.director_port,
             name=username,
             password=password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         jobIdBareosFdFull = self.get_backup_jobid(
@@ -81,7 +120,7 @@ class PythonBareosAclTest(bareos_unittest.Json):
             port=self.director_port,
             name=console_bareos_fd_username,
             password=bareos_password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         result = console_bareos_fd.call("restore")
@@ -192,7 +231,7 @@ class PythonBareosAclTest(bareos_unittest.Json):
             port=self.director_port,
             name=username,
             password=password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         jobIdFull = self.get_backup_jobid(director_root, "backup-bareos-fd", "Full")
@@ -240,7 +279,7 @@ class PythonBareosAclTest(bareos_unittest.Json):
             port=self.director_port,
             name="poolfull",
             password=bareos_password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         # 'list media all' returns an error,
@@ -307,7 +346,7 @@ class PythonBareosAclTest(bareos_unittest.Json):
             port=self.director_port,
             name=username,
             password=password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         jobid1 = self.get_backup_jobid(
@@ -340,7 +379,7 @@ class PythonBareosAclTest(bareos_unittest.Json):
             port=self.director_port,
             name=console_username,
             password=bareos_password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         #
@@ -359,7 +398,7 @@ class PythonBareosAclTest(bareos_unittest.Json):
             port=self.director_port,
             name=username,
             password=password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         result = director_root.call("status subscription all")
@@ -389,7 +428,7 @@ class PythonBareosAclTest(bareos_unittest.Json):
             port=self.director_port,
             name=username,
             password=password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         # verify that the command ".consoles" is not allowed.
@@ -442,7 +481,7 @@ class PythonBareosAclTest(bareos_unittest.Json):
             port=self.director_port,
             name=username,
             password=password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         # retrieve or create a jobid of a valid backup job

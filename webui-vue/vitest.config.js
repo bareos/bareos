@@ -20,8 +20,11 @@
  */
 
 import { defineConfig } from 'vitest/config'
+import vue from '@vitejs/plugin-vue'
+import { transformAssetUrls } from '@quasar/vite-plugin'
 
 export default defineConfig({
+  plugins: [vue({ template: { transformAssetUrls } })],
   test: {
     environment: 'jsdom',
     include: ['tests/unit/**/*.spec.js'],

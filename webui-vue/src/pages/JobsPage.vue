@@ -116,7 +116,10 @@
           </q-card-section>
           <q-card-section class="q-pa-none">
             <q-banner v-if="error" dense class="bg-negative text-white">{{ error }}</q-banner>
-            <div v-if="search || jobFilter || clientFilter || (statusFilters?.length ?? 0) || (levelFilters?.length ?? 0) || (typeFilters?.length ?? 0)" class="q-px-md q-pt-sm">
+            <div v-if="daysFilter || search || jobFilter || clientFilter || (statusFilters?.length ?? 0) || (levelFilters?.length ?? 0) || (typeFilters?.length ?? 0)" class="q-px-md q-pt-sm">
+              <q-chip v-if="daysFilter" removable color="primary" text-color="white" @remove="clearDaysFilter">
+                {{ t('Jobs Past 24 h') }}
+              </q-chip>
               <q-chip
                 v-if="search"
                 removable
@@ -673,6 +676,7 @@ import {
 import { directorCollection, normaliseJob } from '../composables/useDirectorFetch.js'
 import { createDirectorCommandClient } from '../composables/directorAggregate.js'
 import {
+  createJobsSnapshotCache,
   fetchAggregatedJobsPage,
   sortJobsByPagination,
   usesDefaultJobsSorting,
@@ -915,11 +919,22 @@ const jobs       = ref([])
 const totalJobs  = ref(0)
 const loading    = ref(false)
 const error      = ref(null)
+const daysFilter = computed(() => route.query.days === '1' ? '1' : '')
+const jobsSnapshotCache = createJobsSnapshotCache()
+let latestPageRequest = 0
+
+function clearDaysFilter() {
+  const query = { ...route.query }
+  delete query.days
+  router.replace({ path: route.path, query })
+}
+
 async function fetchPage() {
+  const requestId = ++latestPageRequest
   loading.value = true
   error.value   = null
   directorErrors.value = []
-  const currentPagination = pagination.value
+  const currentPagination = { ...pagination.value }
   const { page, rowsPerPage } = currentPagination
   const offset = (page - 1) * rowsPerPage
   const encodedStatusFilters = encodeJobsStatusFilters(statusFilters.value)
@@ -928,30 +943,49 @@ async function fetchPage() {
   const fetchAllJobs = rowsPerPage === 0 || !useDefaultSorting || normalizedSearchTerm !== ''
   try {
     if (activeDirectors.value.length === 0) {
+      jobsSnapshotCache.invalidate()
       jobs.value = []
       totalJobs.value = 0
       pagination.value = { ...pagination.value, rowsNumber: 0 }
       return
     }
 
-    if (activeDirectors.value.length > 1) {
+    if (!daysFilter.value) jobsSnapshotCache.invalidate()
+    if (activeDirectors.value.length > 1 || daysFilter.value) {
       const credentials = auth.getCredentials()
       if (!credentials?.password) {
         throw new Error(t('Not logged in.'))
       }
 
-        const result = await fetchAggregatedJobsPage(
+      const directors = [...activeDirectors.value]
+      const status = resolveJobsStatusFilters({ status: statusFilters.value })
+      const level = resolveJobsLevelFilters({ level: levelFilters.value })
+      const type = resolveJobsTypeFilters({ type: typeFilters.value })
+      const job = jobFilter.value
+      const client = clientFilter.value
+      const days = daysFilter.value
+      const fetchJobs = page => fetchAggregatedJobsPage(
           credentials,
-          activeDirectors.value,
-          pagination.value,
-          statusFilters.value,
-          levelFilters.value,
-          typeFilters.value,
-          jobFilter.value,
-          clientFilter.value,
+          directors,
+          page,
+          status,
+          level,
+          type,
+          job,
+          client,
           normalizedSearchTerm,
+          days,
         )
-      jobs.value = result.jobs
+      const result = days
+        ? await jobsSnapshotCache.load(
+          JSON.stringify([credentials.username, directors, status, level, type, job, client, normalizedSearchTerm]),
+          () => fetchJobs({ ...currentPagination, page: 1, rowsPerPage: 0 })
+        )
+        : await fetchJobs(currentPagination)
+      if (requestId !== latestPageRequest) return
+      jobs.value = days
+        ? paginateJobs(sortJobsByPagination(result.jobs, currentPagination), currentPagination)
+        : result.jobs
       directorErrors.value = result.directorErrors
       totalJobs.value = result.totalJobs
       pagination.value = { ...pagination.value, rowsNumber: result.totalJobs }
@@ -960,6 +994,7 @@ async function fetchPage() {
 
     const currentDirector = activeDirectors.value[0]
     await ensureSingleScopeDirector()
+    if (requestId !== latestPageRequest) return
     if (!encodedStatusFilters.includes(',')) {
       const countResult = await director.call(buildListJobsCountCommand({
         statusFilter: encodedStatusFilters,
@@ -967,7 +1002,9 @@ async function fetchPage() {
         typeFilter: typeFilters.value,
         jobFilter: jobFilter.value,
         clientFilter: clientFilter.value,
+        days: daysFilter.value,
       }))
+      if (requestId !== latestPageRequest) return
       const count = Number(directorCollection(countResult?.jobs)[0]?.count ?? 0)
       if (count === 0) {
         jobs.value = []
@@ -987,8 +1024,10 @@ async function fetchPage() {
           typeFilter: typeFilters.value,
           jobFilter: jobFilter.value,
           clientFilter: clientFilter.value,
+          days: daysFilter.value,
         })
       )
+      if (requestId !== latestPageRequest) return
       const fetchedJobs = directorCollection(pageResult?.jobs).map((job) => {
         const normalized = normaliseJob(job)
         return {
@@ -1007,6 +1046,7 @@ async function fetchPage() {
       const runningJobIds = visibleJobs.filter(job => isRunning(job.status)).map(job => job.id)
       if (runningJobIds.length > 0) {
         const runtimeStatus = await Promise.allSettled([director.call('status director')])
+        if (requestId !== latestPageRequest) return
         jobs.value = runtimeStatus[0].status === 'fulfilled'
           ? overlayRuntimeStatuses(visibleJobs, runtimeStatus[0].value?.running)
           : visibleJobs
@@ -1027,8 +1067,10 @@ async function fetchPage() {
         typeFilter: typeFilters.value,
         jobFilter: jobFilter.value,
         clientFilter: clientFilter.value,
+        days: daysFilter.value,
       }))
     )))
+    if (requestId !== latestPageRequest) return
     const pageResults = await Promise.allSettled(filters.map((status, index) => {
       if (useDefaultSorting && !fetchAllJobs) {
         return director.call(
@@ -1040,6 +1082,7 @@ async function fetchPage() {
             typeFilter: typeFilters.value,
             jobFilter: jobFilter.value,
             clientFilter: clientFilter.value,
+            days: daysFilter.value,
           })
         )
       }
@@ -1059,6 +1102,7 @@ async function fetchPage() {
           typeFilter: typeFilters.value,
           jobFilter: jobFilter.value,
           clientFilter: clientFilter.value,
+          days: daysFilter.value,
         }))
       }
 
@@ -1071,9 +1115,11 @@ async function fetchPage() {
           typeFilter: typeFilters.value,
           jobFilter: jobFilter.value,
           clientFilter: clientFilter.value,
+          days: daysFilter.value,
         })
       )
     }))
+    if (requestId !== latestPageRequest) return
     const rejectedPageResult = pageResults.find(result => result.status === 'rejected')
     if (rejectedPageResult?.status === 'rejected') {
       throw rejectedPageResult.reason
@@ -1095,6 +1141,7 @@ async function fetchPage() {
     const runningJobIds = visibleJobs.filter(job => isRunning(job.status)).map(job => job.id)
     if (runningJobIds.length > 0) {
       const runtimeStatus = await Promise.allSettled([director.call('status director')])
+      if (requestId !== latestPageRequest) return
       jobs.value = runtimeStatus[0].status === 'fulfilled'
         ? overlayRuntimeStatuses(visibleJobs, runtimeStatus[0].value?.running)
         : visibleJobs
@@ -1112,9 +1159,9 @@ async function fetchPage() {
     totalJobs.value = filteredCount
     pagination.value = { ...pagination.value, rowsNumber: filteredCount }
   } catch (e) {
-    error.value = e.message
+    if (requestId === latestPageRequest) error.value = e.message
   } finally {
-    loading.value = false
+    if (requestId === latestPageRequest) loading.value = false
   }
 }
 
@@ -1126,7 +1173,10 @@ function numberOfJobsFromResult(result) {
   return directorCollection(result.value?.jobs).length
 }
 
-function refresh() { fetchPage() }
+function refresh() {
+  jobsSnapshotCache.invalidate()
+  fetchPage()
+}
 
 function onRequest(props) {
   pagination.value = { ...pagination.value, ...props.pagination }
@@ -1433,6 +1483,7 @@ async function openJobDetails(job) {
       jobsJob: jobFilter.value,
       jobsClient: clientFilter.value,
       jobsSearch: search.value,
+      jobsDays: daysFilter.value,
     }),
   })
 }
@@ -1822,6 +1873,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  latestPageRequest += 1
+  jobsSnapshotCache.invalidate()
   jobFilterOptions.value = []
   clientFilterOptions.value = []
   stopAutoRefresh()
@@ -1829,6 +1882,7 @@ onUnmounted(() => {
 
 watch(() => director.isConnected, (connected) => {
   if (connected) {
+    jobsSnapshotCache.invalidate()
     loadFilterOptions()
     fetchPage()
     if (isSingleDirectorScope.value || tab.value === 'actions') {
@@ -1846,6 +1900,11 @@ watch(() => route.query.status, (value) => {
   if (!jobsStatusFiltersEqual(statusFilters.value, next)) {
     statusFilters.value = next
   }
+})
+
+watch(daysFilter, () => {
+  pagination.value = { ...pagination.value, page: 1 }
+  fetchPage()
 })
 
 watch(() => route.query.level, (value) => {

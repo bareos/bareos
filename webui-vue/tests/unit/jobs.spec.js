@@ -74,6 +74,17 @@ import {
 } from '../../src/utils/jobs.js'
 
 describe('jobs filter helpers', () => {
+  it('limits dashboard drilldowns to the past day in list and count commands', () => {
+    expect(buildListJobsCommand({ limit: 10, days: '1', statusFilter: 'E' }))
+      .toBe('llist jobs reverse limit=10 offset=0 jobstatus=E days=1')
+    expect(buildListJobsCountCommand({ days: '1', statusFilter: 'E' }))
+      .toBe('list jobs count jobstatus=E days=1')
+    expect(buildListJobsCommand({ limit: 10, days: '1 extra' }))
+      .toBe('llist jobs reverse limit=10 offset=0')
+    const detailsQuery = buildJobDetailsQuery({ jobsDays: '1' })
+    expect(resolveJobsListQuery(detailsQuery).days).toBe('1')
+  })
+
   it('accepts supported job status filters only', () => {
     expect(normaliseJobStatusFilter('T')).toBe('T')
     expect(normaliseJobStatusFilter('R')).toBe('R')

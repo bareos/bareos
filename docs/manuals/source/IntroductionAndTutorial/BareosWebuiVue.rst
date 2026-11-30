@@ -195,6 +195,21 @@ The technical preview already covers important day-to-day workflows, including:
 * a console popup for command execution
 * multi-director capable views where supported by the page
 
+Configurable dashboards
+-----------------------
+
+The Operations and System Overview dashboards can be customized in edit mode.
+Widgets can be added, removed, configured, resized, and moved. Additional
+dashboards can be created from the dashboard tabs. Layouts are stored in the
+browser's local storage; use the backup and restore controls to transfer
+dashboards and settings to another browser.
+
+The Catalog Table Sizes widget shows the total PostgreSQL catalog size and
+estimated table row counts and sizes for the selected Directors. It requires
+access to the Director's ``status`` command and an authorized catalog. Partial
+or unavailable results are reported in the widget. The Director also exposes
+the information through ``status catalog`` in bconsole and JSON API mode.
+
 Known differences and current limitations
 -----------------------------------------
 

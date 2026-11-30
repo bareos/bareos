@@ -30,6 +30,22 @@ describe('settings store', () => {
     setActivePinia(createPinia())
   })
 
+  it('prepares a settings backup without changing settings until applied', () => {
+    const settings = useSettingsStore()
+    settings.refreshInterval = 30
+    settings.setSelectedDirectors(['first'])
+    const backup = settings.exportSettings()
+    settings.refreshInterval = 10
+    settings.setSelectedDirectors(['second'])
+    const apply = settings.prepareSettingsImport(backup)
+    expect(settings.refreshInterval).toBe(10)
+    apply()
+    expect(settings.refreshInterval).toBe(30)
+    expect(settings.selectedDirectors).toEqual(['first'])
+    expect(() => settings.prepareSettingsImport({ refreshInterval: 0 })).toThrow()
+    expect(settings.refreshInterval).toBe(30)
+  })
+
   it('persists the last username and selected director in local storage', async () => {
     const settings = useSettingsStore()
 

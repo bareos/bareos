@@ -22,6 +22,8 @@
 import {
   directorCollection,
   normaliseJob,
+  normalisePool,
+  normaliseVolume,
 } from './useDirectorFetch.js'
 import {
   createDirectorCommandSession,
@@ -31,6 +33,9 @@ import {
 } from '../utils/directorCommandSocket.js'
 import { useAuthStore } from '../stores/auth.js'
 import { SESSION_AUTH_PASSWORD } from '../utils/sessionApi.js'
+import { parseDirectorDate } from '../utils/locales.js'
+
+const JOBS_PAST_24H_STATUSES = ['R', 'C', 'T', 'W', 'f', 'E']
 
 export async function createDirectorCommandClient(credentials, options = {}) {
   const auth = useAuthStore()
@@ -57,19 +62,32 @@ export async function createDirectorCommandClient(credentials, options = {}) {
 }
 
 function decorateJobs(entries, director) {
-  return directorCollection(entries).map((entry) => {
+  return directorCollection(entries).map(entry => {
     const job = normaliseJob(entry)
-    return {
-      ...job,
-      director,
-      scopeKey: `${director}:${job.id}`,
-    }
+    return { ...job, director, scopeKey: `${director}:${job.id}` }
   })
 }
 
 function numberValue(value) {
   const number = Number(value ?? 0)
   return Number.isFinite(number) ? number : 0
+}
+
+function emptyJobsPast24hStatusCounts() {
+  return Object.fromEntries(
+    JOBS_PAST_24H_STATUSES.map(status => [status, 0])
+  )
+}
+
+function booleanValue(value, fallback = false) {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number') return value !== 0
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase()
+    if (['1', 'true', 'yes', 'on'].includes(normalized)) return true
+    if (['0', 'false', 'no', 'off'].includes(normalized)) return false
+  }
+  return fallback
 }
 
 function optionalNumberValue(value) {
@@ -97,14 +115,31 @@ function sortJobsByStartTime(jobs) {
   })
 }
 
-function sortJobsById(jobs) {
+function sortScheduledJobs(jobs) {
   return [...jobs].sort((left, right) => {
-    const idCompare = numberValue(right.id) - numberValue(left.id)
-    if (idCompare !== 0) {
-      return idCompare
+    const leftDate = parseDirectorDate(left.scheduled)?.getTime() ?? Number.POSITIVE_INFINITY
+    const rightDate = parseDirectorDate(right.scheduled)?.getTime() ?? Number.POSITIVE_INFINITY
+    const timeCompare = leftDate - rightDate
+    if (timeCompare !== 0) {
+      return timeCompare
     }
-    return String(left.director ?? '').localeCompare(String(right.director ?? ''))
+
+    const directorCompare = String(left.director ?? '').localeCompare(String(right.director ?? ''))
+    if (directorCompare !== 0) {
+      return directorCompare
+    }
+
+    return String(left.name ?? '').localeCompare(String(right.name ?? ''))
   })
+}
+
+function decorateScheduledJobs(entries, director) {
+  return directorCollection(entries).map((entry, index) => ({
+    ...entry,
+    priority: optionalNumberValue(entry.priority),
+    director,
+    scopeKey: `${director}:scheduled:${entry.jobid ?? entry.name ?? index}:${entry.scheduled ?? index}`,
+  }))
 }
 
 function decorateRuntimeJobs(entries, director) {
@@ -157,32 +192,6 @@ function runtimeJobsById(runtimeJobs) {
   )
 }
 
-function mergeRunningJobs(catalogJobs, runtimeJobs) {
-  const runtimeById = runtimeJobsById(runtimeJobs)
-  const mergedCatalogJobs = catalogJobs.map(job => withRuntimeJobState(job, runtimeById.get(job.id)))
-  const knownJobIds = new Set(catalogJobs.map(job => job.id))
-  const runtimeOnlyJobs = runtimeJobs
-    .filter(job => !knownJobIds.has(job.id))
-    .map(job => withRuntimeJobState({
-      id: job.id ?? 0,
-      name: job.name ?? '',
-      client: job.client ?? '',
-      type: job.type ?? '',
-      level: job.level ?? '',
-      status: 'R',
-      starttime: job.starttime ?? '',
-      endtime: '',
-      duration: job.duration ?? '',
-      files: job.files ?? 0,
-      bytes: job.bytes ?? 0,
-      errors: job.errors ?? 0,
-      director: job.director,
-      scopeKey: job.scopeKey,
-    }, job))
-
-  return sortJobsByStartTime([...mergedCatalogJobs, ...runtimeOnlyJobs])
-}
-
 function overlayRuntimeStatus(jobs, runtimeJobs) {
   const runtimeById = runtimeJobsById(runtimeJobs)
   return sortJobsByStartTime(
@@ -190,47 +199,213 @@ function overlayRuntimeStatus(jobs, runtimeJobs) {
   )
 }
 
+function stripDefaultSchemaPrefix(name) {
+  const value = String(name ?? '')
+  return value.startsWith('public.') ? value.slice('public.'.length) : value
+}
+
+function normalizeCatalogStatus(statusResult, director) {
+  const payload = statusResult?.catalog_status ?? statusResult ?? {}
+  const catalog = payload.catalog ?? {}
+  const tableEntries = Array.isArray(payload.tables) ? payload.tables : []
+  const errors = Array.isArray(payload.errors)
+    ? payload.errors
+      .map(error => (typeof error?.message === 'string' ? error.message : String(error ?? '')))
+      .filter(Boolean)
+    : []
+
+  return {
+    director,
+    status: payload.status ?? 'unavailable',
+    checkedAt: payload.checked_at ?? '',
+    catalog: {
+      engine: catalog.engine ?? '',
+      name: catalog.name ?? '',
+      totalBytes: numberValue(catalog.total_bytes),
+      totalBytesAvailable: booleanValue(catalog.total_bytes_available),
+    },
+    tablesAvailable: booleanValue(payload.tables_available, tableEntries.length > 0),
+    tables: tableEntries.map((entry, index) => ({
+      name: stripDefaultSchemaPrefix(entry?.name),
+      bytes: numberValue(entry?.bytes),
+      rows: numberValue(entry?.rows),
+      scopeKey: `${director}:table:${entry?.name ?? index}`,
+    })),
+    message: payload.message ?? '',
+    errors,
+  }
+}
+
+function severityRank(status) {
+  switch (String(status ?? '').toLowerCase()) {
+    case 'ok': return 1
+    case 'warning': return 2
+    case 'error': return 3
+    case 'unavailable':
+    default:
+      return 0
+  }
+}
+
+function severityFromRank(rank) {
+  switch (rank) {
+    case 3: return 'error'
+    case 2: return 'warning'
+    case 1: return 'ok'
+    default: return 'unavailable'
+  }
+}
+
+function aggregateCatalogStatusSummary(catalogStatuses) {
+  const statuses = Array.isArray(catalogStatuses) ? catalogStatuses : []
+  if (!statuses.length) {
+    return {
+      status: 'unavailable',
+      checkedAt: '',
+      totalBytes: 0,
+      totalBytesAvailableDirectors: 0,
+      directors: 0,
+      availableDirectors: 0,
+      unavailableDirectors: 0,
+      warningDirectors: 0,
+      errorDirectors: 0,
+    }
+  }
+
+  const highestSeverity = statuses.reduce(
+    (highest, entry) => Math.max(highest, severityRank(entry.status)),
+    0
+  )
+  const unavailableDirectors = statuses.filter(entry => entry.status === 'unavailable').length
+  const summaryRank = unavailableDirectors > 0 && highestSeverity === 1 ? 2 : highestSeverity
+
+  return {
+    status: severityFromRank(summaryRank),
+    checkedAt: statuses
+      .map(entry => entry.checkedAt ?? '')
+      .sort((a, b) => String(b).localeCompare(String(a)))[0] ?? '',
+    totalBytes: statuses.reduce(
+      (sum, entry) => sum + (entry.catalog?.totalBytesAvailable ? numberValue(entry.catalog.totalBytes) : 0),
+      0
+    ),
+    totalBytesAvailableDirectors: statuses.filter(entry => entry.catalog?.totalBytesAvailable).length,
+    directors: statuses.length,
+    availableDirectors: statuses.filter(entry => entry.status !== 'unavailable').length,
+    unavailableDirectors,
+    warningDirectors: statuses.filter(entry => entry.status === 'warning').length,
+    errorDirectors: statuses.filter(entry => entry.status === 'error').length,
+  }
+}
+
 export async function fetchDirectorDashboardSnapshot(credentials, options = {}) {
   const client = await createDirectorCommandClient(credentials, options)
 
   try {
-    const [
-      past24hResult,
-      runningResult,
-      lastResult,
-      totalsResult,
-      clientsResult,
-      storagesResult,
-      directorStatusResult,
-    ] = await Promise.allSettled([
+    const includePools = options.includePools !== false
+
+    const jobCalls = [
       client.call('llist jobs days=1'),
-      client.call('list jobs jobstatus=R'),
       client.call('llist jobs last current enabled'),
       client.call('list jobtotals'),
       client.call('list clients'),
       client.call('list storages'),
       client.call('status director'),
-    ])
+      client.call('status catalog'),
+    ]
 
-    const runtimeRunningJobs = directorStatusResult.status === 'fulfilled'
-      ? decorateRuntimeJobs(directorStatusResult.value?.running, credentials.director)
+    // Pool + volume data is expensive and changes infrequently.
+    // Only fetch when the caller requests it (slow refresh cycle).
+    const poolCalls = includePools
+      ? [client.call('llist pools'), client.call('llist volumes')]
       : []
-    const runningJobs = runningResult.status === 'fulfilled'
-      ? decorateJobs(runningResult.value?.jobs, credentials.director)
+
+    const results = await Promise.allSettled([...jobCalls, ...poolCalls])
+    const [
+      past24hResult,
+      recentResult,
+      totalsResult,
+      clientsResult,
+      storagesResult,
+      directorStatusResult,
+      catalogStatusResult,
+      ...poolResults
+    ] = results
+
+    const runningJobs = directorStatusResult.status === 'fulfilled'
+      ? sortJobsByStartTime(decorateRuntimeJobs(directorStatusResult.value?.running, credentials.director))
       : []
-    const recentJobs = lastResult.status === 'fulfilled'
-      ? decorateJobs(lastResult.value?.jobs, credentials.director)
+    const scheduledJobs = directorStatusResult.status === 'fulfilled'
+      ? sortScheduledJobs(decorateScheduledJobs(directorStatusResult.value?.scheduled, credentials.director))
       : []
+    const errors = [
+      ['llist jobs days=1', past24hResult],
+      ['llist jobs last current enabled', recentResult],
+      ['list jobtotals', totalsResult],
+      ['list clients', clientsResult],
+      ['list storages', storagesResult],
+      ['status director', directorStatusResult],
+      ...(includePools ? [['llist pools', poolResults[0]], ['llist volumes', poolResults[1]]] : []),
+    ].flatMap(([command, result]) => result.status === 'rejected'
+      ? [{ director: credentials.director, message: `${command}: ${result.reason?.message ?? String(result.reason)}` }]
+      : [])
+    const jobsPast24hStatusCounts = emptyJobsPast24hStatusCounts()
     const jobsPast24h = past24hResult.status === 'fulfilled'
       ? decorateJobs(past24hResult.value?.jobs, credentials.director)
+      : []
+    for (const job of jobsPast24h) {
+      const status = job.status
+      if (Object.hasOwn(jobsPast24hStatusCounts, status)) jobsPast24hStatusCounts[status] += 1
+    }
+
+    const poolsResult  = includePools ? poolResults[0] : null
+    const volumesResult = includePools ? poolResults[1] : null
+
+    const volumes = volumesResult?.status === 'fulfilled'
+      ? (Array.isArray(volumesResult.value?.volumes)
+          ? volumesResult.value.volumes
+          : Object.values(volumesResult.value?.volumes ?? {}).flat()
+        ).map(v => normaliseVolume(v))
+      : []
+
+    const bytesByPool = Object.create(null)
+    const volumesByPool = Object.create(null)
+    for (const v of volumes) {
+      const key = v.pool ?? ''
+      bytesByPool[key] = (bytesByPool[key] ?? 0) + (Number(v.volbytes) || 0)
+      volumesByPool[key] = (volumesByPool[key] ?? 0) + 1
+    }
+
+    const pools = poolsResult?.status === 'fulfilled'
+      ? directorCollection(poolsResult.value?.pools).map(entry => {
+          const pool = normalisePool(entry)
+          return {
+            ...pool,
+            director: credentials.director,
+            totalbytes: bytesByPool[pool.name ?? ''] ?? 0,
+            totalvolumes: volumesByPool[pool.name ?? ''] ?? 0,
+          }
+        })
       : []
 
     return {
       director: credentials.director,
       transport: client.transport,
+      errors,
+      jobsPast24hStatusCounts,
       jobsPast24h,
-      runningJobs: mergeRunningJobs(runningJobs, runtimeRunningJobs),
-      recentJobs: overlayRuntimeStatus(recentJobs, runtimeRunningJobs),
+      runningJobs,
+      recentJobs: recentResult.status === 'fulfilled'
+        ? overlayRuntimeStatus(decorateJobs(recentResult.value?.jobs, credentials.director), runningJobs)
+        : [],
+      scheduledJobs,
+      pools,
+      catalogStatus: catalogStatusResult.status === 'fulfilled'
+        ? normalizeCatalogStatus(catalogStatusResult.value, credentials.director)
+        : normalizeCatalogStatus({
+          status: 'unavailable',
+          message: 'Catalog status unavailable.',
+          errors: [catalogStatusResult.reason?.message ?? 'Catalog status unavailable.'],
+        }, credentials.director),
       jobTotals: totalsResult.status === 'fulfilled'
         ? {
           jobs: numberValue(totalsResult.value?.jobtotals?.jobs),
@@ -255,30 +430,55 @@ export async function fetchDirectorDashboardSnapshot(credentials, options = {}) 
 }
 
 export function aggregateDirectorDashboardSnapshots(snapshots) {
-  return snapshots.reduce((aggregate, snapshot) => ({
-    jobsPast24h: sortJobsByStartTime([
-      ...aggregate.jobsPast24h,
-      ...(snapshot.jobsPast24h ?? []),
-    ]),
+  const aggregate = snapshots.reduce((combined, snapshot) => ({
+    jobsPast24hStatusCounts: Object.fromEntries(
+      JOBS_PAST_24H_STATUSES.map(status => [
+        status,
+        numberValue(combined.jobsPast24hStatusCounts?.[status])
+          + numberValue(snapshot.jobsPast24hStatusCounts?.[status]),
+      ])
+    ),
     runningJobs: sortJobsByStartTime([
-      ...aggregate.runningJobs,
+      ...combined.runningJobs,
       ...(snapshot.runningJobs ?? []),
     ]),
-    recentJobs: sortJobsById([
-      ...aggregate.recentJobs,
+    jobsPast24h: sortJobsByStartTime([
+      ...(combined.jobsPast24h ?? []),
+      ...(snapshot.jobsPast24h ?? []),
+    ]),
+    recentJobs: sortJobsByStartTime([
+      ...(combined.recentJobs ?? []),
       ...(snapshot.recentJobs ?? []),
     ]),
-    clientCount: aggregate.clientCount + numberValue(snapshot.clientCount),
-    storageCount: aggregate.storageCount + numberValue(snapshot.storageCount),
+    scheduledJobs: sortScheduledJobs([
+      ...(combined.scheduledJobs ?? []),
+      ...(snapshot.scheduledJobs ?? []),
+    ]),
+    pools: [
+      ...combined.pools,
+      ...(snapshot.pools ?? []),
+    ].sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''))),
+    catalogStatuses: [
+      ...combined.catalogStatuses,
+      ...(Array.isArray(snapshot.catalogStatuses)
+        ? snapshot.catalogStatuses
+        : (snapshot.catalogStatus ? [snapshot.catalogStatus] : [])),
+    ],
+    clientCount: combined.clientCount + numberValue(snapshot.clientCount),
+    storageCount: combined.storageCount + numberValue(snapshot.storageCount),
     jobTotals: {
-      jobs: aggregate.jobTotals.jobs + numberValue(snapshot.jobTotals?.jobs),
-      files: aggregate.jobTotals.files + numberValue(snapshot.jobTotals?.files),
-      bytes: aggregate.jobTotals.bytes + numberValue(snapshot.jobTotals?.bytes),
+      jobs: combined.jobTotals.jobs + numberValue(snapshot.jobTotals?.jobs),
+      files: combined.jobTotals.files + numberValue(snapshot.jobTotals?.files),
+      bytes: combined.jobTotals.bytes + numberValue(snapshot.jobTotals?.bytes),
     },
   }), {
-    jobsPast24h: [],
+    jobsPast24hStatusCounts: emptyJobsPast24hStatusCounts(),
     runningJobs: [],
+    jobsPast24h: [],
     recentJobs: [],
+    scheduledJobs: [],
+    pools: [],
+    catalogStatuses: [],
     clientCount: 0,
     storageCount: 0,
     jobTotals: {
@@ -287,4 +487,12 @@ export function aggregateDirectorDashboardSnapshots(snapshots) {
       bytes: 0,
     },
   })
+
+  const catalogStatuses = [...aggregate.catalogStatuses]
+    .sort((left, right) => String(left.director ?? '').localeCompare(String(right.director ?? '')))
+  return {
+    ...aggregate,
+    catalogStatuses,
+    catalogStatusSummary: aggregateCatalogStatusSummary(catalogStatuses),
+  }
 }

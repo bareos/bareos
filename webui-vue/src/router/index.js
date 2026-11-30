@@ -17,7 +17,7 @@ const routes = [
     meta: { requiresAuth: true },
     children: [
       { path: '', redirect: '/dashboard' },
-      { path: 'dashboard', name: 'dashboard', component: () => import('../pages/DashboardPage.vue') },
+      { path: 'dashboard/:slug?', name: 'dashboard', component: () => import('../pages/DashboardPage.vue') },
       { path: 'jobs', name: 'jobs', component: () => import('../pages/JobsPage.vue') },
       { path: 'jobs/:id', name: 'job-details', component: () => import('../pages/JobDetailsPage.vue') },
       { path: 'restore', name: 'restore', component: () => import('../pages/RestorePage.vue') },
