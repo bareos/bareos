@@ -89,6 +89,8 @@ echo $this->doctype();
          <br />
          <?php echo $this->translate("The Vue-based WebUI is the future Bareos interface. Please migrate to the new WebUI."); ?>
          <br />
+         <?php echo $this->translate("Existing PHP WebUI Director consoles with TLS Enable = No remain compatible; Vue still negotiates TLS-PSK by default."); ?>
+         <br />
          <a id="vue-webui-link" href="/bareos/" class="alert-link" hidden><?php echo $this->translate("Open the new WebUI"); ?></a>
          <span id="vue-webui-unavailable"><?php echo sprintf(
             $this->translate("The Vue-based WebUI is not available. Please contact your administrator to install the %s package."),

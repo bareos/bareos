@@ -413,6 +413,14 @@ retain PHP. The package names change as follows:
      - PHP (compatibility package)
      - Vue
 
+The :file:`admin.conf.example` Console template is now shipped by
+:file:`bareos-webui-vue` for new configurations. Package upgrades do not
+replace active Console resources under :file:`/etc/bareos/`. Existing PHP
+WebUI Console resources with ``TLS Enable = No`` remain compatible with Vue:
+the Vue proxy still negotiates TLS-PSK by default. The
+``webui-vue:admin-smoke`` system test verifies this using the legacy Console
+configuration.
+
 We highly recommend installing and moving to the :ref:`Vue WebUI
 <section-webui-vue>`, as the PHP WebUI will be discontinued.
 

@@ -1847,3 +1847,7 @@ msgstr "Diese WebUI verwendet eine unsichere HTTP-Verbindung. Zugangsdaten und D
 #: ../module/Application/view/layout/login.phtml.in
 msgid "The Vue-based WebUI is not available. Please contact your administrator to install the %s package."
 msgstr "Die Vue-basierte WebUI ist nicht verfügbar. Bitte wenden Sie sich an Ihren Administrator, damit das Paket %s installiert wird."
+
+#: ../module/Application/view/layout/login.phtml.in
+msgid "Existing PHP WebUI Director consoles with TLS Enable = No remain compatible; Vue still negotiates TLS-PSK by default."
+msgstr "Bestehende Director-Konsolen der PHP-WebUI mit TLS Enable = No bleiben kompatibel; Vue handelt weiterhin standardmäßig TLS-PSK aus."

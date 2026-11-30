@@ -840,6 +840,10 @@ msgstr "This WebUI is using an insecure HTTP connection. Credentials and data ma
 msgid "The Vue-based WebUI is not available. Please contact your administrator to install the %s package."
 msgstr "The Vue-based WebUI is not available. Please contact your administrator to install the %s package."
 
+#: ../module/Application/view/layout/login.phtml.in
+msgid "Existing PHP WebUI Director consoles with TLS Enable = No remain compatible; Vue still negotiates TLS-PSK by default."
+msgstr "Existing PHP WebUI Director consoles with TLS Enable = No remain compatible; Vue still negotiates TLS-PSK by default."
+
 #: ../module/Job/view/job/job/timeline.phtml:106
 #: ../module/Client/view/client/client/timeline.phtml:103
 #: ../module/Dashboard/view/partial/JobsPast24h.phtml:46

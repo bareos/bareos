@@ -1080,6 +1080,7 @@ foreach ($instanceCases as $index => $case) {
         || $noticePosition > strpos($html, 'id="login-form"')
         || strpos($html, 'The PHP WebUI will reach end of life with Bareos 27.') === false
         || strpos($html, 'The Vue-based WebUI is the future Bareos interface. Please migrate to the new WebUI.') === false
+        || strpos($html, 'Existing PHP WebUI Director consoles with TLS Enable = No remain compatible; Vue still negotiates TLS-PSK by default.') === false
         || strpos($html, 'id="vue-webui-link" href="/bareos/" class="alert-link" hidden') === false
         || strpos($html, 'id="vue-webui-unavailable"') === false
         || strpos($html, 'Please contact your administrator to install the') === false
