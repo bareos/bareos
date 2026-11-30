@@ -67,7 +67,7 @@ Features
 System Requirements
 -------------------
 
--  A platform for which the **bareos-webui** package is available, see :ref:`section-BareosPackages`
+-  A platform for which the **bareos-webui-php** package is available, see :ref:`section-BareosPackages`
 
 -  A working Bareos environment
 
@@ -91,34 +91,34 @@ Adding the Bareos Repository
 
 If not already done, add the Bareos repository that is matching your Linux distribution. Please have a look at the chapter :ref:`section-InstallBareosPackages` for more information on how to achieve this.
 
-Install the bareos-webui package
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Install the bareos-webui-php package
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-After adding the repository simply install the bareos-webui package via your package manager.
+After adding the repository simply install the bareos-webui-php package via your package manager.
 
 -  RHEL, CentOS and Fedora
 
    .. code-block:: shell-session
 
-      yum install bareos-webui
+      yum install bareos-webui-php
 
    or
 
    .. code-block:: shell-session
 
-      dnf install bareos-webui
+      dnf install bareos-webui-php
 
 -  SUSE Linux Enterprise Server (SLES), openSUSE
 
    .. code-block:: shell-session
 
-      zypper install bareos-webui
+      zypper install bareos-webui-php
 
 -  Debian, Ubuntu
 
    .. code-block:: shell-session
 
-      apt-get install bareos-webui
+      apt-get install bareos-webui-php
 
 Because php-fpm support is not automatically added to Apache2 on Debian like platforms, you have to issue those commands to enable it.
 Replace :command:`php8.1-fpm` by the version you have installed.
@@ -284,9 +284,7 @@ For details, please read :ref:`DirectorResourceConsole`.
 Configuration of profile resources
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The package **bareos-webui** comes with a predefined profile for |webui|: :config:option:`Dir/Profile = webui-admin`\ .
-
-If your |webui| is installed on another system than the |dir|, you have to copy the profile to the |dir|.
+The package **bareos-director** provides a predefined profile template for |webui|: :config:option:`Dir/Profile = webui-admin`\ .
 
 This is the default profile, giving access to all Bareos resources and allowing all commands used by the |webui|:
 
