@@ -87,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - dird: fix not checking if file exists when writing bsr [PR #2934]
 - webui: fix missing csrf token in form [PR #2941]
 - core: stored increase MaximumChangerWait default to 900 [PR #2948]
+- filemarks: use immediate filemarks when writing to tape, set default maxfilesize to 25GB [PR #2664]
 
 ### Removed
 - dird: deprecate Pool->FileRetention, Pool->JobRetention, WriteVerifyList [PR #2567]
@@ -2387,6 +2388,7 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2657]: https://github.com/bareos/bareos/pull/2657
 [PR #2661]: https://github.com/bareos/bareos/pull/2661
 [PR #2663]: https://github.com/bareos/bareos/pull/2663
+[PR #2664]: https://github.com/bareos/bareos/pull/2664
 [PR #2665]: https://github.com/bareos/bareos/pull/2665
 [PR #2670]: https://github.com/bareos/bareos/pull/2670
 [PR #2671]: https://github.com/bareos/bareos/pull/2671
