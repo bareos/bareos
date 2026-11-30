@@ -72,6 +72,30 @@ describe('jobs aggregate helpers', () => {
     vi.useRealTimers()
   })
 
+  it('counts only visible jobs for a 24-hour dashboard drilldown', async () => {
+    const loading = fetchAggregatedJobsPage(
+      { username: 'admin', password: 'secret' },
+      ['prod-a'],
+      { page: 1, rowsPerPage: 1, sortBy: 'id', descending: true },
+      'E', '', '', '', '', '', '1',
+    )
+    const socket = FakeWebSocket.instances[0]
+    socket.open()
+    socket.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(2))
+    const request = JSON.parse(socket.sent[1])
+    expect(request.command).toBe('llist jobs jobstatus=E days=1')
+    socket.onmessage?.({ data: JSON.stringify({
+      type: 'response', id: request.id,
+      data: { jobs: [{ jobid: '1', jobstatus: 'E' }, { jobid: '2', jobstatus: 'E' }] },
+    }) })
+    await expect(loading).resolves.toMatchObject({
+      jobs: [{ id: 2, director: 'prod-a' }],
+      totalJobs: 2,
+      directorErrors: [],
+    })
+  })
+
   it('sorts jobs by the selected pagination column', () => {
     expect(sortJobsByPagination([
       { id: 11, name: 'zeta', bytes: 25, duration: '00:00:05', status: 'T' },

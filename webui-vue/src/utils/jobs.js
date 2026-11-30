@@ -26,6 +26,20 @@ import { resolveJobTypeCode } from './jobTypes.js'
 const JOB_LEVEL_FILTERS = new Set(['F', 'I', 'D', 'V', 'B'])
 const JOB_TYPE_FILTERS = new Set(['B', 'A', 'V', 'R', 'D', 'C', 'c', 'M', 'g', 'O', 'S', 'U', 'I'])
 
+export function classifyLogLine(line) {
+  const l = line.toLowerCase()
+    .replace(/\b(?:non-fatal\s+fd\s+errors|sd\s+errors|fd\s+errors|errors|warnings?)\s*:\s*0\b/g, '')
+    .replace(/(?:\/|[a-z]:\\)[^\s"']+/g, '')
+  if (/(?<![a-z0-9_./\\-])(?:errors?|fatal|failed)\b(?!\.[a-z0-9_])/.test(l)) return 'error'
+  if (
+    /warning|warn|could not stat|could not access|not saved|unknown file type/.test(l)
+    || /could not follow link|could not open directory|cannot open/.test(l)
+    || /security violation|\balert:/.test(l)
+  ) return 'warning'
+  if (/\bok\b|termination:.*ok|backup ok/.test(l)) return 'ok'
+  return 'normal'
+}
+
 export function normaliseJobId(value) {
   if (typeof value === 'number') {
     return Number.isInteger(value) && value > 0 ? value : null
@@ -185,6 +199,7 @@ export function buildJobsFilterClause({
   typeFilter = '',
   jobFilter = '',
   clientFilter = '',
+  days = '',
 } = {}) {
   const encodedStatus = encodeJobsStatusFilters(statusFilter)
   const encodedLevels = encodeJobsLevelFilters(levelFilter)
@@ -196,7 +211,8 @@ export function buildJobsFilterClause({
     `${encodedLevels ? ` joblevel=${encodedLevels}` : ''}` +
     `${encodedTypes ? ` jobtype=${encodedTypes}` : ''}` +
     `${normalizedJob ? ` job=${quoteDirectorString(normalizedJob)}` : ''}` +
-    `${normalizedClient ? ` client=${quoteDirectorString(normalizedClient)}` : ''}`
+    `${normalizedClient ? ` client=${quoteDirectorString(normalizedClient)}` : ''}` +
+    `${days === '1' ? ' days=1' : ''}`
 }
 
 export function buildJobsFilterClauses({
@@ -230,9 +246,10 @@ export function buildListJobsCommand({
   typeFilter = '',
   jobFilter = '',
   clientFilter = '',
+  days = '',
 } = {}) {
   return `llist jobs reverse limit=${limit} offset=${offset}` +
-    buildJobsFilterClause({ statusFilter, levelFilter, typeFilter, jobFilter, clientFilter })
+    buildJobsFilterClause({ statusFilter, levelFilter, typeFilter, jobFilter, clientFilter, days })
 }
 
 export function buildListJobsCountCommand({
@@ -241,6 +258,7 @@ export function buildListJobsCountCommand({
   typeFilter = '',
   jobFilter = '',
   clientFilter = '',
+  days = '',
 } = {}) {
   return `list jobs count${buildJobsFilterClause({
     statusFilter,
@@ -248,6 +266,7 @@ export function buildListJobsCountCommand({
     typeFilter,
     jobFilter,
     clientFilter,
+    days,
   })}`
 }
 
@@ -536,6 +555,7 @@ export function buildJobDetailsQuery({
   jobsJob,
   jobsClient,
   jobsSearch,
+  jobsDays,
   clientName,
   clientDirector,
   clientsTab,
@@ -561,6 +581,10 @@ export function buildJobDetailsQuery({
 
   if (director) {
     query.director = director
+  }
+
+  if (jobsDays === 1 || jobsDays === '1') {
+    query.jobsDays = '1'
   }
 
   if (jobsAction && jobsAction !== 'list') {
@@ -687,6 +711,10 @@ export function buildJobDetailsQuery({
 export function resolveJobsListQuery(query) {
   const nextQuery = {}
 
+  if (query?.jobsDays === '1') {
+    nextQuery.days = '1'
+  }
+
   if (typeof query?.jobsAction === 'string' && query.jobsAction && query.jobsAction !== 'list') {
     nextQuery.action = query.jobsAction
   }
@@ -733,6 +761,7 @@ export function resolveJobDetailsQuery(query) {
     jobsJob: normaliseJobsTextFilter(query?.jobsJob),
     jobsClient: normaliseJobsTextFilter(query?.jobsClient),
     jobsSearch: typeof query?.jobsSearch === 'string' ? query.jobsSearch : '',
+    jobsDays: query?.jobsDays,
     clientName: typeof query?.clientName === 'string' ? query.clientName : '',
     clientDirector: typeof query?.clientDirector === 'string' ? query.clientDirector : '',
     clientsTab: typeof query?.clientsTab === 'string' ? query.clientsTab : '',

@@ -62,11 +62,11 @@ async function login(
   for (let attempt = 1; attempt <= LOGIN_ATTEMPTS; attempt += 1) {
     await page.goto('/')
     await page.waitForFunction(() => (
-      window.location.hash === '#/dashboard'
+      /^#\/dashboard(?:\/|$)/.test(window.location.hash)
       || document.querySelector('[data-testid="login-form"]')
     ), { timeout: LOGIN_RESULT_TIMEOUT_MS })
 
-    if (page.url().endsWith('/#/dashboard')) {
+    if (/\/#\/dashboard(?:\/|$)/.test(page.url())) {
       if (!shouldSucceed) {
         throw new Error('Invalid credentials unexpectedly restored a session')
       }
@@ -80,7 +80,7 @@ async function login(
     await page.getByRole('button', { name: 'Login' }).click()
 
     await page.waitForFunction(() => (
-      window.location.hash === '#/dashboard'
+      /^#\/dashboard(?:\/|$)/.test(window.location.hash)
       || document.querySelector('[data-testid="login-error"]')?.textContent?.trim()
     ), { timeout: LOGIN_RESULT_TIMEOUT_MS })
 
@@ -90,7 +90,7 @@ async function login(
       return
     }
 
-    if (page.url().endsWith('/#/dashboard')) {
+    if (/\/#\/dashboard(?:\/|$)/.test(page.url())) {
       await expectConnected(page)
       return
     }
@@ -149,6 +149,7 @@ async function selectFirstQOption(
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       await combobox.click()
+      await expect(combobox).toHaveAttribute('aria-controls', /.+/, { timeout: optionTimeoutMs })
       const listboxId = await combobox.getAttribute('aria-controls')
       if (!listboxId) {
         throw new Error(`Could not find the option list for ${testId}`)
@@ -185,18 +186,27 @@ async function waitForQSelectReady(page, testId) {
 test('logs in and shows the dashboard', async ({ page }) => {
   await login(page)
   const recentJobsCard = page.locator('.q-card').filter({
-    hasText: 'Most recent job status per job name',
-  })
-  const totalsCard = page.locator('.q-card').filter({
-    hasText: 'Job Totals',
+    hasText: 'Recent Jobs',
   })
 
   await expect(page.getByText('Running Jobs', { exact: true })).toBeVisible()
   await expect(recentJobsCard).toBeVisible()
   await expect(recentJobsCard).not.toContainText('No data available')
   await expect(recentJobsCard).toContainText('backup-bareos-fd')
-  await expect(totalsCard).not.toContainText('Total Jobs0')
-  await expect(totalsCard).not.toContainText('Total Bytes0 B')
+  await page.getByRole('tab', { name: 'System Overview' }).click()
+  await expect(page.getByText('Catalog Table Sizes', { exact: true })).toBeVisible()
+  await expect(page.locator('.db-chart-root canvas')).toBeVisible()
+})
+
+test('persists dashboard widgets after reload', async ({ page }) => {
+  await login(page)
+  await page.getByTestId('dashboard-edit-layout').click()
+  await page.getByTestId('dashboard-add-widget').click()
+  await page.getByRole('button', { name: /Catalog Table Sizes/ }).click()
+  await expect(page.getByTitle('Catalog size and per-table size breakdown.')).toBeVisible()
+  await page.getByTestId('dashboard-edit-done').click()
+  await page.reload()
+  await expect(page.getByTitle('Catalog size and per-table size breakdown.')).toBeVisible()
 })
 
 test('shows a login error for invalid credentials', async ({ page }) => {
@@ -230,7 +240,7 @@ test('shows all configured directors in multi-director login mode', async ({
   await page.getByLabel('Username').fill(username)
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Login' }).click()
-  await page.waitForURL(/#\/dashboard$/)
+  await page.waitForURL(/#\/dashboard(?:\/[^/?#]+)?$/)
   await expectConnected(page)
 })
 
@@ -325,7 +335,7 @@ test('restores a real file from a backup', async ({ page }) => {
 
   await waitForQSelectReady(page, 'restore-source-client')
   await selectFirstQOption(page, 'restore-source-client', {
-    hasText: /^bareos-fd$/,
+    hasText: /(^|\/\s*)bareos-fd$/,
     selected: () => waitForQSelectReady(page, 'restore-backup-job'),
   })
   await waitForQSelectReady(page, 'restore-backup-job')
@@ -465,7 +475,7 @@ test('restores the proxy-backed login after a page reload', async ({ page }) => 
   // Reload clears the SPA state; /api/session must restore the proxy-backed
   // login from the session cookie so users stay signed in.
   await page.reload()
-  await page.waitForURL(/#\/dashboard$/)
+  await page.waitForURL(/#\/dashboard(?:\/[^/?#]+)?$/)
   await expectConnected(page)
 })
 

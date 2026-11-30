@@ -25,6 +25,7 @@ import { createDirectorCommandClient } from './directorAggregate.js'
 import {
   buildListJobsCommand,
   buildListJobsCountCommand,
+  buildJobsFilterClause,
   filterJobsBySearch,
   normaliseJobStatusFilters,
   normaliseJobsSearchTerm,
@@ -160,6 +161,7 @@ export async function fetchAggregatedJobsPage(
   jobFilter = '',
   clientFilter = '',
   searchTerm = '',
+  days = '',
 ) {
   const { page = 1, rowsPerPage = 25 } = pagination ?? {}
   const offset = Math.max(0, (page - 1) * rowsPerPage)
@@ -169,6 +171,32 @@ export async function fetchAggregatedJobsPage(
   const useDefaultSorting = usesDefaultJobsSorting(pagination)
   const normalizedSearchTerm = normaliseJobsSearchTerm(searchTerm)
   const fetchAllJobs = rowsPerPage === 0 || !useDefaultSorting || normalizedSearchTerm !== ''
+
+  if (days === '1') {
+    const results = await Promise.allSettled(directors.map(async director => {
+      const client = await createDirectorCommandClient({ ...credentials, director })
+      try {
+        const jobResults = await Promise.all(filters.map(currentStatusFilter => client.call(
+          `llist jobs${buildJobsFilterClause({
+            statusFilter: currentStatusFilter, levelFilter, typeFilter, jobFilter, clientFilter, days,
+          })}`
+        )))
+        return jobResults.flatMap(result => decorateJobs(result?.jobs, director))
+      } finally {
+        client.disconnect()
+      }
+    }))
+    const matchingJobs = filterJobsBySearch(sortJobsByPagination(
+      results.flatMap(result => result.status === 'fulfilled' ? result.value : []), pagination
+    ), normalizedSearchTerm)
+    return {
+      jobs: paginateJobs(matchingJobs, pagination),
+      totalJobs: matchingJobs.length,
+      directorErrors: results.flatMap((result, index) => result.status === 'rejected'
+        ? [{ director: directors[index], message: result.reason?.message ?? 'Failed to load jobs.' }]
+        : []),
+    }
+  }
 
   const results = await Promise.allSettled(directors.map(async (director) => {
     const client = await createDirectorCommandClient({
@@ -192,6 +220,7 @@ export async function fetchAggregatedJobsPage(
               typeFilter,
               jobFilter,
               clientFilter,
+              days,
             }))
           ))),
           Promise.allSettled(filters.map(currentStatusFilter => (
@@ -201,6 +230,7 @@ export async function fetchAggregatedJobsPage(
               typeFilter,
               jobFilter,
               clientFilter,
+              days,
             }))
           ))),
           Promise.allSettled([client.call('status director')]),
@@ -214,6 +244,7 @@ export async function fetchAggregatedJobsPage(
               typeFilter,
               jobFilter,
               clientFilter,
+              days,
             }))
           ))),
           Promise.allSettled([client.call('status director')]),
@@ -235,6 +266,7 @@ export async function fetchAggregatedJobsPage(
               typeFilter,
               jobFilter,
               clientFilter,
+              days,
             }))
           }
 
@@ -246,6 +278,7 @@ export async function fetchAggregatedJobsPage(
             typeFilter,
             jobFilter,
             clientFilter,
+            days,
           }))
         }))
       }

@@ -116,7 +116,10 @@
           </q-card-section>
           <q-card-section class="q-pa-none">
             <q-banner v-if="error" dense class="bg-negative text-white">{{ error }}</q-banner>
-            <div v-if="search || jobFilter || clientFilter || (statusFilters?.length ?? 0) || (levelFilters?.length ?? 0) || (typeFilters?.length ?? 0)" class="q-px-md q-pt-sm">
+            <div v-if="daysFilter || search || jobFilter || clientFilter || (statusFilters?.length ?? 0) || (levelFilters?.length ?? 0) || (typeFilters?.length ?? 0)" class="q-px-md q-pt-sm">
+              <q-chip v-if="daysFilter" removable color="primary" text-color="white" @remove="clearDaysFilter">
+                {{ t('Jobs Past 24 h') }}
+              </q-chip>
               <q-chip
                 v-if="search"
                 removable
@@ -915,6 +918,14 @@ const jobs       = ref([])
 const totalJobs  = ref(0)
 const loading    = ref(false)
 const error      = ref(null)
+const daysFilter = computed(() => route.query.days === '1' ? '1' : '')
+
+function clearDaysFilter() {
+  const query = { ...route.query }
+  delete query.days
+  router.replace({ path: route.path, query })
+}
+
 async function fetchPage() {
   loading.value = true
   error.value   = null
@@ -934,7 +945,7 @@ async function fetchPage() {
       return
     }
 
-    if (activeDirectors.value.length > 1) {
+    if (activeDirectors.value.length > 1 || daysFilter.value) {
       const credentials = auth.getCredentials()
       if (!credentials?.password) {
         throw new Error(t('Not logged in.'))
@@ -950,6 +961,7 @@ async function fetchPage() {
           jobFilter.value,
           clientFilter.value,
           normalizedSearchTerm,
+          daysFilter.value,
         )
       jobs.value = result.jobs
       directorErrors.value = result.directorErrors
@@ -967,6 +979,7 @@ async function fetchPage() {
         typeFilter: typeFilters.value,
         jobFilter: jobFilter.value,
         clientFilter: clientFilter.value,
+        days: daysFilter.value,
       }))
       const count = Number(directorCollection(countResult?.jobs)[0]?.count ?? 0)
       if (count === 0) {
@@ -987,6 +1000,7 @@ async function fetchPage() {
           typeFilter: typeFilters.value,
           jobFilter: jobFilter.value,
           clientFilter: clientFilter.value,
+          days: daysFilter.value,
         })
       )
       const fetchedJobs = directorCollection(pageResult?.jobs).map((job) => {
@@ -1027,6 +1041,7 @@ async function fetchPage() {
         typeFilter: typeFilters.value,
         jobFilter: jobFilter.value,
         clientFilter: clientFilter.value,
+        days: daysFilter.value,
       }))
     )))
     const pageResults = await Promise.allSettled(filters.map((status, index) => {
@@ -1040,6 +1055,7 @@ async function fetchPage() {
             typeFilter: typeFilters.value,
             jobFilter: jobFilter.value,
             clientFilter: clientFilter.value,
+            days: daysFilter.value,
           })
         )
       }
@@ -1059,6 +1075,7 @@ async function fetchPage() {
           typeFilter: typeFilters.value,
           jobFilter: jobFilter.value,
           clientFilter: clientFilter.value,
+          days: daysFilter.value,
         }))
       }
 
@@ -1071,6 +1088,7 @@ async function fetchPage() {
           typeFilter: typeFilters.value,
           jobFilter: jobFilter.value,
           clientFilter: clientFilter.value,
+          days: daysFilter.value,
         })
       )
     }))
@@ -1433,6 +1451,7 @@ async function openJobDetails(job) {
       jobsJob: jobFilter.value,
       jobsClient: clientFilter.value,
       jobsSearch: search.value,
+      jobsDays: daysFilter.value,
     }),
   })
 }
@@ -1846,6 +1865,11 @@ watch(() => route.query.status, (value) => {
   if (!jobsStatusFiltersEqual(statusFilters.value, next)) {
     statusFilters.value = next
   }
+})
+
+watch(daysFilter, () => {
+  pagination.value = { ...pagination.value, page: 1 }
+  fetchPage()
 })
 
 watch(() => route.query.level, (value) => {

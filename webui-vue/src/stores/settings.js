@@ -115,6 +115,53 @@ export const useSettingsStore = defineStore('settings', () => {
     tableRowsPerPage.value = rest
   }
 
+  function exportSettings() {
+    return {
+      refreshInterval: refreshInterval.value,
+      darkMode: darkMode.value,
+      relativeTime: relativeTime.value,
+      locale: locale.value,
+      directorName: directorName.value,
+      selectedDirectors: [...selectedDirectors.value],
+      tableRowsPerPage: { ...tableRowsPerPage.value },
+    }
+  }
+
+  function prepareSettingsImport(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error('This file does not contain a settings backup.')
+    }
+    const updates = []
+    if ('refreshInterval' in data) {
+      const value = Number(data.refreshInterval)
+      if (!Number.isInteger(value) || value <= 0) throw new Error('Invalid refresh interval.')
+      updates.push([refreshInterval, value])
+    }
+    for (const [key, target] of [['darkMode', darkMode], ['relativeTime', relativeTime]]) {
+      if (key in data) {
+        if (typeof data[key] !== 'boolean') throw new Error(`Invalid ${key} setting.`)
+        updates.push([target, data[key]])
+      }
+    }
+    if ('locale' in data) updates.push([locale, normalizeWebUiLocale(data.locale)])
+    if ('directorName' in data) {
+      if (typeof data.directorName !== 'string') throw new Error('Invalid Director name.')
+      updates.push([directorName, data.directorName])
+    }
+    if ('selectedDirectors' in data) {
+      if (!Array.isArray(data.selectedDirectors)) throw new Error('Invalid Director selection.')
+      updates.push([selectedDirectors, normalizeSelectedDirectors(data.selectedDirectors)])
+    }
+    if ('tableRowsPerPage' in data) {
+      if (!data.tableRowsPerPage || typeof data.tableRowsPerPage !== 'object'
+          || Array.isArray(data.tableRowsPerPage)) throw new Error('Invalid table settings.')
+      updates.push([tableRowsPerPage, normalizeTableRowsPerPage(data.tableRowsPerPage)])
+    }
+    return () => {
+      for (const [target, value] of updates) target.value = value
+    }
+  }
+
   watch(refreshInterval, save)
   watch(darkMode, save)
   watch(relativeTime, save)
@@ -141,5 +188,7 @@ export const useSettingsStore = defineStore('settings', () => {
     setSelectedDirectors,
     getTableRowsPerPage,
     setTableRowsPerPage,
+    exportSettings,
+    prepareSettingsImport,
   }
 })
