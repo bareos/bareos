@@ -1080,7 +1080,14 @@ foreach ($instanceCases as $index => $case) {
         || $noticePosition > strpos($html, 'id="login-form"')
         || strpos($html, 'The PHP WebUI will reach end of life with Bareos 27.') === false
         || strpos($html, 'The Vue-based WebUI is the future Bareos interface. Please migrate to the new WebUI.') === false
-        || strpos($html, 'href="/bareos/" class="alert-link"') === false
+        || strpos($html, 'id="vue-webui-link" href="/bareos/" class="alert-link" hidden') === false
+        || strpos($html, 'id="vue-webui-unavailable"') === false
+        || strpos($html, 'Please contact your administrator to install the') === false
+        || strpos($html, '<code>bareos-webui-vue</code>') === false
+        || strpos($html, "window.fetch('/bareos/', { method: 'HEAD', cache: 'no-store' })") === false
+        || strpos($html, 'link.hidden = !response.ok;') === false
+        || strpos($html, 'unavailable.hidden = response.ok;') === false
+        || strpos($html, 'unavailable.hidden = false;') === false
     ) {
         $failures++;
         printf("FAIL login successor notice case %d: secure=%s\n", $index, var_export($browserSecure, true));

@@ -1843,3 +1843,7 @@ msgstr "Bitte mindestens einen Client auswählen."
 
 msgid "This WebUI is using an insecure HTTP connection. Credentials and data may be exposed."
 msgstr "Diese WebUI verwendet eine unsichere HTTP-Verbindung. Zugangsdaten und Daten könnten offengelegt werden."
+
+#: ../module/Application/view/layout/login.phtml.in
+msgid "The Vue-based WebUI is not available. Please contact your administrator to install the %s package."
+msgstr "Die Vue-basierte WebUI ist nicht verfügbar. Bitte wenden Sie sich an Ihren Administrator, damit das Paket %s installiert wird."

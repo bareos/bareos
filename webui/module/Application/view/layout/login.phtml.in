@@ -88,7 +88,12 @@ echo $this->doctype();
          <strong><?php echo $this->translate("The PHP WebUI will reach end of life with Bareos 27."); ?></strong>
          <br />
          <?php echo $this->translate("The Vue-based WebUI is the future Bareos interface. Please migrate to the new WebUI."); ?>
-         <a href="/bareos/" class="alert-link"><?php echo $this->translate("Open the new WebUI"); ?></a>
+         <br />
+         <a id="vue-webui-link" href="/bareos/" class="alert-link" hidden><?php echo $this->translate("Open the new WebUI"); ?></a>
+         <span id="vue-webui-unavailable"><?php echo sprintf(
+            $this->translate("The Vue-based WebUI is not available. Please contact your administrator to install the %s package."),
+            '<code>bareos-webui-vue</code>'
+         ); ?></span>
       </div>
       <img src="<?php echo $this->escapeHtmlAttr($themeBase . '/img/bareos.png'); ?>" />
       <br /><br /><br />
@@ -102,6 +107,25 @@ echo $this->doctype();
    </div>
 
    <?php echo $this->inlineScript() ?>
+   <script>
+      (function () {
+         var link = document.getElementById('vue-webui-link');
+         var unavailable = document.getElementById('vue-webui-unavailable');
+         if (!link || !unavailable || typeof window.fetch !== 'function') {
+            return;
+         }
+
+         window.fetch('/bareos/', { method: 'HEAD', cache: 'no-store' })
+            .then(function (response) {
+               link.hidden = !response.ok;
+               unavailable.hidden = response.ok;
+            })
+            .catch(function () {
+               link.hidden = true;
+               unavailable.hidden = false;
+            });
+      }());
+   </script>
 
 </body>
 
