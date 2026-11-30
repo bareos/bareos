@@ -40,6 +40,59 @@ import bareos_unittest
 
 
 class PythonBareosAclTest(bareos_unittest.Json):
+    def test_restore_sources_respect_acls_and_deduplicate(self):
+        username = self.get_operator_username()
+        admin = bareos.bsock.DirectorConsoleJson(
+            address=self.director_address,
+            port=self.director_port,
+            name=username,
+            password=self.get_operator_password(username),
+            **self.director_extra_options,
+        )
+        self.get_backup_jobid(admin, "backup-bareos-fd", level="Full")
+        self.get_backup_jobid(admin, "backup-test2-fd", level="Full")
+
+        def sources(console):
+            return {
+                (item["client"], item["fileset"])
+                for item in console.call(".restoresources")["restoresources"]
+            }
+
+        all_sources = admin.call(".restoresources")["restoresources"]
+        self.assertEqual(len(all_sources), len(sources(admin)))
+        self.assertTrue(any(item["client"] == "bareos-fd" for item in all_sources))
+        self.assertTrue(any(item["client"] == "test2-fd" for item in all_sources))
+
+        for suffix, acl in (
+            ("client", "clientacl=!bareos-fd,*all*"),
+            ("fileset", "filesetacl=!SelfTest,*all*"),
+            ("job", "jobacl=!backup-bareos-fd,*all*"),
+            ("pool", "poolacl=!Full,*all*"),
+        ):
+            name = f"restore-source-{suffix}"
+            self.configure_add(
+                admin,
+                "consoles",
+                name,
+                f"console={name} password=secret profile=operator "
+                f"{acl} tlsenable=no tlsrequire=no",
+            )
+            console = bareos.bsock.DirectorConsoleJson(
+                address=self.director_address,
+                port=self.director_port,
+                name=name,
+                password=bareos.bsock.Password("secret"),
+                **self.director_extra_options,
+            )
+            with self.subTest(acl=suffix):
+                jobs = console.call("llist jobs jobtype=B jobstatus=T,W")["jobs"]
+                expected = {
+                    (job["client"], job["fileset"])
+                    for job in jobs
+                    if job.get("client") and job.get("fileset")
+                }
+                self.assertEqual(expected, sources(console))
+
     def test_catalog_status_without_authorized_catalog(self):
         username = self.get_operator_username()
         admin = bareos.bsock.DirectorConsoleJson(

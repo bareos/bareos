@@ -50,6 +50,10 @@
 #include "lib/parse_conf.h"
 #include "lib/util.h"
 
+#include <set>
+#include <string>
+#include <utility>
+
 namespace directordaemon {
 
 /* Imported variables */
@@ -781,6 +785,51 @@ bool DotFilesetsCmd(UaContext* ua, const char*)
   }
   ua->send->ArrayEnd("filesets");
 
+  return true;
+}
+
+bool DotRestoreSourcesCmd(UaContext* ua, const char*)
+{
+  if (!OpenClientDb(ua)) { return false; }
+
+  constexpr const char* query
+      = "SELECT DISTINCT Client.Name, FileSet.FileSet, Job.Name, Pool.Name "
+        "FROM Job JOIN Client ON Job.ClientId = Client.ClientId "
+        "JOIN FileSet ON Job.FileSetId = FileSet.FileSetId "
+        "LEFT JOIN Pool ON Job.PoolId = Pool.PoolId "
+        "WHERE Job.Type = 'B' AND Job.JobStatus IN ('T', 'W')";
+
+  struct Context {
+    UaContext* ua;
+    std::set<std::pair<std::string, std::string>> sources;
+  } ctx{ua, {}};
+
+  auto handler = [](void* data, int columns, char** row) {
+    auto& context = *static_cast<Context*>(data);
+    if (columns < 4 || !row || !row[0] || !row[1] || !row[2]) { return 0; }
+    if (!context.ua->AclAccessOk(Client_ACL, row[0], false)
+        || !context.ua->AclAccessOk(FileSet_ACL, row[1], false)
+        || !context.ua->AclAccessOk(Job_ACL, row[2], false)
+        || (row[3] && !context.ua->AclAccessOk(Pool_ACL, row[3], false))) {
+      return 0;
+    }
+    context.sources.emplace(row[0], row[1]);
+    return 0;
+  };
+
+  if (!ua->db->SqlQuery(query, handler, &ctx)) {
+    ua->ErrorMsg(T_("Failed to list restore sources.\n"));
+    return false;
+  }
+
+  ua->send->ArrayStart("restoresources");
+  for (const auto& [client, fileset] : ctx.sources) {
+    ua->send->ObjectStart();
+    ua->send->ObjectKeyValue("client", client.c_str(), "%s ");
+    ua->send->ObjectKeyValue("fileset", fileset.c_str(), "%s\n");
+    ua->send->ObjectEnd();
+  }
+  ua->send->ArrayEnd("restoresources");
   return true;
 }
 

@@ -210,6 +210,19 @@ access to the Director's ``status`` command and an authorized catalog. Partial
 or unavailable results are reported in the widget. The Director also exposes
 the information through ``status catalog`` in bconsole and JSON API mode.
 
+Restoring files
+---------------
+
+The restore wizard lists available ``FileSet@Client`` backup sources for the
+selected Director. Select a backup, browse and select files, enter a restore
+client and destination path, and review the job before submitting it.
+Plugin options can be entered manually; the displayed plugin hints are
+best-effort guidance.
+
+The console requires access to the Director's ``.restoresources`` command.
+Destination paths must be entered manually; destination browsing and the new
+relocation controls are not available in this workflow.
+
 Known differences and current limitations
 -----------------------------------------
 

@@ -298,17 +298,27 @@ test('loads the restore workflow selections', async ({ page }) => {
   await login(page)
   await openNav(page, 'nav-restore', /#\/restore/)
 
-  await waitForQSelectReady(page, 'restore-source-client')
-  await selectFirstQOption(page, 'restore-source-client', {
+  if (isMultiDirectorProfile) {
+    await selectFirstQOption(page, 'restore-source-director', { hasText: 'bareos-dir-2' })
+  }
+  await waitForQSelectReady(page, 'restore-source')
+  await selectFirstQOption(page, 'restore-source', {
     selected: () => waitForQSelectReady(page, 'restore-backup-job'),
   })
   await expect(page.locator('[data-testid="restore-backup-job"]')).toBeVisible()
   await waitForQSelectReady(page, 'restore-backup-job')
   await selectFirstQOption(page, 'restore-backup-job', { optionTimeoutMs: 8000 })
-  await expect(page.locator('[data-testid="restore-target-client"]')).toBeVisible()
-  await expect(page.locator('[data-testid="restore-job"]')).toBeVisible()
-  await expect(page.getByText('Browse Files', { exact: true })).toBeVisible()
-  await expect(page.locator('[data-testid="restore-submit"]')).toBeDisabled()
+  await expect(page.getByTestId('restore-next')).toBeEnabled({ timeout: 30000 })
+  await expect(page).toHaveURL(/[?&]jobid=\d+/)
+  await page.reload()
+  if (isMultiDirectorProfile) {
+    await expect(page.getByTestId('restore-source-director')).toHaveValue('bareos-dir-2')
+  }
+  await expect(page.getByTestId('restore-source')).toHaveValue(/@/)
+  await expect(page.getByTestId('restore-next')).toBeEnabled({ timeout: 30000 })
+  await page.getByTestId('restore-next').click()
+  await expect(page.getByTestId('restore-browser')).toBeVisible()
+  await expect(page.getByTestId('restore-next')).toBeDisabled()
 })
 
 test('restores a real file from a backup', async ({ page }) => {
@@ -333,9 +343,9 @@ test('restores a real file from a backup', async ({ page }) => {
   await login(page)
   await openNav(page, 'nav-restore', /#\/restore/)
 
-  await waitForQSelectReady(page, 'restore-source-client')
-  await selectFirstQOption(page, 'restore-source-client', {
-    hasText: /(^|\/\s*)bareos-fd$/,
+  await waitForQSelectReady(page, 'restore-source')
+  await selectFirstQOption(page, 'restore-source', {
+    hasText: /^SelfTest@bareos-fd$/,
     selected: () => waitForQSelectReady(page, 'restore-backup-job'),
   })
   await waitForQSelectReady(page, 'restore-backup-job')
@@ -343,26 +353,39 @@ test('restores a real file from a backup', async ({ page }) => {
     hasText: /backup-bareos-fd(?!-)/,
     optionTimeoutMs: 8000,
   })
+  await expect(page.getByTestId('restore-next')).toBeEnabled({ timeout: 30000 })
+  await page.getByTestId('restore-next').click()
 
   const browser = page.getByTestId('restore-browser')
   await expect(browser).toBeVisible({ timeout: 30000 })
-  const rootDirectory = browser.getByText('/', { exact: true })
-  if (await rootDirectory.count()) {
-    await rootDirectory.click()
-  }
-  for (const directory of relative('/', dirname(sourceFile)).split(sep).filter(Boolean)) {
-    const directoryEntry = browser.getByText(`${directory}/`, { exact: true })
-    await expect(directoryEntry).toBeVisible()
-    await directoryEntry.click()
+  async function selectFile() {
+    const rootDirectory = browser.getByText('/', { exact: true })
+    if (await rootDirectory.count()) {
+      await rootDirectory.click()
+    }
+    for (const directory of relative('/', dirname(sourceFile)).split(sep).filter(Boolean)) {
+      const directoryEntry = browser.getByText(`${directory}/`, { exact: true })
+      await expect(directoryEntry).toBeVisible()
+      await directoryEntry.click()
+    }
+
+    const fileRow = browser.getByText(basename(sourceFile), { exact: true })
+      .locator('xpath=ancestor::tr')
+    await expect(fileRow).toBeVisible()
+    await fileRow.locator('.q-checkbox').click()
   }
 
-  const fileName = basename(sourceFile)
-  const fileRow = browser.getByText(fileName, { exact: true })
-    .locator('xpath=ancestor::tr')
-  await expect(fileRow).toBeVisible()
-  await fileRow.locator('.q-checkbox').click()
+  await selectFile()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await page.getByRole('checkbox', { name: 'Include related jobs up to the last full backup' }).uncheck()
+  await expect(page.getByTestId('restore-next')).toBeEnabled({ timeout: 30000 })
+  await page.getByTestId('restore-next').click()
+  await expect(page.getByTestId('restore-next')).toBeDisabled()
+  await selectFile()
 
+  await page.getByTestId('restore-next').click()
   await page.getByRole('textbox', { name: 'Restore to (Where)' }).fill(destination)
+  await page.getByTestId('restore-next').click()
   await page.getByTestId('restore-submit').click()
   await page.getByRole('dialog').getByRole('button', { name: 'OK' }).click()
   await expect(page).toHaveURL(/#\/jobs/)

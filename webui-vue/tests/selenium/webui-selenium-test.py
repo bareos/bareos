@@ -182,13 +182,11 @@ class SeleniumVueTest(unittest.TestCase):
         )
 
     def test_restore_page_loads(self):
-        """Restore page is reachable and shows source client selector."""
+        """Restore page is reachable and shows the backup source selector."""
         self.login()
         self.by_testid("nav-restore").click()
         self.wait_for_url("#/restore")
-        self.wait_for(
-            By.XPATH, '//*[@data-testid="restore-source-client"]/ancestor::label[1]'
-        )
+        self.wait_for(By.XPATH, '//*[@data-testid="restore-source"]/ancestor::label[1]')
 
 
 def configure_from_env():

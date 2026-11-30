@@ -91,6 +91,7 @@ extern bool DotJobdefsCmd(UaContext* ua, const char* cmd);
 extern bool DotJobsCmd(UaContext* ua, const char* cmd);
 extern bool DotJobstatusCmd(UaContext* ua, const char* cmd);
 extern bool DotFilesetsCmd(UaContext* ua, const char* cmd);
+extern bool DotRestoreSourcesCmd(UaContext* ua, const char* cmd);
 extern bool DotClientsCmd(UaContext* ua, const char* cmd);
 extern bool DotConsolesCmd(UaContext* ua, const char* cmd);
 extern bool DotUsersCmd(UaContext* ua, const char* cmd);
@@ -239,6 +240,8 @@ static struct ua_cmdstruct commands[] = {
      false, false},
     {NT_(".filesets"), DotFilesetsCmd, T_("List all filesets"), NULL, false,
      false},
+    {NT_(".restoresources"), DotRestoreSourcesCmd,
+     T_("List accessible backup sources"), NULL, false, false},
     {NT_(".help"), DotHelpCmd, T_("Print parsable information about a command"),
      NT_("[ all ] [ item=cmd ] [ full ]"), false, false},
     {NT_(".jobdefs"), DotJobdefsCmd, T_("List all job defaults resources"),
