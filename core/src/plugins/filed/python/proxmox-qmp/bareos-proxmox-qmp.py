@@ -103,6 +103,13 @@ def get_snap_export_name(name):
 def get_snap_path(uid, name, path):
     return f"{path}/bqmp-{uid}-{name}.qcow2"
 
+def get_cbw_node(name):
+    return f"bqmp-cbw-{name}"
+
+
+def get_snap_access_node(name):
+    return f"bqmp-snac-{name}"
+
 
 def create_snapshot_image(uid, name, path, size):
     file = get_snap_path(uid, name, path)
@@ -193,6 +200,7 @@ class BQMPFacade:
         self.virtual_disks = {}
         self.snapshot_path = snapshot_path
         self.terminating = False
+        self.shutdown_event = asyncio.Event()
 
         if self.qga_socket == "none":
             self.qga_socket = None
@@ -247,7 +255,6 @@ class BQMPFacade:
                     "aio": "io_uring",
                     "cache": {"direct": True, "no-flush": True},
                 },
-                "backing": vdisk.upper_node,
                 "discard": "ignore",
                 "cache": {"direct": True, "no-flush": True},
             },
@@ -295,24 +302,45 @@ class BQMPFacade:
                     "sync": "none",
                     "job-id": get_snap_node(vdisk.disk_name),
                     "on-cbw-error": "break-snapshot",
+                    "on-target-error": "report",
+                    "filter-node-name": get_cbw_node(vdisk.disk_name),
+                    "auto-dismiss": False
                 },
             }
         )
 
     async def add_snapshot_export(self, devicename):
-        await self.qmp_execute(
-            "block-export-add",
+        await self.qmp_execute("blockdev-add",
             {
-                "id": get_snap_node(devicename),
+                "driver": "snapshot-access",
+                "node-name": get_snap_access_node(devicename),
+                "file": get_cbw_node(devicename)
+            })
+
+
+        await self.qmp_execute("block-export-add",
+            {
+                "id": get_snap_access_node(devicename),
                 "type": "nbd",
-                "node-name": get_node_name(devicename),
+                "node-name": get_snap_access_node(devicename),
                 "name": get_snap_node(devicename),
-                "bitmaps": ["bqmp-bitmap"],
-            },
-        )
+                "writable": False,
+                "bitmaps": [ {
+                    "node": get_node_name(devicename),
+                    "name": "bqmp-bitmap"
+                    } ]
+            })
 
     async def remove_snapshot_export(self, devicename):
-        await self.qmp_execute("block-export-del", {"id": get_snap_node(devicename)})
+        try:
+            await self.qmp_execute("block-export-del", {
+                    "id": get_snap_access_node(devicename)
+                })
+        except:
+            pass
+        await self.qmp.execute("blockdev-del", {
+                "node-name": get_snap_access_node(devicename)
+            })
 
     async def cancel_snapshot_backup(self, devicename):
         await self.qmp_execute(
@@ -435,6 +463,8 @@ class BQMPFacade:
                 nbd_addr,
                 "bqmp-bitmap",
                 backing_store,
+                self.listener,
+                self.shutdown_event,
                 disk_incremental,
             )
             index += 1
@@ -454,13 +484,20 @@ class BQMPFacade:
             await self.cancel_snapshot_backup(vdisk.disk_name)
         await self.wait_snapshot_jobs()
         await asyncio.sleep(3)
-        # stopping the nbd server removes all exports
+        # stopping the nbd server removes all exports, so we
+        # don't need to call remove_snapshot_export()
         await self.stop_nbd_server()
+        try:
+            await self.stop_nbd_server()
+        except qemu.qmp.qmp_client.ExecuteError:
+            # ignore error here as the nbd server might
+            # have already been shut down by the
+            # signal cleanup handler
+            pass
 
         # no transaction
         for d in self.selected_disks:
             vdisk = self.virtual_disks[d]
-            # await self.remove_snapshot_export(vdisk.disk_name)
             # delete blockdev
             await self.remove_snapshot_image(vdisk)
 
@@ -569,16 +606,31 @@ class BQMPFacade:
                 break
             await asyncio.sleep(3)
 
+    async def check_snapshot_jobs(self):
+        job_info = await self.qmp_execute("query-block-jobs")
+        if job_info is None or len(job_info) == 0:
+            return
+        wanted_jobs = [ job for job in job_info if job["device"] in self.selected_disks ]
+        for job in wanted_jobs:
+            if "error" in job:
+                dev = job["device"]
+                msg = job["error"]
+                raise Exception(f"qemu block job {dev} failed: {msg}")
+
     async def wait_snapshot_jobs(self):
         while True:
             job_info = await self.qmp_execute("query-block-jobs")
             if job_info is None or len(job_info) == 0:
                 break
-            wanted_job = [
-                job for job in job_info if job["device"] in self.selected_disks
-            ]
-            if len(wanted_job) == 0:
+
+            snap_job_names = [ get_snap_node(n) for n in self.selected_disks ]
+            wanted_jobs = [ job for job in job_info if job["device"] in snap_job_names ]
+            if len(wanted_jobs) == 0:
                 break
+
+            for job in wanted_jobs:
+                if job["status"] == "concluded":
+                    await self.qmp_execute("job-dismiss", { "id": job["device"] })
             await asyncio.sleep(1)
 
     async def cancel_backup_job(self, force=False):
@@ -803,7 +855,8 @@ class BQMPFacade:
 
     async def run_backup(self, devices, nbd_targets, incremental):
         self.listener = qemu.qmp.EventListener(
-            ("BLOCK_JOB_COMPLETED", "BLOCK_JOB_CANCELLED", "BLOCK_JOB_ERROR")
+            ("BLOCK_JOB_COMPLETED", "BLOCK_JOB_CANCELLED",
+                "BLOCK_JOB_ERROR", "BLOCK_IO_ERROR")
         )
         self.qmp.register_listener(self.listener)
 
@@ -822,6 +875,12 @@ class BQMPFacade:
             self.qmp.remove_listener(self.listener)
 
     async def run_snapshot_backup(self, store_path, incremental=False):
+        self.listener = qemu.qmp.EventListener(
+            ("BLOCK_JOB_COMPLETED", "BLOCK_JOB_CANCELLED",
+                "BLOCK_JOB_ERROR", "BLOCK_IO_ERROR")
+        )
+        self.qmp.register_listener(self.listener)
+
         backing_store = None
         exports = []
         for d in self.selected_disks:
@@ -839,11 +898,13 @@ class BQMPFacade:
         try:
             await self.start_snapshot_backup(incremental)
             await self.pull_snapshot_blocks(backing_store, incremental)
+            await self.check_snapshot_jobs()
             await self.end_snapshot_backup()
         except Exception as e:
             await self.abort_snapshot_backup()
             raise e
         finally:
+            self.qmp.remove_listener(self.listener)
             backing_store.close()
 
 
@@ -879,8 +940,8 @@ def restore_to_images(store_path, devicenames, image_path, incr=False):
         f.close()
 
 
-async def cleanup(bqmp, devicenames):
-    for name in devicenames:
+async def cleanup(bqmp):
+    for name in bqmp.selected_disks:
         vdisk = bqmp.virtual_disks[name]
         try:
             await bqmp.destroy_nbd_target(get_backup_target(name))
@@ -966,6 +1027,8 @@ async def main(
 
     if cmd in [CMD_CLEANUP, CMD_RESET]:
         await bqmp.test_query_block()
+        await bqmp.check_snapshot_jobs()
+        await bqmp.wait_snapshot_jobs()
         # await bqmp.test_query_nodes()
         await bqmp.test_query_jobs()
         if cmd == CMD_RESET:
@@ -974,14 +1037,14 @@ async def main(
                     await bqmp.remove_bitmap(devicenode)
                 except:
                     pass
-        await cleanup(bqmp, devicenames)
+        await cleanup(bqmp)
 
     elif cmd in [CMD_BACKUP, CMD_INCR]:
         # doing a backup
         incremental = cmd == CMD_INCR
 
         # cleanup in case of an unclean job shutdown
-        await cleanup(bqmp, devicenames)
+        await cleanup(bqmp)
 
         await bqmp.connect_ga()
 
@@ -992,6 +1055,9 @@ async def main(
         bqmp.nbd_port = nbd_port
 
         if PULL_MODE:
+            loop = asyncio.get_running_loop()
+            for s in [signal.SIGINT, signal.SIGPIPE, signal.SIGTERM, signal.SIGALRM]:
+                loop.add_signal_handler(s, signal_cleanup, s, loop, None, bqmp)
             await bqmp.run_snapshot_backup(store_path, incremental)
         else:
             server = await run_nbd_server(
@@ -1029,27 +1095,28 @@ async def main(
 
 def signal_cleanup(signum, event_loop, server, bqmp):
     if signum == signal.SIGALRM:
-        sys.stderr.write(
-            f"bqmp: write backpressure threshold exceeded, shutting down\n"
-        )
+        log(f"bqmp: write backpressure threshold exceeded, shutting down\n")
     else:
-        sys.stderr.write(f"bqmp: signal {signum} received, shutting down\n")
+        log(f"bqmp: signal {signum} received, shutting down\n")
     asyncio.create_task(async_cleanup(event_loop, server, bqmp))
 
 
 async def async_cleanup(event_loop, server, bqmp):
     global unclean_shutdown
     unclean_shutdown = True
+    bqmp.shutdown_event.set()
+
     if bqmp is not None:
         await bqmp.cancel_backup_job()
         await asyncio.sleep(3)
         await bqmp.cancel_backup_job(force=True)
-    await server.discard()
-    server.task.cancel()
-    try:
-        await server.task
-    except asyncio.CancelledError:
-        pass
+    if server is not None:
+        await server.discard()
+        server.task.cancel()
+        try:
+            await server.task
+        except asyncio.CancelledError:
+            pass
 
 
 async def run_nbd_server(port, path, nbd_targets, incr):
@@ -1090,17 +1157,22 @@ async def main_wrapper(
             snapshot_path,
         )
     except Exception as e:
-        raise e
-        sys.stderr.write(str(e))
-        sys.stderr.write("\n")
+        # raise e # for debugging
+        log(str(e))
         sys.exit(3)
+
+
+def log(msg):
+    sys.stderr.write(msg)
+    sys.stderr.write('\n')
+    sys.stderr.flush()
 
 
 if __name__ == "__main__":
     # logging.basicConfig(level=logging.DEBUG)
 
     if len(sys.argv) < 5:
-        sys.stderr.write("invalid arguments\n")
+        log("invalid arguments\n")
         sys.exit(1)
     command = sys.argv[1]
     qmp_path = sys.argv[2]
@@ -1128,14 +1200,14 @@ if __name__ == "__main__":
     elif command == "toimage":
         op = CMD_TOIMAGE
     elif command != "backup":
-        sys.stderr.write("invalid arguments\n")
+        log("invalid arguments\n")
         sys.exit(1)
     else:
         op = CMD_BACKUP
 
     if op in [CMD_BACKUP, CMD_INCR]:
         if (store_path is None or store_path == "-") and sys.stdout.isatty():
-            sys.stderr.write("no storage path given and stdout is a tty\n")
+            log("no storage path given and stdout is a tty\n")
             sys.exit(2)
 
     count = 0

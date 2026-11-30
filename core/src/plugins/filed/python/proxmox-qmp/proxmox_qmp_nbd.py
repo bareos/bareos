@@ -707,8 +707,9 @@ def log(s):
     sys.stderr.flush()
 
 
-def read_nbd_image(
-    drv_index, export, nbd_addr, bitmap_name, backing_store, incremental=False
+async def read_nbd_image(
+    drv_index, export, nbd_addr, bitmap_name, backing_store,
+    listener, shutdown_event, incremental=False
 ):
     has_dirty = False
     has_alloc = False
@@ -785,6 +786,26 @@ def read_nbd_image(
                     nbdconn, subrange_offset, alloc_length, drv_index, backing_store
                 )
             subrange_offset += alloc_length
+            # check for block job events
+            await asyncio.sleep(0) # yield to asyncio event loop
+            if shutdown_event.is_set():
+                log("shutdown event received")
+                break
+            if not listener.empty():
+                event = await listener.get()
+                event_data = event["data"]
+                error = None
+                dev = "?"
+                if "device" in event_data:
+                    dev = even_data["device"]
+                event_type = event["event"]
+                if "error" in event_data:
+                    error = event_data["error"]
+                if error is not None or event_type != "BLOCK_JOB_COMPLETED":
+                    raise Exception(f"qemu block job {dev} failed: {event_type} {error}")
+
+            if shutdown_event.is_set():
+                break
 
     nbdconn.shutdown()
 
@@ -798,29 +819,20 @@ def find_alloc_at(block_map, target_offset, max_end):
 
 
 def read_nbd_range(nbdconn, offset, length, drv_index, backing_store):
-    # print(f"read_nbd_range {offset},{length}")
+    # log(f"read_nbd_range {offset},{length}")
     MAX_CHUNK_SIZE = 32 * 1024 * 1024
     curr = offset
     end = offset + length
 
     while curr < end:
         to_read = min(MAX_CHUNK_SIZE, end - curr)
-        data = nbdconn.pread(to_read, curr)
+        try:
+            data = nbdconn.pread(to_read, curr)
+        except nbd.Error as e:
+            if "EINVAL" in str(e):
+                raise Exception("Error: snapshot turned invalid - not enough disk space at <snapshotpath>?")
+            else:
+                raise e
+
         backing_store.write(drv_index, curr, data)
         curr += to_read
-
-
-async def test2():
-    testdata = b"A" * 1024 * 1024
-    exports = ("Test", 10000)
-    store = AsyncBackingStore(exports)
-    print("1")
-    await store.init_async()
-    for i in range(0, 1024):
-        await store.write_async(0, i * len(testdata), testdata)
-    await store.close_async()
-    print("2")
-
-
-if __name__ == "__main__":
-    asyncio.run(test2())
