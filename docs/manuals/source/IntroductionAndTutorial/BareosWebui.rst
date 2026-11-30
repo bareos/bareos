@@ -292,8 +292,8 @@ This is the default profile, giving access to all Bareos resources and allowing 
    :caption: bareos-dir.d/profile/webui-admin.conf
 
    Profile {
-     Name = webui-admin
-     CommandACL = !.bvfs_clear_cache, !.exit, !.sql, !configure, !create, !delete, !purge, !sqlquery, !umount, !unmount, *all*
+     Name = "webui-admin"
+     CommandACL = !.bvfs_clear_cache, !.exit, !.sql, !configure, !create, !delete, !purge, !prune, !sqlquery, !umount, !unmount, *all*
      Job ACL = *all*
      Schedule ACL = *all*
      Catalog ACL = *all*
@@ -837,26 +837,27 @@ Access Control is configured in :config:option:`dir/profile`,
 Below are some example profile resources that should serve you as guidance to
 configure access to certain elements of the |webui| to your needs and use cases.
 
-Full Access
-~~~~~~~~~~~
+Administrative Access
+~~~~~~~~~~~~~~~~~~~~~
 
-No restrictions are given by :config:option:`dir/profile`,
-everything is allowed. This profile is included in the |webui| package.
+The **bareos-director** package provides this profile, which allows access to
+all resources but restricts some commands.
 
 .. code-block:: cfg
    :caption: Profile Resource - Administrator Access Example
 
    Profile {
-      Name = "webui-admin"
-      CommandACL = *all*
-      JobACL = *all*
-      ScheduleACL = *all*
-      CatalogACL = *all*
-      PoolACL = *all*
-      StorageACL = *all*
-      ClientACL = *all*
-      FilesetACL = *all*
-      WhereACL = *all*
+     Name = "webui-admin"
+     CommandACL = !.bvfs_clear_cache, !.exit, !.sql, !configure, !create, !delete, !purge, !prune, !sqlquery, !umount, !unmount, *all*
+     Job ACL = *all*
+     Schedule ACL = *all*
+     Catalog ACL = *all*
+     Pool ACL = *all*
+     Storage ACL = *all*
+     Client ACL = *all*
+     FileSet ACL = *all*
+     Where ACL = *all*
+     Plugin Options ACL = *all*
    }
 
 Limited Access
