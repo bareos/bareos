@@ -36,6 +36,10 @@
     </q-badge>
     <q-spinner v-if="loading && !chartData.labels.length" size="40px" />
     <div v-else-if="!chartData.labels.length" class="text-grey text-caption text-center">
+      <div v-if="summary.totalBytesAvailableDirectors">
+        {{ formatBytes(summary.totalBytes) }}
+        {{ summary.totalBytesAvailableDirectors < summary.directors ? t('Partial total') : t('Total') }}
+      </div>
       {{ summary.status === 'error' || summary.status === 'unavailable'
         ? t('Catalog status unavailable')
         : t('No table size data available') }}

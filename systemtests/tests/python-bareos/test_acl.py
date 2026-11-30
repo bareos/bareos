@@ -69,12 +69,14 @@ class PythonBareosAclTest(bareos_unittest.Json):
                 console.call("gui on")
                 if api:
                     console.call(".api 2")
-                result = console.call("status catalog").decode("utf-8")
-                if api:
-                    self.assertRegex(result, r'"status"\s*:\s*"unavailable"')
-                else:
-                    self.assertIn("Status: unavailable", result)
-                self.assertIn("Failed to open catalog database", result)
+                for command in ("status catalog catalog=MyCatalog", "status catalog"):
+                    with self.subTest(command=command):
+                        result = console.call(command).decode("utf-8")
+                        if api:
+                            self.assertRegex(result, r'"status"\s*:\s*"unavailable"')
+                        else:
+                            self.assertIn("Status: unavailable", result)
+                        self.assertIn("Failed to open catalog database", result)
                 self.assertIn("bareos", console.call("version").decode("utf-8").lower())
 
     def test_restore_with_client_acl(self):

@@ -92,6 +92,27 @@ describe('catalog status widget', () => {
     }
   })
 
+  it('shows an available catalog total when no table breakdown is available', () => {
+    const app = createApp(CatalogStatusWidget)
+    app.component('q-badge', defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) }))
+    app.component('q-tooltip', defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) }))
+    app.component('q-spinner', defineComponent({ setup: () => () => null }))
+    const aggregate = aggregateDirectorDashboardSnapshots([
+      { director: 'A', catalogStatus: {
+        status: 'ok', catalog: { totalBytesAvailable: true, totalBytes: 42 }, tables: [],
+      } },
+    ])
+    app.provide(DASHBOARD_CONTEXT_KEY, { aggregate: ref(aggregate), loading: ref(false) })
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      expect(host.textContent).toContain('42.00 B')
+      expect(host.textContent).toContain('No table size data available')
+    } finally {
+      app.unmount()
+    }
+  })
+
   it('shows the Director error when all catalog statuses are unavailable', () => {
     const app = createApp(CatalogStatusWidget)
     app.component('q-badge', defineComponent({

@@ -191,10 +191,10 @@ const recentCols = computed(() => {
     {
       name: 'speed',
       label: t('Speed'),
-      field: 'speed',
+      field: jobSpeedBps,
       align: 'right',
       sortable: true,
-      sort: (_a, _b, rowA, rowB) => jobSpeedBps(rowA) - jobSpeedBps(rowB),
+      sort: (a, b) => a - b,
     },
   ]
 

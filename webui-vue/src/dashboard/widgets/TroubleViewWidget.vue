@@ -126,6 +126,7 @@ async function loadTroubleLines(forceRefresh = false) {
       error.value = ''
       truncated.value = false
       totalTroubleJobs.value = 0
+      loading.value = false
     }
     return
   }

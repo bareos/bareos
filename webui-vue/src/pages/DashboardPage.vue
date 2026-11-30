@@ -125,7 +125,7 @@
         {{ t('Drag widgets to reposition. Resize from the bottom-right corner. Click the gear icon to configure a widget.') }}
       </span>
       <span v-else>
-        Resize from the bottom-right corner. Tap the gear icon to configure a widget.
+        {{ t('Resize from the bottom-right corner. Tap the gear icon to configure a widget.') }}
       </span>
     </q-banner>
 

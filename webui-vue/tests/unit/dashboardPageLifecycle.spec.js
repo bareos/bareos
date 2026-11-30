@@ -25,13 +25,46 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it, vi } from 'vitest'
 import { useDirectorStore } from '../../src/stores/director.js'
 
-vi.mock('quasar', () => ({ useQuasar: () => ({ screen: { lt: { sm: false } } }) }))
+const { screen } = vi.hoisted(() => ({ screen: { lt: { sm: false } } }))
+vi.mock('quasar', () => ({ useQuasar: () => ({ screen }) }))
 vi.mock('../../src/dashboard/DashboardGrid.vue', () => ({ default: defineComponent({ setup: () => () => null }) }))
 vi.mock('../../src/dashboard/WidgetPickerDialog.vue', () => ({ default: defineComponent({ setup: () => () => null }) }))
 vi.mock('../../src/dashboard/WidgetConfigDialog.vue', () => ({ default: defineComponent({ setup: () => () => null }) }))
 const { default: DashboardPage } = await import('../../src/pages/DashboardPage.vue')
 
 describe('dashboard page lifecycle', () => {
+  it('translates mobile edit instructions', async () => {
+    screen.lt.sm = true
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useDirectorStore().fetchAvailableDirectors = vi.fn().mockResolvedValue()
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/dashboard/:slug?', component: DashboardPage }],
+    })
+    await router.push('/dashboard')
+    await router.isReady()
+    const app = createApp(DashboardPage)
+    app.use(pinia)
+    app.use(router)
+    app.use(createI18n({ legacy: false, locale: 'en', messages: { en: {
+      'Resize from the bottom-right corner. Tap the gear icon to configure a widget.': 'Translated mobile instructions',
+    } }, missingWarn: false, fallbackWarn: false }))
+    const wrapper = defineComponent({ setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()) })
+    for (const name of ['q-banner', 'q-btn', 'q-card', 'q-card-actions', 'q-card-section', 'q-dialog', 'q-icon', 'q-input', 'q-page', 'q-route-tab', 'q-separator', 'q-space', 'q-tabs']) {
+      app.component(name, wrapper)
+    }
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      host.querySelector('[data-testid="dashboard-edit-layout"]').click()
+      await vi.waitFor(() => expect(host.textContent).toContain('Translated mobile instructions'))
+    } finally {
+      app.unmount()
+      screen.lt.sm = false
+    }
+  })
+
   it('does not start an interval when Director loading finishes after unmount', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)

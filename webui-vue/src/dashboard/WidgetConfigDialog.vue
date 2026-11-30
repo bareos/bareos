@@ -29,7 +29,7 @@
 -->
 <template>
   <q-dialog :model-value="modelValue" @update:model-value="$emit('update:modelValue', $event)">
-    <q-card style="min-width:400px; max-width:560px; width:100%">
+    <q-card style="max-width:560px; width:100%">
       <q-card-section class="panel-header row items-center">
         <span>{{ t('Configure Widget') }}</span>
         <q-space />

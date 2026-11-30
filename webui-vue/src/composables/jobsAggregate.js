@@ -151,6 +151,31 @@ function overlayRuntimeStatuses(jobs, runtimeJobs) {
   }))
 }
 
+export function createJobsSnapshotCache() {
+  let current = null
+  return {
+    invalidate() {
+      current = null
+    },
+    load(key, fetchSnapshot) {
+      if (current?.key === key) return current.promise
+      const entry = { key }
+      current = entry
+      entry.promise = (async () => {
+        try {
+          const result = await fetchSnapshot()
+          if (current === entry && result.directorErrors.length) current = null
+          return result
+        } catch (error) {
+          if (current === entry) current = null
+          throw error
+        }
+      })()
+      return entry.promise
+    },
+  }
+}
+
 export async function fetchAggregatedJobsPage(
   credentials,
   directors,
@@ -176,25 +201,37 @@ export async function fetchAggregatedJobsPage(
     const results = await Promise.allSettled(directors.map(async director => {
       const client = await createDirectorCommandClient({ ...credentials, director })
       try {
-        const jobResults = await Promise.all(filters.map(currentStatusFilter => client.call(
-          `llist jobs${buildJobsFilterClause({
-            statusFilter: currentStatusFilter, levelFilter, typeFilter, jobFilter, clientFilter, days,
-          })}`
-        )))
-        return jobResults.flatMap(result => decorateJobs(result?.jobs, director))
+        const [jobResults, statusResult] = await Promise.all([
+          Promise.all(filters.map(currentStatusFilter => client.call(
+            `llist jobs${buildJobsFilterClause({
+              statusFilter: currentStatusFilter, levelFilter, typeFilter, jobFilter, clientFilter, days,
+            })}`
+          ))),
+          Promise.allSettled([client.call('status director')]),
+        ])
+        const status = statusResult[0]
+        return {
+          jobs: overlayRuntimeStatuses(
+            jobResults.flatMap(result => decorateJobs(result?.jobs, director)),
+            decorateRuntimeJobs(status.status === 'fulfilled' ? status.value?.running : [])
+          ),
+          errors: status.status === 'rejected'
+            ? [{ director, message: `status director: ${status.reason?.message ?? String(status.reason)}` }]
+            : [],
+        }
       } finally {
         client.disconnect()
       }
     }))
     const matchingJobs = filterJobsBySearch(sortJobsByPagination(
-      results.flatMap(result => result.status === 'fulfilled' ? result.value : []), pagination
+      results.flatMap(result => result.status === 'fulfilled' ? result.value.jobs : []), pagination
     ), normalizedSearchTerm)
     return {
       jobs: paginateJobs(matchingJobs, pagination),
       totalJobs: matchingJobs.length,
       directorErrors: results.flatMap((result, index) => result.status === 'rejected'
         ? [{ director: directors[index], message: result.reason?.message ?? 'Failed to load jobs.' }]
-        : []),
+        : result.value.errors),
     }
   }
 

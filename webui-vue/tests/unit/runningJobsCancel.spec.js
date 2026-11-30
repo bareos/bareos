@@ -158,9 +158,11 @@ describe('running-job cancellation', () => {
         await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBe(index + 1))
         const socket = FakeWebSocket.instances[index]
         socket.open()
+        expect(socket.sent[0]).toMatchObject({ type: 'session', director: 'a' })
         socket.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
         await vi.waitFor(() => expect(socket.sent.some(item => item.type === 'command')).toBe(true))
         const request = socket.sent.find(item => item.type === 'command')
+        expect(request.command).toBe(`cancel jobid=${index + 1} yes`)
         if (index === 0) await switchActiveDirector('b')
         socket.onmessage?.({ data: JSON.stringify({ type: 'response', id: request.id, data: {} }) })
       }

@@ -170,12 +170,13 @@ const snapshots    = ref([])
 const snapshotErrors = ref([])
 const poolErrors = ref([])
 const directorErrors = computed(() => [
-  ...snapshotErrors.value,
+  ...snapshotErrors.value.filter(error => props.activeDirectors.includes(error.director)),
   ...poolErrors.value.filter(error => props.activeDirectors.includes(error.director)),
 ])
 const loading      = ref(false)
 const refreshToken = ref(0)
 const pools        = ref([])
+const scopedPools  = computed(() => pools.value.filter(pool => props.activeDirectors.includes(pool.director)))
 const poolLoading  = ref(false)
 const poolRefreshToken = ref(0)
 const analyticsResult = ref({ jobs: [], directorErrors: [], directors: [] })
@@ -190,7 +191,6 @@ let _latestPoolRequestId = 0
 let _latestAnalyticsRequestId = 0
 let _dataRequestsInFlight = 0
 let _poolRequestsInFlight = 0
-let _analyticsRequestsInFlight = 0
 
 // Pool data changes infrequently — only re-fetch every POOL_REFRESH_EVERY
 // normal refresh cycles (≈ every 10 minutes at the default 60 s interval).
@@ -202,7 +202,9 @@ const POOL_REFRESH_EVERY = 10
 const ANALYTICS_REFRESH_EVERY = 6
 let _refreshCount = 0
 
-const aggregate = computed(() => aggregateDirectorDashboardSnapshots(snapshots.value))
+const aggregate = computed(() => aggregateDirectorDashboardSnapshots(
+  snapshots.value.filter(snapshot => props.activeDirectors.includes(snapshot.director))
+))
 const hasAnalyticsWidgets = computed(() => props.dashboard.widgets.some(widget => (
   widget.type.startsWith('analytics-')
 )))
@@ -211,11 +213,11 @@ async function fetchAnalyticsData(credentials, requestId, directors) {
   if (!hasAnalyticsWidgets.value) {
     if (requestId === _latestAnalyticsRequestId) {
       analyticsResult.value = { jobs: [], directorErrors: [], directors }
+      analyticsLoading.value = false
     }
     return
   }
 
-  _analyticsRequestsInFlight += 1
   analyticsLoading.value = true
   try {
     const result = await fetchAggregatedAnalytics(credentials, directors)
@@ -231,8 +233,7 @@ async function fetchAnalyticsData(credentials, requestId, directors) {
       }
     }
   } finally {
-    _analyticsRequestsInFlight = Math.max(0, _analyticsRequestsInFlight - 1)
-    analyticsLoading.value = _analyticsRequestsInFlight > 0
+    if (requestId === _latestAnalyticsRequestId) analyticsLoading.value = false
   }
 }
 
@@ -267,14 +268,12 @@ async function fetchData({ forcePools = false, forceAnalytics = false } = {}) {
     poolLoading.value = true
   }
   try {
-    const [results] = await Promise.all([
-      Promise.allSettled(
-        directors.map(d =>
-          fetchDirectorDashboardSnapshot({ ...credentials, director: d }, { includePools })
-        )
-      ),
-      includeAnalytics ? fetchAnalyticsData(credentials, analyticsRequestId, directors) : Promise.resolve(),
-    ])
+    if (includeAnalytics) void fetchAnalyticsData(credentials, analyticsRequestId, directors)
+    const results = await Promise.allSettled(
+      directors.map(d =>
+        fetchDirectorDashboardSnapshot({ ...credentials, director: d }, { includePools })
+      )
+    )
     const fresh = results.map((result, index) => result.status === 'fulfilled'
       ? result.value
       : {
@@ -338,7 +337,7 @@ watch(hasAnalyticsWidgets, () => fetchData({ forcePools: true, forceAnalytics: t
 
 provide(DASHBOARD_CONTEXT_KEY, {
   aggregate,
-  pools,
+  pools: scopedPools,
   loading,
   poolLoading,
   refresh,

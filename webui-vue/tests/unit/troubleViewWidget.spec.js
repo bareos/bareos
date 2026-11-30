@@ -101,6 +101,36 @@ describe('trouble view', () => {
     }
   })
 
+  it('stops loading when the Director selection is cleared during a request', async () => {
+    let resolveLog
+    const log = new Promise(resolve => { resolveLog = resolve })
+    mocks.createClient.mockResolvedValue({ call: () => log, disconnect: vi.fn() })
+    const activeDirectors = ref(['A'])
+    const app = createApp(TroubleViewWidget)
+    app.provide(DASHBOARD_CONTEXT_KEY, {
+      activeDirectors, refreshToken: ref(0),
+      aggregate: ref({ jobsPast24h: [{ id: 7, name: 'Job A', director: 'A', status: 'E' }] }),
+    })
+    const wrapper = defineComponent({
+      setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()),
+    })
+    for (const name of ['q-btn', 'q-banner', 'q-scroll-area', 'q-icon', 'q-list', 'q-item', 'q-item-section', 'q-item-label']) {
+      app.component(name, wrapper)
+    }
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      await vi.waitFor(() => expect(host.textContent).toContain('Loading…'))
+      activeDirectors.value = []
+      await vi.waitFor(() => expect(host.textContent).not.toContain('Loading…'))
+      resolveLog({ joblog: [{ logtext: 'stale result' }] })
+      await vi.waitFor(() => expect(host.textContent).not.toContain('stale result'))
+    } finally {
+      resolveLog({ joblog: [] })
+      app.unmount()
+    }
+  })
+
   it('associates duplicate job IDs with the correct Director and job', async () => {
     mocks.createClient.mockImplementation(async ({ director }) => ({
       call: async () => ({ joblog: [{ jobid: 7, logtext: `Error: ${director} failed` }] }),

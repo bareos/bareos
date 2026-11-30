@@ -341,6 +341,12 @@ const statusRows = computed(() => {
       count: count('R'),
       jobsQuery: withJobsStatusFilterQuery({}, 'R'),
     },
+    {
+      label: t('Waiting'),
+      color: '#9e9e9e',
+      count: count('C'),
+      jobsQuery: withJobsStatusFilterQuery({}, 'C'),
+    },
   ]
 })
 

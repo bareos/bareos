@@ -88,7 +88,7 @@ const chartOptions = computed(() => ({
     tooltip: {
       callbacks: {
         label(ctx) {
-          return ` ${ctx.label}: ${ctx.raw} volume${ctx.raw !== 1 ? 's' : ''}`
+          return ` ${ctx.label} - ${t('Volumes')}: ${ctx.raw}`
         },
       },
     },

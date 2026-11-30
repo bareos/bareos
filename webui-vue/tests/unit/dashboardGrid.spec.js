@@ -57,8 +57,10 @@ vi.mock('../../src/dashboard/widgetRegistry.js', async () => {
         h('span', { class: 'pools' }, JSON.stringify(context.pools.value)),
         h('span', { class: 'analytics' }, JSON.stringify(context.analyticsJobs.value)),
         h('span', { class: 'analytics-scope' }, String(context.analyticsScopeMatches.value)),
+        h('span', { class: 'analytics-loading' }, String(context.analyticsLoading.value)),
         h('span', { class: 'catalog' }, JSON.stringify(context.aggregate.value.catalogStatusSummary)),
         h('span', { class: 'catalog-statuses' }, JSON.stringify(context.aggregate.value.catalogStatuses)),
+        h('span', { class: 'recent-jobs' }, JSON.stringify(context.aggregate.value.recentJobs)),
       ])
     },
   })
@@ -74,6 +76,97 @@ function deferred() {
 }
 
 describe('DashboardGrid refresh', () => {
+  it('publishes live snapshots without waiting for analytics', async () => {
+    const analytics = deferred()
+    fetchSnapshot.mockReset()
+    fetchAnalytics.mockReset()
+    fetchSnapshot.mockResolvedValue({ director: 'A', recentJobs: [{ id: 7 }] })
+    fetchAnalytics.mockReturnValue(analytics.promise)
+    const app = createApp(DashboardGrid, {
+      dashboard: {
+        id: 'test',
+        widgets: [{ id: 'one', type: 'analytics-summary', layout: { x: 0, y: 0, w: 3, h: 3 } }],
+      },
+      activeDirectors: ['A'],
+    })
+    app.use(createPinia())
+    app.component('q-icon', defineComponent({ setup: () => () => null }))
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      await vi.waitFor(() => expect(host.querySelector('.recent-jobs').textContent).toContain('"id":7'))
+    } finally {
+      analytics.resolve({ jobs: [], directorErrors: [] })
+      app.unmount()
+    }
+  })
+
+  it('hides jobs from removed Directors while the new scope loads', async () => {
+    const pending = deferred()
+    fetchSnapshot.mockReset()
+    fetchAnalytics.mockReset()
+    fetchSnapshot.mockImplementation(({ director }) => Promise.resolve({
+      director, recentJobs: [{ id: director === 'A' ? 1 : 2, director }],
+      pools: [{ name: `Pool${director}`, director }],
+    }))
+    const directors = ref(['A', 'B'])
+    const dashboard = {
+      id: 'test',
+      widgets: [{ id: 'one', type: 'recent-jobs', layout: { x: 0, y: 0, w: 3, h: 3 } }],
+    }
+    const app = createApp(defineComponent({
+      setup: () => () => h(DashboardGrid, { dashboard, activeDirectors: directors.value }),
+    }))
+    app.use(createPinia())
+    app.component('q-icon', defineComponent({ setup: () => () => null }))
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      await vi.waitFor(() => expect(host.querySelector('.recent-jobs').textContent).toContain('"id":1'))
+      fetchSnapshot.mockReturnValue(pending.promise)
+      directors.value = ['B']
+      await nextTick()
+      expect(host.querySelector('.recent-jobs').textContent).not.toContain('"id":1')
+      expect(host.querySelector('.recent-jobs').textContent).toContain('"id":2')
+      expect(host.querySelector('.pools').textContent).not.toContain('PoolA')
+      expect(host.querySelector('.pools').textContent).toContain('PoolB')
+    } finally {
+      pending.resolve({ director: 'B', recentJobs: [] })
+      app.unmount()
+    }
+  })
+
+  it('stops analytics loading when the current request finishes before an older one', async () => {
+    const old = deferred()
+    fetchSnapshot.mockReset()
+    fetchAnalytics.mockReset()
+    fetchSnapshot.mockImplementation(({ director }) => Promise.resolve({ director }))
+    fetchAnalytics.mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce({ jobs: [{ id: 2 }], directorErrors: [] })
+    const directors = ref(['A'])
+    const dashboard = {
+      id: 'test',
+      widgets: [{ id: 'one', type: 'analytics-summary', layout: { x: 0, y: 0, w: 3, h: 3 } }],
+    }
+    const app = createApp(defineComponent({
+      setup: () => () => h(DashboardGrid, { dashboard, activeDirectors: directors.value }),
+    }))
+    app.use(createPinia())
+    app.component('q-icon', defineComponent({ setup: () => () => null }))
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      directors.value = ['B']
+      await vi.waitFor(() => {
+        expect(host.querySelector('.analytics').textContent).toContain('"id":2')
+        expect(host.querySelector('.analytics-loading').textContent).toBe('false')
+      })
+    } finally {
+      old.resolve({ jobs: [], directorErrors: [] })
+      app.unmount()
+    }
+  })
+
   it('reports an unreachable director as unavailable in the catalog summary', async () => {
     fetchSnapshot.mockReset()
     fetchAnalytics.mockReset()
@@ -132,7 +225,7 @@ describe('DashboardGrid refresh', () => {
     try {
       host.querySelector('button').click()
       await vi.waitFor(() => expect(fetchSnapshot).toHaveBeenCalledTimes(2))
-      slowSnapshot.resolve({ director: 'dir', pools: [{ name: 'PoolA' }] })
+      slowSnapshot.resolve({ director: 'dir', pools: [{ name: 'PoolA', director: 'dir' }] })
       slowAnalytics.resolve({ jobs: [{ id: 42 }], directorErrors: [] })
       await vi.waitFor(() => {
         expect(host.querySelector('.pools').textContent).toContain('PoolA')
@@ -150,7 +243,7 @@ describe('DashboardGrid refresh', () => {
     fetchSnapshot.mockReset()
     fetchAnalytics.mockReset()
     fetchSnapshot.mockReturnValueOnce(oldSnapshot.promise)
-      .mockResolvedValueOnce({ director: 'new', pools: [{ name: 'NewPool' }] })
+      .mockResolvedValueOnce({ director: 'new', pools: [{ name: 'NewPool', director: 'new' }] })
     fetchAnalytics.mockReturnValueOnce(oldAnalytics.promise)
       .mockResolvedValueOnce({ jobs: [{ id: 99 }], directorErrors: [] })
     const directors = ref(['old'])
@@ -173,7 +266,7 @@ describe('DashboardGrid refresh', () => {
         expect(host.querySelector('.pools').textContent).toContain('NewPool')
         expect(host.querySelector('.analytics').textContent).toContain('99')
       })
-      oldSnapshot.resolve({ director: 'old', pools: [{ name: 'OldPool' }] })
+      oldSnapshot.resolve({ director: 'old', pools: [{ name: 'OldPool', director: 'old' }] })
       oldAnalytics.resolve({ jobs: [{ id: 1 }], directorErrors: [] })
       await new Promise(resolve => setTimeout(resolve, 0))
       expect(host.querySelector('.pools').textContent).toContain('NewPool')

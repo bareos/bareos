@@ -48,10 +48,20 @@ vi.mock('../../src/stores/director.js', () => ({
 vi.mock('../../src/stores/settings.js', () => ({
   useSettingsStore: () => ({ locale: 'en' }),
 }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key === 'Volumes' ? 'Datentraeger' : key }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('vue-chartjs', () => ({
+  Doughnut: defineComponent({
+    props: ['data', 'options'],
+    setup: props => () => h('div', {
+      class: 'chart-data',
+      'data-tooltip': props.options?.plugins?.tooltip?.callbacks?.label?.({ label: 'PoolA', raw: 1 }),
+    }, JSON.stringify(props.data)),
+  }),
+}))
 
 const { default: AnalyticsWidgets } = await import('../../src/dashboard/widgets/AnalyticsWidgets.vue')
+const { default: PoolVolumesChartWidget } = await import('../../src/dashboard/widgets/PoolVolumesChartWidget.vue')
 
 function deferred() {
   let resolve
@@ -87,6 +97,26 @@ function mountDashboardWidget(type, jobs) {
 }
 
 describe('standalone analytics', () => {
+  it('localizes pool volume chart tooltips', () => {
+    const app = createApp(PoolVolumesChartWidget)
+    app.provide(DASHBOARD_CONTEXT_KEY, {
+      pools: ref([{ name: 'PoolA', totalvolumes: 1 }]),
+      poolLoading: ref(false),
+      aggregate: ref({}),
+      loading: ref(false),
+    })
+    app.component('q-spinner', defineComponent({ setup: () => () => null }))
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      const chart = host.querySelector('.chart-data')
+      expect(chart.dataset.tooltip).toContain('Datentraeger')
+      expect(chart.dataset.tooltip).toContain('1')
+    } finally {
+      app.unmount()
+    }
+  })
+
   it('does not replace current results with an older director selection', async () => {
     const old = deferred()
     const current = deferred()
@@ -118,6 +148,20 @@ describe('standalone analytics', () => {
   })
 
   describe('dashboard analytics', () => {
+    it('includes created jobs in the waiting status slice', () => {
+      const { app, host } = mountDashboardWidget('analytics-status-breakdown', [
+        { status: 'C' }, { status: 'T' },
+      ])
+      try {
+        const chart = JSON.parse(host.querySelector('.chart-data').textContent)
+        expect(chart.labels).toContain('Waiting')
+        expect(chart.datasets[0].data[chart.labels.indexOf('Waiting')]).toBe(1)
+      } finally {
+        app.unmount()
+        vi.unstubAllGlobals()
+      }
+    })
+
     it.each([
       ['analytics-client-bytes', 'client', 'client-shared'],
       ['analytics-treemap', 'job', 'job-shared'],

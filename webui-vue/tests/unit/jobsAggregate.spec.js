@@ -22,6 +22,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  createJobsSnapshotCache,
   fetchAggregatedJobsPage,
   sortJobsByPagination,
   usesDefaultJobsSorting,
@@ -72,6 +73,43 @@ describe('jobs aggregate helpers', () => {
     vi.useRealTimers()
   })
 
+  it('shares a snapshot across pages and reloads after invalidation or filter changes', async () => {
+    const cache = createJobsSnapshotCache()
+    let resolveFirst
+    const fetch = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({ jobs: [{ id: 2 }], directorErrors: [] })
+      .mockResolvedValueOnce({ jobs: [{ id: 3 }], directorErrors: [] })
+    const first = cache.load('filters-a', fetch)
+    const second = cache.load('filters-a', fetch)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    resolveFirst({ jobs: [{ id: 1 }], directorErrors: [] })
+    await expect(first).resolves.toEqual(await second)
+    await cache.load('filters-a', fetch)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await cache.load('filters-b', fetch)
+    cache.invalidate()
+    await cache.load('filters-b', fetch)
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not cache failed or superseded snapshots', async () => {
+    const cache = createJobsSnapshotCache()
+    let resolveOld
+    const old = cache.load('old', () => new Promise(resolve => { resolveOld = resolve }))
+    const fetch = vi.fn().mockResolvedValue({ jobs: [{ id: 2 }], directorErrors: [] })
+    await cache.load('new', fetch)
+    resolveOld({ jobs: [{ id: 1 }], directorErrors: [] })
+    await old
+    await cache.load('new', fetch)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    cache.invalidate()
+    const partial = vi.fn().mockResolvedValue({ jobs: [], directorErrors: [{ director: 'A' }] })
+    await cache.load('new', partial)
+    await cache.load('new', partial)
+    expect(partial).toHaveBeenCalledTimes(2)
+  })
+
   it('counts only visible jobs for a 24-hour dashboard drilldown', async () => {
     const loading = fetchAggregatedJobsPage(
       { username: 'admin', password: 'secret' },
@@ -82,17 +120,49 @@ describe('jobs aggregate helpers', () => {
     const socket = FakeWebSocket.instances[0]
     socket.open()
     socket.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
-    await vi.waitFor(() => expect(socket.sent).toHaveLength(2))
-    const request = JSON.parse(socket.sent[1])
-    expect(request.command).toBe('llist jobs jobstatus=E days=1')
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(3))
+    const requests = socket.sent.slice(1).map(payload => JSON.parse(payload))
+    const request = requests.find(entry => entry.command === 'llist jobs jobstatus=E days=1')
+    const statusRequest = requests.find(entry => entry.command === 'status director')
+    expect(request).toBeDefined()
+    expect(statusRequest).toBeDefined()
     socket.onmessage?.({ data: JSON.stringify({
       type: 'response', id: request.id,
       data: { jobs: [{ jobid: '1', jobstatus: 'E' }, { jobid: '2', jobstatus: 'E' }] },
     }) })
+    socket.onmessage?.({ data: JSON.stringify({
+      type: 'response', id: statusRequest.id,
+      data: { running: [{ jobid: '2', status: 'is waiting for a mount request' }] },
+    }) })
     await expect(loading).resolves.toMatchObject({
-      jobs: [{ id: 2, director: 'prod-a' }],
+      jobs: [{ id: 2, director: 'prod-a', runtimeStatus: 'is waiting for a mount request' }],
       totalJobs: 2,
       directorErrors: [],
+    })
+  })
+
+  it('keeps 24-hour jobs and reports a runtime status failure', async () => {
+    const loading = fetchAggregatedJobsPage(
+      { username: 'admin', password: 'secret' }, ['prod-a'],
+      { page: 1, rowsPerPage: 25 }, '', '', '', '', '', '', '1',
+    )
+    const socket = FakeWebSocket.instances[0]
+    socket.open()
+    socket.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(3))
+    const requests = socket.sent.slice(1).map(payload => JSON.parse(payload))
+    const jobsRequest = requests.find(entry => entry.command === 'llist jobs days=1')
+    const statusRequest = requests.find(entry => entry.command === 'status director')
+    socket.onmessage?.({ data: JSON.stringify({
+      type: 'response', id: jobsRequest.id, data: { jobs: [{ jobid: '1', jobstatus: 'T' }] },
+    }) })
+    socket.onmessage?.({ data: JSON.stringify({
+      type: 'error', id: statusRequest.id, message: 'status denied',
+    }) })
+    await expect(loading).resolves.toMatchObject({
+      jobs: [{ id: 1 }],
+      totalJobs: 1,
+      directorErrors: [{ director: 'prod-a', message: expect.stringContaining('status') }],
     })
   })
 

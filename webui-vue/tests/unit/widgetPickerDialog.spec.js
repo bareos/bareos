@@ -19,15 +19,38 @@
  */
 
 import { createApp, defineComponent, h, nextTick } from 'vue'
+import { createPinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async importOriginal => ({
+  ...(await importOriginal()),
   useI18n: () => ({ t: key => key === 'Jobs Past 24 h' ? 'Historique traduit' : key }),
 }))
 vi.mock('quasar', () => ({ useQuasar: () => ({ screen: { lt: { sm: false } } }) }))
 const { default: WidgetPickerDialog } = await import('../../src/dashboard/WidgetPickerDialog.vue')
+const { default: WidgetConfigDialog } = await import('../../src/dashboard/WidgetConfigDialog.vue')
 
 describe('WidgetPickerDialog', () => {
+  it('does not impose a fixed minimum width on the configuration card', () => {
+    const app = createApp(WidgetConfigDialog, { modelValue: true, widget: { type: 'unknown' } })
+    app.use(createPinia())
+    const wrapper = defineComponent({
+      setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()),
+    })
+    for (const name of ['q-dialog', 'q-card', 'q-card-section', 'q-card-actions', 'q-space', 'q-btn', 'q-input', 'q-select']) {
+      app.component(name, wrapper)
+    }
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      const card = host.querySelector('[style]')
+      expect(card.style.minWidth).toBe('')
+      expect(card.style.width).toBe('100%')
+    } finally {
+      app.unmount()
+    }
+  })
+
   it('restores all widgets when the clearable search emits null', async () => {
     const app = createApp(WidgetPickerDialog, { modelValue: true })
     const wrapper = defineComponent({
