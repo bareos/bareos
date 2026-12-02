@@ -80,6 +80,8 @@ enum class SetupTool
 struct SetupCommand {
   SetupTool tool;
   std::vector<std::string> arguments;
+  // At execution, append resolved paths as shell arguments (empty if missing).
+  std::vector<SetupTool> shell_tools{};
 
   std::vector<std::string> Argv() const;
   bool operator==(const SetupCommand&) const = default;

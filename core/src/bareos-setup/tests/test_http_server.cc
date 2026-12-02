@@ -23,10 +23,14 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -65,6 +69,28 @@ uint16_t ReserveLoopbackPort()
   return ntohs(address.sin_port);
 }
 
+int ConnectToLoopback(uint16_t port)
+{
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  address.sin_port = htons(port);
+
+  for (int attempt = 0; attempt < 100; ++attempt) {
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { throw std::runtime_error("socket() failed"); }
+    if (connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address))
+        == 0) {
+      timeval timeout{1, 0};
+      setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+      return fd;
+    }
+    close(fd);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  throw std::runtime_error("HTTP server did not start listening");
+}
+
 class RunningHttpServer {
  public:
   RunningHttpServer()
@@ -83,27 +109,7 @@ class RunningHttpServer {
 
   ~RunningHttpServer() { Shutdown(); }
 
-  int Connect()
-  {
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    address.sin_port = htons(port_);
-
-    for (int attempt = 0; attempt < 100; ++attempt) {
-      const int fd = socket(AF_INET, SOCK_STREAM, 0);
-      if (fd < 0) { throw std::runtime_error("socket() failed"); }
-      if (connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address))
-          == 0) {
-        timeval timeout{1, 0};
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-        return fd;
-      }
-      close(fd);
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    throw std::runtime_error("HTTP server did not start listening");
-  }
+  int Connect() { return ConnectToLoopback(port_); }
 
   void Stop()
   {
@@ -129,6 +135,72 @@ class RunningHttpServer {
   std::thread thread_;
 };
 
+class RunningSetupCli {
+ public:
+  explicit RunningSetupCli(uint16_t port)
+  {
+    int output[2];
+    if (pipe(output) < 0) { throw std::runtime_error("pipe() failed"); }
+    const auto port_string = std::to_string(port);
+    pid_ = fork();
+    if (pid_ < 0) {
+      close(output[0]);
+      close(output[1]);
+      throw std::runtime_error("fork() failed");
+    }
+    if (pid_ == 0) {
+      close(output[0]);
+      if (dup2(output[1], STDOUT_FILENO) < 0
+          || dup2(output[1], STDERR_FILENO) < 0) {
+        _exit(127);
+      }
+      close(output[1]);
+      execl(BAREOS_SETUP_TEST_EXECUTABLE, "bareos-setup", "--dry",
+            "--no-browser", "--listen", "127.0.0.1", "--port",
+            port_string.c_str(), static_cast<char*>(nullptr));
+      _exit(127);
+    }
+    close(output[1]);
+    output_ = output[0];
+  }
+
+  ~RunningSetupCli()
+  {
+    close(output_);
+    kill(pid_, SIGTERM);
+    while (waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {}
+  }
+
+  std::string ReadStartup()
+  {
+    std::string text;
+    const auto deadline
+        = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+      pollfd descriptor{output_, POLLIN, 0};
+      const auto remaining
+          = std::chrono::duration_cast<std::chrono::milliseconds>(
+              deadline - std::chrono::steady_clock::now());
+      const int ready
+          = poll(&descriptor, 1, static_cast<int>(remaining.count()));
+      if (ready < 0 && errno == EINTR) continue;
+      if (ready <= 0) break;
+      char buffer[1024];
+      const auto count = read(output_, buffer, sizeof(buffer));
+      if (count <= 0) break;
+      text.append(buffer, static_cast<size_t>(count));
+      const auto url = text.find("/?token=");
+      if (url != std::string::npos && text.find('\n', url) != std::string::npos)
+        break;
+    }
+    return text;
+  }
+
+ private:
+  pid_t pid_;
+  int output_;
+};
+
 void WriteAll(int fd, std::string_view data)
 {
   size_t written = 0;
@@ -141,6 +213,41 @@ void WriteAll(int fd, std::string_view data)
 }
 
 }  // namespace
+
+TEST(BareosSetupCli, DryRunWebModeServesTheAdvertisedUrl)
+{
+  const auto port = ReserveLoopbackPort();
+  RunningSetupCli process(port);
+  const auto startup = process.ReadStartup();
+  const std::string prefix
+      = "http://127.0.0.1:" + std::to_string(port) + "/?token=";
+  const auto url = startup.find(prefix);
+  ASSERT_NE(url, std::string::npos) << startup;
+  const auto token_begin = url + prefix.size();
+  const auto token_end = startup.find('\n', token_begin);
+  ASSERT_NE(token_end, std::string::npos) << startup;
+  const auto token = startup.substr(token_begin, token_end - token_begin);
+  ASSERT_FALSE(token.empty());
+
+  const auto request = [&](const std::string& path) {
+    const int client = ConnectToLoopback(port);
+    WriteAll(client, "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    std::string response;
+    char buffer[1024];
+    ssize_t received;
+    while ((received = recv(client, buffer, sizeof(buffer), 0)) > 0) {
+      response.append(buffer, static_cast<size_t>(received));
+    }
+    close(client);
+    if (received < 0) { throw std::runtime_error("recv() failed"); }
+    return response;
+  };
+  const auto index = request("/?token=" + token);
+  EXPECT_TRUE(index.starts_with("HTTP/1.1 200 OK\r\n"));
+  EXPECT_NE(index.find("Content-Type: text/html; charset=utf-8\r\n"),
+            std::string::npos);
+  EXPECT_TRUE(request("/ws?token=" + token).starts_with("HTTP/1.1 200 OK\r\n"));
+}
 
 TEST(BareosSetupHttpServer, RejectsWebSocketUpgradeWithInvalidToken)
 {
@@ -194,5 +301,33 @@ TEST(BareosSetupHttpServer, ReportsTokenValidityWithoutWebSocketUpgrade)
               std::string::npos);
   }
   server.Stop();
+  EXPECT_FALSE(server.handler_called());
+}
+
+TEST(BareosSetupHttpServer, ServesEmbeddedIndex)
+{
+  RunningHttpServer server;
+  const int client = server.Connect();
+  ASSERT_GE(client, 0);
+  WriteAll(client, "GET /index.html HTTP/1.1\r\nHost: localhost\r\n\r\n");
+
+  std::string response;
+  char buffer[1024];
+  ssize_t received;
+  while ((received = recv(client, buffer, sizeof(buffer), 0)) > 0) {
+    response.append(buffer, static_cast<size_t>(received));
+  }
+  close(client);
+  server.Stop();
+
+  ASSERT_EQ(received, 0);
+  EXPECT_TRUE(response.starts_with("HTTP/1.1 200 OK\r\n"));
+  EXPECT_NE(response.find("Content-Type: text/html; charset=utf-8\r\n"),
+            std::string::npos);
+  EXPECT_NE(response.find("Content-Encoding: gzip\r\n"), std::string::npos);
+  const auto body = response.find("\r\n\r\n");
+  ASSERT_NE(body, std::string::npos);
+  ASSERT_GE(response.size() - body - 4, 2);
+  EXPECT_EQ(response.substr(body + 4, 2), "\x1f\x8b");
   EXPECT_FALSE(server.handler_called());
 }

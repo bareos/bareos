@@ -20,6 +20,8 @@
 */
 #include "command_runner.h"
 
+#include "executable_path.h"
+
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -73,9 +75,6 @@ struct ToolDefinition {
   uint8_t post_install_package_managers = 0;
 };
 
-// This catalog also records external programs called by shell snippets:
-// OpenSSL, chmod, and cat are used by SUSE HTTPS setup; getenforce and
-// setsebool are guarded by the SELinux check.
 constexpr std::array<ToolDefinition, static_cast<size_t>(SetupTool::Count)>
     kToolDefinitions{{
         {SetupTool::Bash, "bash", ToolRequirement::Startup},
@@ -137,22 +136,6 @@ const ToolDefinition& Definition(SetupTool tool)
   return kToolDefinitions[index];
 }
 
-std::optional<std::string> FindToolPath(SetupTool tool)
-{
-  const char* path_env = getenv("PATH");
-  if (path_env == nullptr) { return std::nullopt; }
-
-  std::istringstream stream(path_env);
-  std::string directory;
-  const std::string name(Definition(tool).name);
-  while (std::getline(stream, directory, ':')) {
-    if (directory.empty()) { continue; }
-    const std::string candidate = directory + "/" + name;
-    if (access(candidate.c_str(), X_OK) == 0) { return candidate; }
-  }
-  return std::nullopt;
-}
-
 SetupCommand MakeCommand(SetupTool tool, std::vector<std::string> arguments)
 {
   (void)Definition(tool);
@@ -164,9 +147,12 @@ SetupCommand MakeCommand(SetupTool tool, std::vector<std::string> arguments)
 std::vector<std::string> SetupCommand::Argv() const
 {
   std::vector<std::string> argv;
-  argv.reserve(arguments.size() + 1);
+  argv.reserve(arguments.size() + shell_tools.size() + 1);
   argv.emplace_back(Definition(tool).name);
   argv.insert(argv.end(), arguments.begin(), arguments.end());
+  for (const auto shell_tool : shell_tools) {
+    argv.emplace_back(Definition(shell_tool).name);
+  }
   return argv;
 }
 
@@ -224,6 +210,7 @@ static bool DrainFd(int fd,
   // whenever more than one buffer's worth is pending -- most importantly on
   // POLLHUP, after which the loop in RunCommandImpl() stops polling this fd
   // and the remaining bytes would be lost.
+  bool open = true;
   for (;;) {
     const ssize_t n = read(fd, tmp.data(), tmp.size());
     if (n > 0) {
@@ -233,7 +220,8 @@ static bool DrainFd(int fd,
     if (n < 0 && errno == EINTR) continue;
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
     if (n < 0) read_error = errno;
-    return false;
+    open = false;
+    break;
   }
   // Emit complete lines
   size_t pos;
@@ -244,7 +232,7 @@ static bool DrainFd(int fd,
     cb(line, stream);
     buf.erase(0, pos + 1);
   }
-  return true;
+  return open;
 }
 
 static int RunCommandImpl(
@@ -260,7 +248,13 @@ static int RunCommandImpl(
                              + std::string(Definition(command.tool).name));
   }
 
-  const auto exec_argv = command.Argv();
+  auto exec_argv = command.Argv();
+  const auto first_shell_tool = exec_argv.size() - command.shell_tools.size();
+  for (size_t i = 0; i < command.shell_tools.size(); ++i) {
+    // Let conditional shell branches decide whether a missing tool is needed.
+    exec_argv[first_shell_tool + i]
+        = resolve_tool_path(command.shell_tools[i]).value_or("");
+  }
 
   // Build C-style argv
   std::vector<const char*> cargv;
@@ -434,7 +428,7 @@ std::optional<std::string> SetupContext::ToolPath(SetupTool tool) const
   std::lock_guard lock(tool_paths_mutex_);
   auto& path = tool_paths_[index];
   if (path && access(path->c_str(), X_OK) == 0) return path;
-  path = FindToolPath(tool);
+  path = FindExecutableInPath(Definition(tool).name);
   return path;
 }
 
