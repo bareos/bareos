@@ -230,4 +230,3 @@ Note that parents may still inspect their children, so  “gdb bareos-dir” sho
         dnf --enablerepo=bareos-debuginfo update
 
    Note if you run our helper :file:`add_bareos_repositories.sh` the repo will be replaced and set disabled by default.
-
