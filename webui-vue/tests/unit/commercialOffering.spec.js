@@ -221,6 +221,28 @@ describe('build info store', () => {
     expect(store.promote).toBe(true)
   })
 
+  it('keeps the cached kind while a director build report is pending', () => {
+    const store = useBuildInfoStore()
+    store.recordStatus('dir-1', { header: { binary_info: 'Bareos subscription' } })
+    store.retain(['dir-1', 'dir-2'])
+
+    expect(store.promote).toBe(true)
+    expect(localStorage.getItem(BUILD_KIND_STORAGE_KEY)).toBe('subscription')
+
+    setActivePinia(createPinia())
+    const reloaded = useBuildInfoStore()
+    expect(reloaded.kind).toBe(BUILD_KINDS.subscription)
+    expect(reloaded.promote).toBe(false)
+  })
+
+  it('caches an unrecognized build kind once it is actually reported', () => {
+    const store = useBuildInfoStore()
+    store.retain(['dir-1'])
+    store.recordStatus('dir-1', { header: { binary_info: 'Custom build' } })
+
+    expect(localStorage.getItem(BUILD_KIND_STORAGE_KEY)).toBe(BUILD_KINDS.unknown)
+  })
+
   it('keeps the ribbon closed for the session until it is reset', () => {
     const store = useBuildInfoStore()
     expect(store.ribbonDismissed).toBe(false)

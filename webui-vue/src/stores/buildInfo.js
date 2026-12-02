@@ -39,6 +39,7 @@ import {
  */
 export const useBuildInfoStore = defineStore('build-info', () => {
   const kindsByDirector = ref({})
+  const reportedDirectors = ref({})
   const cachedKind = ref(loadCachedBuildKind())
   const ribbonDismissed = ref(loadRibbonDismissed())
 
@@ -50,13 +51,26 @@ export const useBuildInfoStore = defineStore('build-info', () => {
     kinds.value.length ? shouldPromote(kinds.value) : shouldPromote([cachedKind.value])
   ))
 
+  function cacheReportedBuildKind() {
+    const reportedKinds = Object.keys(reportedDirectors.value)
+      .map(director => kindsByDirector.value[director])
+      .filter(kind => kind !== undefined)
+    if (!reportedKinds.length) return
+
+    cachedKind.value = summariseBuildKinds(reportedKinds)
+    storeBuildKind(cachedKind.value)
+  }
+
   function record(director, binaryInfo) {
     if (!director || binaryInfo === undefined) return
     const next = classifyBinaryInfo(binaryInfo)
-    if (kindsByDirector.value[director] === next) return
+    if (
+      kindsByDirector.value[director] === next
+      && reportedDirectors.value[director] === true
+    ) return
     kindsByDirector.value = { ...kindsByDirector.value, [director]: next }
-    cachedKind.value = summariseBuildKinds(kinds.value)
-    storeBuildKind(cachedKind.value)
+    reportedDirectors.value = { ...reportedDirectors.value, [director]: true }
+    cacheReportedBuildKind()
   }
 
   function recordStatus(director, status) {
@@ -70,15 +84,19 @@ export const useBuildInfoStore = defineStore('build-info', () => {
       name,
       kindsByDirector.value[name] ?? BUILD_KINDS.unknown,
     ]))
+    const nextReportedDirectors = Object.fromEntries(
+      [...keep]
+        .filter(name => reportedDirectors.value[name] === true)
+        .map(name => [name, true])
+    )
     if (
       Object.keys(next).length !== kinds.value.length
       || Object.entries(next).some(([name, kind]) => kindsByDirector.value[name] !== kind)
+      || Object.keys(nextReportedDirectors).length !== Object.keys(reportedDirectors.value).length
     ) {
       kindsByDirector.value = next
-      if (Object.keys(next).length) {
-        cachedKind.value = summariseBuildKinds(Object.values(next))
-        storeBuildKind(cachedKind.value)
-      }
+      reportedDirectors.value = nextReportedDirectors
+      cacheReportedBuildKind()
     }
   }
 
