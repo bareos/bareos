@@ -43,16 +43,18 @@ std::vector<int> CreateHttpListenSockets(std::string_view address,
   addrinfo* results = nullptr;
   const std::string address_string(address);
   const std::string port_string = std::to_string(port);
-  const int result = getaddrinfo(address.empty() ? nullptr : address_string.c_str(),
-                                 port_string.c_str(), &hints, &results);
+  const int result
+      = getaddrinfo(address.empty() ? nullptr : address_string.c_str(),
+                    port_string.c_str(), &hints, &results);
   if (result != 0) {
-    throw std::runtime_error(std::string("getaddrinfo: ") + gai_strerror(result));
+    throw std::runtime_error(std::string("getaddrinfo: ")
+                             + gai_strerror(result));
   }
 
   std::vector<int> sockets;
   for (const addrinfo* current = results; current; current = current->ai_next) {
-    const int fd
-        = socket(current->ai_family, current->ai_socktype, current->ai_protocol);
+    const int fd = socket(current->ai_family, current->ai_socktype,
+                          current->ai_protocol);
     if (fd < 0) { continue; }
 
     int reuse_address = 1;
@@ -78,10 +80,10 @@ std::vector<int> CreateHttpListenSockets(std::string_view address,
   freeaddrinfo(results);
 
   if (sockets.empty()) {
-    throw std::runtime_error("could not bind to any address for "
-                             + (address.empty() ? std::string("*")
-                                                : address_string)
-                             + ":" + port_string);
+    throw std::runtime_error(
+        "could not bind to any address for "
+        + (address.empty() ? std::string("*") : address_string) + ":"
+        + port_string);
   }
   return sockets;
 }

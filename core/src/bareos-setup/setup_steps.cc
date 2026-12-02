@@ -242,8 +242,9 @@ std::optional<SetupCommand> BuildPostgresInitCmd(const SetupContext& context)
 {
   if (context.IsToolAvailable(SetupTool::PostgresqlSetup)) {
     // Inspect the service's PGDATA as root, just like postgresql-setup does.
-    return Bash({"-c", R"postgres(
-environment=$(systemctl show --property=Environment --value postgresql) || exit $?
+    return SetupCommand{SetupTool::Bash,
+                        {"-c", R"postgres(
+environment=$("$1" show --property=Environment --value postgresql) || exit $?
 pgdata_pattern='(^|[[:space:]])("PGDATA=([^"\\]+)"|PGDATA=([^[:space:]"\\]+))($|[[:space:]])'
 if [[ $environment =~ $pgdata_pattern ]]; then
   pgdata=${BASH_REMATCH[3]:-${BASH_REMATCH[4]}}
@@ -271,8 +272,10 @@ if [[ -e $pgdata || -L $pgdata ]]; then
     exit 1
   fi
 fi
-exec postgresql-setup --initdb
-)postgres"});
+exec "$2" --initdb
+)postgres",
+                         "bareos-setup"},
+                        {SetupTool::Systemctl, SetupTool::PostgresqlSetup}};
   }
   return std::nullopt;
 }
@@ -661,30 +664,35 @@ std::vector<SetupCommand> BuildWebServerHttpsSetupCmds(PackageManager pkg_mgr)
       return {A2enmod({"ssl"}), A2ensite({"default-ssl"})};
     case PackageManager::Zypper:
       return {
-          A2enmod({"ssl"}), A2enflag({"SSL"}),
-          Sh({"-c",
-              "install -d -m 0755 /etc/apache2/ssl.crt && "
-              "install -d -m 0700 /etc/apache2/ssl.key && "
-              "test -s /etc/apache2/ssl.crt/bareos-setup.crt || "
-              "openssl req -x509 -nodes -newkey rsa:2048 -days 397 "
-              "-subj /CN=localhost "
-              "-keyout /etc/apache2/ssl.key/bareos-setup.key "
-              "-out /etc/apache2/ssl.crt/bareos-setup.crt && "
-              "chmod 0600 /etc/apache2/ssl.key/bareos-setup.key && "
-              "cat >/etc/apache2/vhosts.d/bareos-setup-ssl.conf <<'EOF'\n"
-              "<IfDefine SSL>\n"
-              "<IfDefine !NOSSL>\n"
-              "<VirtualHost _default_:443>\n"
-              "  DocumentRoot \"/srv/www/htdocs\"\n"
-              "  ErrorLog /var/log/apache2/error_log\n"
-              "  TransferLog /var/log/apache2/access_log\n"
-              "  SSLEngine on\n"
-              "  SSLCertificateFile /etc/apache2/ssl.crt/bareos-setup.crt\n"
-              "  SSLCertificateKeyFile /etc/apache2/ssl.key/bareos-setup.key\n"
-              "</VirtualHost>\n"
-              "</IfDefine>\n"
-              "</IfDefine>\n"
-              "EOF"})};
+          A2enmod({"ssl"}),
+          A2enflag({"SSL"}),
+          {SetupTool::Sh,
+           {"-c",
+            "\"$1\" -d -m 0755 /etc/apache2/ssl.crt && "
+            "\"$1\" -d -m 0700 /etc/apache2/ssl.key && "
+            "test -s /etc/apache2/ssl.crt/bareos-setup.crt || "
+            "\"$2\" req -x509 -nodes -newkey rsa:2048 -days 397 "
+            "-subj /CN=localhost "
+            "-keyout /etc/apache2/ssl.key/bareos-setup.key "
+            "-out /etc/apache2/ssl.crt/bareos-setup.crt && "
+            "\"$3\" 0600 /etc/apache2/ssl.key/bareos-setup.key && "
+            "\"$4\" >/etc/apache2/vhosts.d/bareos-setup-ssl.conf <<'EOF'\n"
+            "<IfDefine SSL>\n"
+            "<IfDefine !NOSSL>\n"
+            "<VirtualHost _default_:443>\n"
+            "  DocumentRoot \"/srv/www/htdocs\"\n"
+            "  ErrorLog /var/log/apache2/error_log\n"
+            "  TransferLog /var/log/apache2/access_log\n"
+            "  SSLEngine on\n"
+            "  SSLCertificateFile /etc/apache2/ssl.crt/bareos-setup.crt\n"
+            "  SSLCertificateKeyFile /etc/apache2/ssl.key/bareos-setup.key\n"
+            "</VirtualHost>\n"
+            "</IfDefine>\n"
+            "</IfDefine>\n"
+            "EOF",
+            "bareos-setup"},
+           {SetupTool::Install, SetupTool::OpenSSL, SetupTool::Chmod,
+            SetupTool::Cat}}};
     case PackageManager::Dnf:
     case PackageManager::Yum:
       return {};
@@ -696,13 +704,15 @@ std::vector<SetupCommand> BuildWebServerHttpsSetupCmds(PackageManager pkg_mgr)
 
 SetupCommand BuildWebUiSelinuxSetupCmd()
 {
-  return Sh({
-      "-c",
-      "if command -v getenforce >/dev/null 2>&1 && "
-      "[ \"$(getenforce)\" = Enforcing ]; then "
-      "setsebool -P httpd_can_network_connect on; "
-      "fi",
-  });
+  return {SetupTool::Sh,
+          {"-c",
+           "if [ -n \"$1\" ] && [ \"$(\"$1\")\" = Enforcing ]; then "
+           "if [ -z \"$2\" ]; then "
+           "echo 'setsebool is not available in PATH' >&2; exit 127; fi; "
+           "\"$2\" -P httpd_can_network_connect on; "
+           "fi",
+           "bareos-setup"},
+          {SetupTool::Getenforce, SetupTool::Setsebool}};
 }
 
 std::vector<std::string> BuildBareosDaemonServiceNames(PackageManager pkg_mgr)

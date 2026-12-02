@@ -105,6 +105,7 @@ set(SETUP_SOURCES
     setup_session.cc
     setup_steps.cc
     command_runner.cc
+    executable_path.cc
     browser_launcher.cc
     os_detector.cc
     tui_wizard.cc
@@ -211,6 +212,7 @@ if(BUILD_TESTING AND GTest_FOUND)
     tests/test_http_server.cc
     setup_steps.cc
     command_runner.cc
+    executable_path.cc
     browser_launcher.cc
     os_detector.cc
     setup_session.cc
@@ -218,7 +220,7 @@ if(BUILD_TESTING AND GTest_FOUND)
     tui_wizard.cc
     "${EMBEDDED_ASSETS_CC}"
   )
-  add_dependencies(test_bareos_setup_steps bareos-setup-vue-build)
+  add_dependencies(test_bareos_setup_steps bareos-setup bareos-setup-vue-build)
   target_compile_features(test_bareos_setup_steps PRIVATE cxx_std_20)
   target_compile_options(
     test_bareos_setup_steps
@@ -227,6 +229,7 @@ if(BUILD_TESTING AND GTest_FOUND)
   target_compile_definitions(
     test_bareos_setup_steps
     PRIVATE BAREOS_FULL_VERSION="${BAREOS_FULL_VERSION}"
+            BAREOS_SETUP_TEST_EXECUTABLE="$<TARGET_FILE:bareos-setup>"
   )
   target_include_directories(
     test_bareos_setup_steps PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -253,6 +256,25 @@ if(BUILD_TESTING AND GTest_FOUND)
     bareos-setup:unattended-dry-run
     PROPERTIES PASS_REGULAR_EXPRESSION
                "bareos-storage-droplet;systemctl is-active bareos-webui-proxy"
+  )
+  add_test(NAME bareos-setup:dry-run-help COMMAND bareos-setup --help)
+  set_tests_properties(
+    bareos-setup:dry-run-help PROPERTIES PASS_REGULAR_EXPRESSION
+                                         "No root required"
+  )
+  add_test(NAME bareos-setup:listen-help COMMAND bareos-setup --help)
+  set_tests_properties(
+    bareos-setup:listen-help
+    PROPERTIES PASS_REGULAR_EXPRESSION "--listen.*127[.]0[.]0[.]1"
+               FAIL_REGULAR_EXPRESSION "Defaults to 127[.]0[.]0[.]1"
+  )
+  add_test(NAME bareos-setup:tui-dry-run-dispatch
+           COMMAND ${CMAKE_COMMAND} -E env "PATH=" $<TARGET_FILE:bareos-setup>
+                   --tui --dry
+  )
+  set_tests_properties(
+    bareos-setup:tui-dry-run-dispatch PROPERTIES PASS_REGULAR_EXPRESSION
+                                                 "No supported package manager"
   )
   add_test(NAME bareos-setup:unattended-without-webui
            COMMAND bareos-setup --unattended --dry --override-repo-url

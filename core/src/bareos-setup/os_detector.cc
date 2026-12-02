@@ -20,6 +20,8 @@
 */
 #include "os_detector.h"
 
+#include "executable_path.h"
+
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -109,26 +111,6 @@ static std::vector<std::string> SplitWords(std::string_view value)
   return words;
 }
 
-static bool IsExecutableInPath(std::string_view name)
-{
-  const char* path_env = std::getenv("PATH");
-  if (path_env == nullptr) return false;
-
-  std::string_view path(path_env);
-  while (!path.empty()) {
-    const size_t separator = path.find(':');
-    const auto directory = path.substr(0, separator);
-    if (!directory.empty()) {
-      const std::string candidate
-          = std::string(directory) + "/" + std::string(name);
-      if (access(candidate.c_str(), X_OK) == 0) return true;
-    }
-    if (separator == std::string_view::npos) break;
-    path.remove_prefix(separator + 1);
-  }
-  return false;
-}
-
 namespace {
 
 enum class PackageManagerFamily
@@ -171,15 +153,15 @@ PackageManager DetectPackageManager(const OsInfo& os)
 
   switch (family) {
     case PackageManagerFamily::Apt:
-      return IsExecutableInPath("apt-get") ? PackageManager::Apt
-                                           : PackageManager::Unknown;
+      return FindExecutableInPath("apt-get") ? PackageManager::Apt
+                                             : PackageManager::Unknown;
     case PackageManagerFamily::Rpm:
-      if (IsExecutableInPath("dnf")) return PackageManager::Dnf;
-      if (IsExecutableInPath("yum")) return PackageManager::Yum;
+      if (FindExecutableInPath("dnf")) return PackageManager::Dnf;
+      if (FindExecutableInPath("yum")) return PackageManager::Yum;
       return PackageManager::Unknown;
     case PackageManagerFamily::Suse:
-      return IsExecutableInPath("zypper") ? PackageManager::Zypper
-                                          : PackageManager::Unknown;
+      return FindExecutableInPath("zypper") ? PackageManager::Zypper
+                                            : PackageManager::Unknown;
     case PackageManagerFamily::Unknown:
       return PackageManager::Unknown;
   }

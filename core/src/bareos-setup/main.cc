@@ -93,11 +93,9 @@ int main(int argc, char* argv[])
   std::string listen_address;
   const std::string listen_description
       = std::string("IPv4 or IPv6 address for the temporary setup web UI "
-                      "listener. Defaults to ")
-        + kIpv4LoopbackAddress
-        + " (loopback only, the secure default). To reach the wizard from "
-            "another host, prefer forwarding the port over SSH "
-            "(ssh -L <port>:"
+                    "listener. The default binds only to loopback. To reach "
+                    "the wizard from another host, prefer forwarding the "
+                    "port over SSH (ssh -L <port>:")
         + kIpv4LoopbackAddress
         + ":<port> root@host) rather than binding to a reachable interface: "
             "the setup wizard speaks plain HTTP and executes privileged "
@@ -112,7 +110,7 @@ int main(int argc, char* argv[])
 
   bool dry_run = false;
   app.add_flag("--dry", dry_run,
-               "Print the commands instead of executing them");
+               "No root required; print commands instead of executing them");
 
   bool tui = false;
   CLI::Option* tui_option = app.add_flag(
