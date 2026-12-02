@@ -320,6 +320,8 @@ SELinux
 On a fresh installation with SELinux enforcing, HTTPD/PHP-FPM may be denied
 network access to the Director, including connections to localhost.
 The WebUI packages do not change SELinux booleans or install a custom policy.
+The :program:`bareos-setup` tool configures this automatically.
+
 Check the current state and the actual process domains:
 
 .. code-block:: shell-session
