@@ -347,23 +347,28 @@ class BQMPFacade:
             "block-job-cancel", {"device": get_snap_node(devicename)}
         )
 
-    async def merge_bitmaps_1(self, vdisk):
-        await self.qmp_execute(
-            "block-dirty-bitmap-enable",
-            {"node": vdisk.upper_node, "name": "bqmp-bitmap"},
-        )
-        await self.qmp_execute(
-            "block-dirty-bitmap-merge",
-            {
-                "node": vdisk.upper_node,
-                "target": "bqmp-bitmap",
-                "bitmaps": ["bqmp-bitmap-tmp"],
-            },
-        )
-        await self.qmp_execute(
-            "block-dirty-bitmap-remove",
-            {"node": vdisk.upper_node, "name": "bqmp-bitmap-tmp"},
-        )
+    async def rollback_bitmap(self, vdisk):
+        args = {
+            "actions": [
+                {
+                    "type": "block-dirty-bitmap-enable",
+                    "data": {"node": vdisk.upper_node, "name": "bqmp-bitmap"},
+                },
+                {
+                    "type": "block-dirty-bitmap-merge",
+                    "data": {
+                        "node": vdisk.upper_node,
+                        "target": "bqmp-bitmap",
+                        "bitmaps": ["bqmp-bitmap-tmp"],
+                    },
+                },
+                {
+                    "type": "block-dirty-bitmap-remove",
+                    "data": {"node": vdisk.upper_node, "name": "bqmp-bitmap-tmp"},
+                },
+            ]
+        }
+        await self.qmp_execute("transaction", args)
 
     async def merge_bitmaps(self, vdisk):
         args = {
@@ -515,17 +520,15 @@ class BQMPFacade:
         # stopping the nbd server removes all exports
         await self.stop_nbd_server()
 
-        # no transaction
         for d in self.selected_disks:
             vdisk = self.virtual_disks[d]
             # await self.remove_snapshot_export(vdisk.disk_name)
             # delete blockdev
             await self.remove_snapshot_image(vdisk)
 
-        # transaction?
         for d in self.selected_disks:
             vdisk = self.virtual_disks[d]
-            await self.merge_bitmaps(vdisk)
+            await self.rollback_bitmap(vdisk)
 
     async def start_full_backup(self, srcnodes, targetnodes):
         args = {"actions": []}
