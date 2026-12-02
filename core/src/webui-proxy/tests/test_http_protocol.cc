@@ -19,7 +19,7 @@
    02110-1301, USA.
  */
 
-#include "../http_protocol.h"
+#include "http_protocol.h"
 
 #include <sys/socket.h>
 #include <unistd.h>
@@ -27,6 +27,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -106,6 +107,16 @@ TEST(HttpProtocol, DetectsWebSocketUpgradeRequests)
       = ReadHttpRequest(sockets.local(), std::chrono::milliseconds(50));
 
   EXPECT_TRUE(IsWebSocketUpgradeRequest(parsed));
+}
+
+TEST(HttpProtocol, RejectsMalformedRequestLine)
+{
+  SocketPair sockets;
+  const std::string request = "GET /ws\r\nHost: localhost\r\n\r\n";
+  WriteAll(sockets.peer(), request.data(), request.size());
+
+  EXPECT_THROW(ReadHttpRequest(sockets.local(), std::chrono::milliseconds(50)),
+               std::runtime_error);
 }
 
 TEST(HttpProtocol, FindsNamedCookieValues)
