@@ -314,13 +314,49 @@ SELinux
 .. index::
    single: SELinux; bareos-webui
 
-On a system where SELinux is enforcing, HTTPD needs permission to make network
-connections. :program:`bareos-setup` configures this automatically. For manual
-installations, enable the required boolean:
+On a fresh installation with SELinux enforcing, HTTPD/PHP-FPM may be denied
+network access to the Director, including connections to localhost.
+The WebUI packages do not change SELinux booleans or install a custom policy.
+The :program:`bareos-setup` tool configures this automatically.
+
+Check the current state and the actual process domains:
 
 .. code-block:: shell-session
 
+   getenforce
+   getsebool httpd_can_network_connect
+   ps -eZ | grep -E 'httpd|apache2|php-fpm'
+
+An administrator can permit HTTPD network connections with:
+
+.. code-block:: shell-session
+   :caption: Administrator-managed SELinux network permission
+
    setsebool -P httpd_can_network_connect on
+
+This changes the active policy and persists across reboots. It is a broad
+permission for the HTTPD domain, not a Bareos-only or localhost-only
+exception. Decide whether this is appropriate for your server's policy;
+site-specific narrower policies require separate administration. Binding a
+backend to localhost does not bypass SELinux network checks.
+
+Connection errors include a conditional SELinux/AppArmor troubleshooting
+hint. The hint is not proof of a policy denial: first verify that the
+Director and PHP-FPM are running and that the configured address/port is
+reachable. Then inspect the web-server/PHP logs and native audit records:
+
+.. code-block:: shell-session
+
+   ausearch --input-logs -m AVC,USER_AVC -ts recent
+
+Verify login again after changing the policy and after reboot. Do not
+disable SELinux enforcement to resolve a WebUI connection problem.
+
+Distinguish network ``name_connect`` denials from other AVCs. For example,
+PHP's PCRE JIT can cause ``execmem`` denials independently of Director
+connectivity. If JIT is not appropriate for your confinement policy,
+an administrator can set ``pcre.jit=0`` in the PHP-FPM configuration and
+restart PHP-FPM rather than granting executable-memory permission.
 
 
 .. _section-webui-apparmor:
