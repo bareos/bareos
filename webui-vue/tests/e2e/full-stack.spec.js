@@ -34,6 +34,76 @@ const isMultiDirectorProfile
 const LOGIN_ATTEMPTS = 3
 const LOGIN_RESULT_TIMEOUT_MS = 10_000
 
+for (const [description, binaryInfo, promoted] of [
+  ['community', ['Bareos community', 'Bareos subscription'], true],
+  ['subscription', ['Bareos subscription', 'Bareos subscription'], false],
+]) {
+  test(`shows commercial offerings for ${description} directors`, async ({ page }) => {
+    let authenticated = false
+    const directors = ['bareos-dir', 'bareos-dir-2']
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname.endsWith('/directors')) {
+        await route.fulfill({ json: { type: 'director_list', directors } })
+      } else if (url.pathname.endsWith('/session') && authenticated) {
+        await route.fulfill({
+          json: { authenticatedDirectors: directors.map(director => ({ director, username: 'admin' })) },
+        })
+      } else {
+        await route.fulfill({ status: 401, json: {} })
+      }
+    })
+    await page.routeWebSocket('**/ws', (socket) => {
+      let director = ''
+      socket.onMessage((data) => {
+        const message = JSON.parse(data)
+        if (message.type === 'session') {
+          director = message.director
+          socket.send(JSON.stringify({ type: 'auth_ok' }))
+        } else if (message.type === 'command') {
+          const header = {
+            binary_info: binaryInfo[directors.indexOf(director)],
+            version: '26.0.0',
+          }
+          socket.send(JSON.stringify({ type: 'response', id: message.id, data: { header } }))
+        }
+      })
+    })
+
+    await page.goto('/bareos/')
+    await expect(page.getByTestId('login-commercial-offering')).toBeVisible()
+    await expect(page.getByTestId('unsupported-build-sash')).toBeVisible()
+    authenticated = true
+    await page.reload()
+    await expect(page.getByTestId('director-status-label')).toContainText('Connected')
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('bareos-webui.buildKind')))
+      .toBe(promoted ? 'community' : 'subscription')
+
+    const ribbon = page.getByTestId('unsupported-build-ribbon')
+    const statusbar = page.getByTestId('statusbar-commercial-offering')
+    await expect(page).toHaveTitle(promoted ? 'Bareos WebUI (unsupported build)' : 'Bareos WebUI')
+    if (promoted) {
+      await expect(ribbon).toContainText('not for production use')
+      await expect(statusbar).toBeVisible()
+      await page.getByTestId('unsupported-build-ribbon-close').click()
+      await expect(ribbon).toHaveCount(0)
+      await expect(page.locator('.unsupported-build-toast')).toBeVisible()
+      await page.reload()
+      await expect(page.getByTestId('director-status-label')).toContainText('Connected')
+      await expect(ribbon).toHaveCount(0)
+    } else {
+      await expect(ribbon).toHaveCount(0)
+      await expect(statusbar).toHaveCount(0)
+    }
+
+    await page.goto('/bareos/#/director?tab=subscription')
+    await expect(page.getByTestId('commercial-offering-card')).toHaveCount(promoted ? 1 : 0)
+    authenticated = false
+    await page.goto('/bareos/')
+    await expect(page.getByTestId('login-commercial-offering')).toHaveCount(promoted ? 1 : 0)
+  })
+}
+
 async function expectConnected(page) {
   await expect(page.locator('[data-testid="director-status-label"]')).toContainText(
     'Connected'
