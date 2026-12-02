@@ -33,8 +33,6 @@ import proxmox_qmp_nbd
 
 logger = logging.getLogger(__name__)
 
-PULL_MODE = True
-
 lockfile = "/var/lib/bareos/bqmp.state"
 
 CMD_BACKUP = 1
@@ -462,7 +460,7 @@ class BQMPFacade:
             if incremental and vdisk.requires_full:
                 self._warn_full_disk_fallback(vdisk)
             disk_incremental = incremental and not vdisk.requires_full
-            proxmox_qmp_nbd.read_nbd_image(
+            await proxmox_qmp_nbd.read_nbd_image(
                 index,
                 export,
                 nbd_addr,
@@ -529,85 +527,6 @@ class BQMPFacade:
         for d in self.selected_disks:
             vdisk = self.virtual_disks[d]
             await self.rollback_bitmap(vdisk)
-
-    async def start_full_backup(self, srcnodes, targetnodes):
-        args = {"actions": []}
-        if self.debug:
-            print(srcnodes, targetnodes)
-        assert len(srcnodes) == len(targetnodes)
-
-        await self.setup_bitmaps(srcnodes)
-
-        for i in range(0, len(srcnodes)):
-            srcnode = srcnodes[i]
-            targetnode = targetnodes[i][0]
-            self._add_full_action(srcnode, targetnode, args["actions"])
-
-        if self.debug:
-            print("start_full_backup args:", args)
-
-        result = await self.qmp.execute("transaction", args)
-        if self.debug:
-            print("blockdev-backup full", result)
-
-    async def setup_bitmaps(self, nodes):
-        for n in nodes:
-            await self.setup_bitmap(n)
-
-    async def start_incr_backup(self, srcnodes, targetnodes):
-        args = {"properties": {"completion-mode": "grouped"}, "actions": []}
-        if self.debug:
-            print(srcnodes, targetnodes)
-        assert len(srcnodes) == len(targetnodes)
-
-        await self.setup_bitmaps(srcnodes)
-        is_consistent = await self.validate_dirty_bitmaps(srcnodes)
-
-        if not is_consistent:
-            raise Exception("invalid dirty bitmap, hypervisor crash?")
-
-        for i in range(0, len(srcnodes)):
-            srcnode = srcnodes[i]
-            targetnode = targetnodes[i][0]
-            disk = self.get_virtual_node(srcnode)
-            if disk.requires_full:
-                self._warn_full_disk_fallback(disk)
-                self._add_full_action(srcnode, targetnode, args["actions"])
-            else:
-                self._add_incr_action(srcnode, targetnode, args["actions"])
-
-        if self.debug:
-            print("start_incr_backup args:", args)
-
-        result = await self.qmp.execute("transaction", args)
-        if self.debug:
-            print("blockdev-backup incr", result)
-
-    async def wait_backup_job(self, disks):
-        incomplete_jobs = [("backup-bqmp-" + n) for n in disks]
-
-        while len(incomplete_jobs) > 0:
-            event = await self.listener.get()
-            dev = event["data"]["device"]
-            event_type = event["event"]
-            if dev in incomplete_jobs:
-                incomplete_jobs.remove(dev)
-            if self.terminating and event_type == "BLOCK_JOB_CANCELLED":
-                continue
-            if event_type != "BLOCK_JOB_COMPLETED":
-                raise Exception(f"qemu block job {dev} failed: {event_type}")
-
-    async def wait_backup_job_old(self, disks):
-        while True:
-            job_info = await self.qmp_execute("query-block-jobs")
-            if job_info is None or len(job_info) == 0:
-                break
-            wanted_job = [
-                job for job in job_info if job["device"].startswith("backup-")
-            ]
-            if len(wanted_job) == 0:
-                break
-            await asyncio.sleep(3)
 
     async def check_snapshot_jobs(self):
         job_info = await self.qmp_execute("query-block-jobs")
@@ -856,27 +775,6 @@ class BQMPFacade:
         has_bitmaps, is_consistent = await self.query_dirty_bitmaps(lower_nodes)
         print(f"has_bitmaps: {has_bitmaps} is_consistent: {is_consistent}")
 
-    async def run_backup(self, devices, nbd_targets, incremental):
-        self.listener = qemu.qmp.EventListener(
-            ("BLOCK_JOB_COMPLETED", "BLOCK_JOB_CANCELLED",
-                "BLOCK_JOB_ERROR", "BLOCK_IO_ERROR")
-        )
-        self.qmp.register_listener(self.listener)
-
-        try:
-            await self.freeze_guest()
-            devicenodes = [d for n, d, u in devices]
-            if not incremental:
-                await self.start_full_backup(devicenodes, nbd_targets)
-            else:
-                await self.start_incr_backup(devicenodes, nbd_targets)
-        finally:
-            await self.thaw_guest()
-        try:
-            await self.wait_backup_job([get_disk_name(u) for _, _, u in devices])
-        finally:
-            self.qmp.remove_listener(self.listener)
-
     async def run_snapshot_backup(self, store_path, incremental=False):
         self.listener = qemu.qmp.EventListener(
             ("BLOCK_JOB_COMPLETED", "BLOCK_JOB_CANCELLED",
@@ -1057,37 +955,10 @@ async def main(
         nbd_port = imgrestore_path
         bqmp.nbd_port = nbd_port
 
-        if PULL_MODE:
-            loop = asyncio.get_running_loop()
-            for s in [signal.SIGINT, signal.SIGPIPE, signal.SIGTERM, signal.SIGALRM]:
-                loop.add_signal_handler(s, signal_cleanup, s, loop, None, bqmp)
-            await bqmp.run_snapshot_backup(store_path, incremental)
-        else:
-            server = await run_nbd_server(
-                bqmp.nbd_port, store_path, nbd_targets, incremental
-            )
-            nbdtask = server.task
-            logger.debug("nbd server started.")
-
-            loop = asyncio.get_running_loop()
-            for s in [signal.SIGINT, signal.SIGPIPE, signal.SIGTERM, signal.SIGALRM]:
-                loop.add_signal_handler(s, signal_cleanup, s, loop, server, bqmp)
-
-            for devicename in devicenames:
-                await bqmp.create_nbd_target(devicename)
-
-            try:
-                await bqmp.run_backup(devices, nbd_targets, incremental)
-            finally:
-                for target in nbd_targets:
-                    logger.debug(f"destroy_nbd_target {target}")
-                    await bqmp.destroy_nbd_target(target[0])
-
-                nbdtask.cancel()
-                try:
-                    await nbdtask
-                except asyncio.CancelledError:
-                    logger.debug("nbd server stopped.")
+        loop = asyncio.get_running_loop()
+        for s in [signal.SIGINT, signal.SIGPIPE, signal.SIGTERM, signal.SIGALRM]:
+            loop.add_signal_handler(s, signal_cleanup, s, loop, None, bqmp)
+        await bqmp.run_snapshot_backup(store_path, incremental)
     else:
         logger.warn("internal error, invalid command")
     try:
@@ -1128,7 +999,6 @@ async def run_nbd_server(port, path, nbd_targets, incr):
 
     if path is None or path == "-":
         backing_store = proxmox_qmp_nbd.StdoutBackingStore(nbd_targets)
-        # backing_store = proxmox_qmp_nbd.AsyncBackingStore(nbd_targets)
     else:
         backing_store = proxmox_qmp_nbd.BackingStore(path, nbd_targets)
         if not incr:
