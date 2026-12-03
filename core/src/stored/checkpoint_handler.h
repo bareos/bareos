@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-Copyright (C) 2023-2025 Bareos GmbH & Co. KG
+Copyright (C) 2023-2026 Bareos GmbH & Co. KG
 
 This program is Free Software; you can redistribute it and/or
 modify it under the terms of version three of the GNU Affero General Public
@@ -23,12 +23,19 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
 #define BAREOS_STORED_CHECKPOINT_HANDLER_H_
 
 #include "include/jcr.h"
+#include <chrono>
 
 namespace storagedaemon {
 
 class CheckpointHandler {
  public:
-  CheckpointHandler(time_t interval);
+  using Clock = std::chrono::steady_clock;
+
+
+  CheckpointHandler(std::chrono::seconds interval) noexcept
+      : checkpoint_interval_(interval), last_checkpoint_time_{Clock::now()}
+  {
+  }
   void DoBackupCheckpoint(JobControlRecord* jcr);
   void DoTimedCheckpoint(JobControlRecord* jcr);
   void DoVolumeChangeBackupCheckpoint(JobControlRecord* jcr);
@@ -44,8 +51,8 @@ class CheckpointHandler {
   void ClearReadyForCheckpoint() { ready_for_checkpoint_ = false; }
 
   bool ready_for_checkpoint_ = false;
-  time_t next_checkpoint_time_{};
-  time_t checkpoint_interval_{};
+  std::chrono::seconds checkpoint_interval_{};
+  Clock::time_point last_checkpoint_time_{};
 };
 
 }  // namespace storagedaemon
