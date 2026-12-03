@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-Copyright (C) 2023-2025 Bareos GmbH & Co. KG
+Copyright (C) 2023-2026 Bareos GmbH & Co. KG
 
 This program is Free Software; you can redistribute it and/or
 modify it under the terms of version three of the GNU Affero General Public
@@ -27,16 +27,6 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
 #include <chrono>
 
 namespace storagedaemon {
-
-CheckpointHandler::CheckpointHandler(time_t interval)
-    : checkpoint_interval_(interval)
-{
-  auto now
-      = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  this->next_checkpoint_time_ = now + checkpoint_interval_;
-}
-
-
 void CheckpointHandler::UpdateFileList(JobControlRecord* jcr)
 {
   Dmsg0(100, T_("... update file list\n"));
@@ -69,6 +59,8 @@ void CheckpointHandler::DoBackupCheckpoint(JobControlRecord* jcr)
 
   ClearReadyForCheckpoint();
 
+  last_checkpoint_time_ = Clock::now();
+
   Dmsg0(100, T_("Checkpoint completed\n"));
 }
 
@@ -80,28 +72,25 @@ void CheckpointHandler::DoVolumeChangeBackupCheckpoint(JobControlRecord* jcr)
 
 void CheckpointHandler::DoTimedCheckpoint(JobControlRecord* jcr)
 {
-  const time_t now
-      = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  if (now > next_checkpoint_time_) {
-    while (next_checkpoint_time_ <= now) {
-      next_checkpoint_time_ += checkpoint_interval_;
-    }
+  auto next_checkpoint_time = last_checkpoint_time_ + checkpoint_interval_;
+  auto now = Clock::now();
+  if (now >= next_checkpoint_time) {
     Jmsg(jcr, M_INFO, 0,
          T_("Doing timed backup checkpoint. Next checkpoint in %lld seconds\n"),
-         static_cast<long long>(checkpoint_interval_));
+         static_cast<long long>(checkpoint_interval_.count()));
     DoBackupCheckpoint(jcr);
   }
 }
 
 void CheckpointHandler::ResetTimer()
 {
-  const time_t now
-      = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  last_checkpoint_time_ = Clock::now();
 
-  next_checkpoint_time_ = now + checkpoint_interval_;
+  auto next = last_checkpoint_time_ + checkpoint_interval_;
 
-  Dmsg2(100, T_("Reset checkpoint time to %lld (now = %lld)"),
-        static_cast<long long>(next_checkpoint_time_),
-        static_cast<long long>(now));
+  Dmsg2(
+      100, T_("Reset checkpoint time to %lld (next = %lld)"),
+      static_cast<long long>(last_checkpoint_time_.time_since_epoch().count()),
+      static_cast<long long>(next.time_since_epoch().count()));
 }
 }  // namespace storagedaemon
