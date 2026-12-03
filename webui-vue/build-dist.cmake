@@ -20,13 +20,27 @@ endif()
 if(EXISTS "${SOURCE_DIST_DIR}/index.html" AND NOT EXISTS
                                               "${REPO_ROOT_DIR}/.git"
 )
-  message(STATUS "Using prebuilt webui-vue dist from ${SOURCE_DIST_DIR}")
+  message(
+    STATUS
+      "Using prebuilt webui-vue dist from ${SOURCE_DIST_DIR}; its build identity is unchanged"
+  )
   if(NOT DIST_DIR STREQUAL SOURCE_DIST_DIR)
     file(REMOVE_RECURSE "${DIST_DIR}")
     file(MAKE_DIRECTORY "${DIST_DIR}")
     file(COPY "${SOURCE_DIST_DIR}/" DESTINATION "${DIST_DIR}")
   endif()
   return()
+endif()
+
+if(NOT DEFINED BAREOS_WEBUI_BUILD_KIND)
+  set(BAREOS_WEBUI_BUILD_KIND "selfcompiled")
+endif()
+if(NOT BAREOS_WEBUI_BUILD_KIND MATCHES
+   "^(subscription|community|prerelease|selfcompiled|unknown)$"
+)
+  message(
+    FATAL_ERROR "Invalid BAREOS_WEBUI_BUILD_KIND: ${BAREOS_WEBUI_BUILD_KIND}"
+  )
 endif()
 
 set(VERSION_TEMPLATE_FILE
@@ -92,8 +106,10 @@ endif()
 
 message(STATUS "Building webui-vue dist in ${DIST_DIR}")
 execute_process(
-  COMMAND "${CMAKE_COMMAND}" -E env "BAREOS_FULL_VERSION=${BAREOS_FULL_VERSION}"
-          "${NPM_EXECUTABLE}" run build -- --outDir "${DIST_DIR}"
+  COMMAND
+    "${CMAKE_COMMAND}" -E env "BAREOS_FULL_VERSION=${BAREOS_FULL_VERSION}"
+    "BAREOS_WEBUI_BUILD_KIND=${BAREOS_WEBUI_BUILD_KIND}" "${NPM_EXECUTABLE}" run
+    build -- --outDir "${DIST_DIR}"
   WORKING_DIRECTORY "${WEBUI_VUE_SRC_DIR}"
   RESULT_VARIABLE npm_build_result
 )

@@ -28,14 +28,160 @@ const username = process.env.BAREOS_WEBUI_USERNAME ?? 'admin'
 const password = process.env.BAREOS_WEBUI_PASSWORD ?? 'admin'
 const expectedDirectorTransport
   = process.env.BAREOS_WEBUI_EXPECTED_DIRECTOR_TRANSPORT
+const expectedPackageBuildKind = process.env.BAREOS_WEBUI_EXPECTED_BUILD_KIND
 const isReadonlyProfile = profile === 'readonly'
 const isMultiDirectorProfile
   = process.env.BAREOS_WEBUI_PROXY_ENABLE_MULTI_DIRECTOR === '1'
 const LOGIN_ATTEMPTS = 3
 const LOGIN_RESULT_TIMEOUT_MS = 10_000
 
+test('temporarily previews subscription links in a non-subscription package', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-03T12:00:00Z') })
+  await page.goto('/bareos/')
+  await expect(page.getByTestId('login-form')).toBeVisible()
+  test.skip(await page.getByTestId('login-subscription-offering').count() > 0,
+    'Requires a non-subscription WebUI package')
+  await expect(page.getByTestId('login-commercial-offering')).toBeVisible()
+
+  await page.goto('/bareos/?foo=bar&preview=subscription#/login')
+  await expect(page.getByTestId('login-subscription-offering')).toBeVisible()
+  await expect(page.getByTestId('subscription-preview')).toBeVisible()
+  await expect(page).not.toHaveURL(/preview=subscription/)
+  await expect(page).toHaveURL(/foo=bar/)
+  await page.clock.fastForward(30_000)
+  await page.reload()
+  await expect(page.getByTestId('login-subscription-offering')).toBeVisible()
+  await page.clock.fastForward(30_001)
+  await expect(page.getByTestId('login-commercial-offering')).toBeVisible()
+  await expect(page.getByTestId('subscription-preview')).toHaveCount(0)
+  await page.goto('/bareos/?preview=subscription')
+  await expect(page.getByTestId('subscription-preview')).toBeVisible()
+})
+
+test('keeps the preview through login and restores menus when it expires', async ({ page }) => {
+  async function expectPreviewUnobstructed() {
+    const banner = page.getByTestId('subscription-preview')
+    await expect(banner).toBeVisible()
+    await expect(banner).toBeInViewport()
+    expect(await banner.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      const topElement = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return element.contains(topElement)
+    })).toBe(true)
+  }
+
+  await page.clock.install({ time: new Date('2026-12-03T12:00:00Z') })
+  let authenticated = false
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        socket.send(JSON.stringify({ type: 'auth_ok' }))
+      } else if (message.type === 'command') {
+        socket.send(JSON.stringify({
+          type: 'response',
+          id: message.id,
+          data: { header: { binary_info: 'Bareos community', version: '26.0.0' } },
+        }))
+      }
+    })
+  })
+
+  await page.goto('/bareos/')
+  await expect(page.getByTestId('login-form')).toBeVisible()
+  test.skip(await page.getByTestId('login-subscription-offering').count() > 0,
+    'Requires a non-subscription WebUI package')
+  await page.goto('/bareos/?preview=subscription')
+  await expect(page.getByTestId('login-subscription-offering')).toBeVisible()
+  await page.getByRole('textbox', { name: 'Username' }).fill('admin')
+  await page.getByRole('textbox', { name: 'Password' }).fill('admin')
+  await page.getByTestId('login-submit').click()
+  await expect(page.getByTestId('director-status-label')).toContainText('Connected')
+  await expectPreviewUnobstructed()
+  await expect(page.getByTestId('unsupported-build-ribbon')).toBeVisible()
+  await page.getByTestId('account-menu').click()
+  await expect(page.getByTestId('menu-offering-support-center')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expectPreviewUnobstructed()
+  await page.getByTestId('mobile-drawer-toggle').click()
+  await expect(page.getByTestId('drawer-offering-support-center')).toBeVisible()
+  await page.clock.fastForward(60_001)
+  await expect(page.getByTestId('subscription-preview')).toHaveCount(0)
+  await expect(page.getByTestId('drawer-offering-evaluation')).toBeVisible()
+  await expect(page.getByTestId('drawer-offering-support-center')).toHaveCount(0)
+  await expect(page.getByTestId('unsupported-build-ribbon')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.getByTestId('account-menu').click()
+  await expect(page.getByTestId('menu-offering-evaluation')).toBeVisible()
+  await expect(page.getByTestId('menu-offering-support-center')).toHaveCount(0)
+})
+
+test('subscription packages remain subscription packages when preview is requested', async ({ page }) => {
+  await page.goto('/bareos/')
+  await expect(page.getByTestId('login-form')).toBeVisible()
+  test.skip(await page.getByTestId('login-subscription-offering').count() === 0,
+    'Requires a subscription WebUI package')
+  await page.goto('/bareos/?preview=subscription')
+  await expect(page.getByTestId('login-subscription-offering')).toBeVisible()
+  await expect(page.getByTestId('subscription-preview')).toHaveCount(0)
+})
+
+test('expires the preview when a suspended tab becomes visible', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-03T12:00:00Z') })
+  await page.goto('/bareos/')
+  await expect(page.getByTestId('login-form')).toBeVisible()
+  test.skip(await page.getByTestId('login-subscription-offering').count() > 0,
+    'Requires a non-subscription WebUI package')
+  await page.goto('/bareos/?preview=subscription')
+  await expect(page.getByTestId('subscription-preview')).toBeVisible()
+  await page.clock.setSystemTime(new Date('2026-12-03T12:01:01Z'))
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.getByTestId('login-commercial-offering')).toBeVisible()
+  await expect(page.getByTestId('subscription-preview')).toHaveCount(0)
+})
+
+test('does not renew the preview on reload when tab storage is unavailable', async ({ page }) => {
+  await page.addInitScript(() => {
+    const getItem = Storage.prototype.getItem
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.getItem = function (key) {
+      if (key === 'bareos-webui.subscriptionPreviewExpiry') throw new Error('Storage unavailable')
+      return getItem.call(this, key)
+    }
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'bareos-webui.subscriptionPreviewExpiry') throw new Error('Storage unavailable')
+      return setItem.call(this, key, value)
+    }
+  })
+  await page.goto('/bareos/')
+  await expect(page.getByTestId('login-form')).toBeVisible()
+  test.skip(await page.getByTestId('login-subscription-offering').count() > 0,
+    'Requires a non-subscription WebUI package')
+  await page.goto('/bareos/?preview=subscription#/dashboard')
+  await expect(page.getByTestId('login-subscription-offering')).toBeVisible()
+  await page.reload()
+  await expect(page.getByTestId('login-commercial-offering')).toBeVisible()
+  await expect(page.getByTestId('subscription-preview')).toHaveCount(0)
+})
+
 for (const [description, binaryInfo, promoted] of [
-  ['community', ['Bareos community', 'Bareos subscription'], true],
+  ['community', ['Bareos community', 'Bareos community'], true],
+  ['mixed', ['Bareos community', 'Bareos subscription'], true],
   ['subscription', ['Bareos subscription', 'Bareos subscription'], false],
 ]) {
   test(`shows commercial offerings for ${description} directors`, async ({ page }) => {
@@ -72,11 +218,75 @@ for (const [description, binaryInfo, promoted] of [
         })
       })
     }
+    async function expectSupportTooltip(prefix) {
+      const link = page.getByTestId(`${prefix}-offering-support-center`)
+      const tooltip = page.getByRole('tooltip').filter({ hasText: 'Support contract required.' })
+      await link.hover()
+      await expect(tooltip).toBeVisible()
+      await expect(link).toHaveAttribute('aria-describedby', await tooltip.getAttribute('id'))
+      await page.getByTestId(`${prefix}-offering-subscription-repository`).hover()
+      await expect(tooltip).toHaveCount(0)
+      await page.keyboard.press('Tab')
+      await link.focus()
+      await expect(tooltip).toBeVisible()
+      await expect(link).toHaveAttribute('aria-describedby', await tooltip.getAttribute('id'))
+      await page.keyboard.press('Escape')
+      await expect(tooltip).toHaveCount(0)
+    }
     await mockDirectorConnection(page)
 
     await page.goto('/bareos/')
+    await expect(page.getByTestId('login-form')).toBeVisible()
+    const subscriptionPackage = expectedPackageBuildKind
+      ? expectedPackageBuildKind === 'subscription'
+      : await page.getByTestId('login-subscription-offering').count() > 0
+    const expectedOfferings = !subscriptionPackage
+      ? [
+          ['evaluation', 'https://www.bareos.com/try/'],
+          ['subscription', 'https://www.bareos.com/product/subscription/'],
+          ['support', 'https://www.bareos.com/product/support/'],
+          ['expert-circle', 'https://www.bareos.com/meet/'],
+        ]
+      : [
+          ['support-center', 'https://servicedesk.bareos.com/'],
+          ['subscription-repository', 'https://download.bareos.com/bareos/'],
+          ['subscription-faq', 'https://servicedesk.bareos.com/help/en-us/3-subscription'],
+          ['training', 'https://www.bareos.com/learn/training/'],
+          ['expert-circle', 'https://www.bareos.com/meet/'],
+        ]
     const securityWarning = page.locator('.q-banner.bg-warning[role="alert"]')
-    await expect(page.getByTestId('login-commercial-offering')).toBeVisible()
+    if (subscriptionPackage) {
+      await expect(page.getByTestId('login-subscription-offering')).toBeVisible()
+      await expect(page.getByTestId('login-commercial-offering')).toHaveCount(0)
+      for (const [id, url] of expectedOfferings) {
+        await expect(page.getByTestId(`login-offering-${id}`)).toHaveAttribute('href', url)
+        await expect(page.getByTestId(`login-offering-${id}`)).toHaveCSS('border-radius', '6px')
+        await expect(page.getByTestId(`login-offering-${id}`)).toHaveCSS('border-top-width', '1px')
+      }
+      const supportLink = page.getByTestId('login-offering-support-center')
+      const supportTooltip = page.getByRole('tooltip').filter({ hasText: 'Support contract required.' })
+      await expect(supportTooltip).toHaveCount(0)
+      await supportLink.hover()
+      await expect(supportTooltip).toBeVisible()
+      await expect(supportLink).toHaveAttribute('aria-describedby', await supportTooltip.getAttribute('id'))
+      await page.getByTestId('login-offering-subscription-repository').hover()
+      await expect(supportTooltip).toHaveCount(0)
+      await page.keyboard.press('Tab')
+      await supportLink.focus()
+      await expect(supportTooltip).toBeVisible()
+      await expect(supportLink).toHaveAttribute('aria-describedby', await supportTooltip.getAttribute('id'))
+      await page.keyboard.press('Escape')
+      await expect(supportTooltip).toHaveCount(0)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.getByTestId('login-offering-support-center').scrollIntoViewIfNeeded()
+      await expect(page.getByTestId('login-offering-support-center')).toBeInViewport()
+      await page.setViewportSize({ width: 1280, height: 720 })
+    } else {
+      await expect(page.getByTestId('login-commercial-offering')).toBeVisible()
+      await expect(page.getByTestId('login-subscription-offering')).toHaveCount(0)
+      await page.getByTestId('commercial-offering-support').hover()
+      await expect(page.getByRole('tooltip').filter({ hasText: 'Support contract required.' })).toHaveCount(0)
+    }
     await expect(securityWarning).toBeVisible()
     await expect(page.getByTestId('unsupported-build-sash')).toHaveCount(0)
     authenticated = true
@@ -84,6 +294,34 @@ for (const [description, binaryInfo, promoted] of [
     await expect(page.getByTestId('director-status-label')).toContainText('Connected')
     await expect.poll(() => page.evaluate(() => localStorage.getItem('bareos-webui.buildKind')))
       .toBe(promoted ? 'community' : 'subscription')
+
+    await page.getByTestId('account-menu').click()
+    const accountMenu = page.locator('.q-menu')
+    await expect(accountMenu.getByText('Documentation')).toBeVisible()
+    await expect(accountMenu.getByText('Issue Tracker')).toBeVisible()
+    await expect(accountMenu.locator('[data-testid^="menu-offering-"]'))
+      .toHaveCount(expectedOfferings.length)
+    for (const [id, url] of expectedOfferings) {
+      await expect(page.getByTestId(`menu-offering-${id}`))
+        .toHaveAttribute('href', url)
+    }
+    if (subscriptionPackage) await expectSupportTooltip('menu')
+
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByTestId('mobile-drawer-toggle').click()
+    const drawer = page.locator('.q-drawer')
+    await expect(drawer.getByText('Documentation')).toBeVisible()
+    await expect(drawer.getByText('Issue Tracker')).toBeVisible()
+    await expect(drawer.locator('[data-testid^="drawer-offering-"]'))
+      .toHaveCount(expectedOfferings.length)
+    for (const [id, url] of expectedOfferings) {
+      await expect(page.getByTestId(`drawer-offering-${id}`))
+        .toHaveAttribute('href', url)
+    }
+    if (subscriptionPackage) await expectSupportTooltip('drawer')
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 1280, height: 720 })
 
     const ribbon = page.getByTestId('unsupported-build-ribbon')
     const statusbar = page.getByTestId('statusbar-commercial-offering')
@@ -126,7 +364,15 @@ for (const [description, binaryInfo, promoted] of [
     await expect(page.getByTestId('commercial-offering-card')).toHaveCount(promoted ? 1 : 0)
     authenticated = false
     await page.goto('/bareos/')
-    await expect(page.getByTestId('login-commercial-offering')).toHaveCount(promoted ? 1 : 0)
+    await expect(page.getByTestId('login-commercial-offering'))
+      .toHaveCount(subscriptionPackage ? 0 : 1)
+    await expect(page.getByTestId('login-subscription-offering'))
+      .toHaveCount(subscriptionPackage ? 1 : 0)
+    if (subscriptionPackage) {
+      for (const [id, url] of expectedOfferings) {
+        await expect(page.getByTestId(`login-offering-${id}`)).toHaveAttribute('href', url)
+      }
+    }
     if (promoted) {
       authenticated = true
       await page.reload()

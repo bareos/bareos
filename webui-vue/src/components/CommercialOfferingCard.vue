@@ -29,9 +29,9 @@
     <q-card-section class="q-pb-sm">
       <div class="text-subtitle1 text-weight-medium">
         <q-icon name="workspace_premium" color="primary" class="q-mr-xs" />
-        {{ t('Bareos for production environments') }}
+        {{ subscription ? t('Subscription resources') : t('Bareos for production environments') }}
       </div>
-      <div class="text-body2 text-grey-8">
+      <div v-if="!subscription" class="text-body2 text-grey-8">
         <template v-if="kind === 'unknown'">
           {{ t('Community builds of Bareos come without official subscription. The following services are available from bareos.com.') }}
         </template>
@@ -43,7 +43,7 @@
     <q-card-section class="q-pt-none">
       <div class="row q-col-gutter-sm">
         <div
-          v-for="offering in COMMERCIAL_OFFERINGS"
+          v-for="offering in offerings"
           :key="offering.id"
           :class="offering.highlight || compact ? 'col-12' : 'col-12 col-sm-6'"
         >
@@ -53,12 +53,12 @@
             rel="noopener noreferrer"
             class="offering-tile"
             :class="{ 'offering-tile--highlight': offering.highlight }"
-            :data-testid="`commercial-offering-${offering.id}`"
+            :data-testid="`${subscription ? 'login' : 'commercial'}-offering-${offering.id}`"
           >
             <q-icon :name="offering.icon" :size="compact ? '20px' : '24px'" :color="offering.highlight ? 'white' : 'primary'" />
             <div class="offering-text">
               <div class="text-weight-medium">{{ t(offering.label) }}</div>
-              <div v-if="!compact || offering.highlight" class="text-caption">
+              <div v-if="offering.description && (!compact || offering.highlight)" class="text-caption">
                 {{ t(offering.description) }}
                 <template v-if="offering.id === 'subscription'">
                   {{ t('Plugins') }}: {{ SUBSCRIPTION_ONLY_PLUGINS.join(', ') }}, …
@@ -66,11 +66,14 @@
               </div>
             </div>
             <q-icon name="open_in_new" size="14px" class="offering-open" />
+            <q-tooltip v-if="offering.tooltip">
+              {{ t(offering.tooltip) }}
+            </q-tooltip>
           </a>
         </div>
       </div>
     </q-card-section>
-    <q-card-actions align="right">
+    <q-card-actions v-if="!subscription" align="right">
       <q-btn
         flat no-caps color="primary" icon-right="open_in_new"
         :label="t('All services on bareos.com')"
@@ -81,18 +84,24 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   COMMERCIAL_OFFERINGS,
   SERVICES_URL,
+  SUBSCRIPTION_MENU_OFFERINGS,
   SUBSCRIPTION_ONLY_PLUGINS,
   buildKindLabel,
 } from '../utils/commercialOffering.js'
 
-defineProps({
+const props = defineProps({
   kind: { type: String, default: 'unknown' },
   compact: { type: Boolean, default: false },
+  subscription: { type: Boolean, default: false },
 })
+const offerings = computed(() => (
+  props.subscription ? SUBSCRIPTION_MENU_OFFERINGS : COMMERCIAL_OFFERINGS
+))
 const { t } = useI18n()
 </script>
 

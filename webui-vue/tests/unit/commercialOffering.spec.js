@@ -30,6 +30,7 @@ import {
   MENU_OFFERINGS,
   SERVICES_URL,
   SUBSCRIPTION_URL,
+  SUBSCRIPTION_MENU_OFFERINGS,
   SUPPORT_URL,
   UNSUPPORTED_BUILD_TEXT,
   buildKindLabel,
@@ -122,6 +123,25 @@ describe('commercial offering helpers', () => {
     expect(EVALUATION_URL).toBe('https://www.bareos.com/try/')
     expect(MENU_OFFERINGS.map(offering => offering.id))
       .toEqual(['evaluation', 'subscription', 'support', 'expert-circle'])
+  })
+
+  it('provides customer links for subscription menu surfaces', () => {
+    expect(SUBSCRIPTION_MENU_OFFERINGS.map(offering => offering.id))
+      .toEqual([
+        'support-center',
+        'subscription-repository',
+        'subscription-faq',
+        'training',
+        'expert-circle',
+      ])
+    expect(SUBSCRIPTION_MENU_OFFERINGS.map(offering => offering.url))
+      .toEqual([
+        'https://servicedesk.bareos.com/',
+        'https://download.bareos.com/bareos/',
+        'https://servicedesk.bareos.com/help/en-us/3-subscription',
+        'https://www.bareos.com/learn/training/',
+        EXPERT_CIRCLE_URL,
+      ])
   })
 
   it('does not name the company in user-facing texts', () => {

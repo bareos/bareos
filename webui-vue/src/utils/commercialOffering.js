@@ -34,6 +34,8 @@ export const BUILD_KINDS = Object.freeze({
   unknown: 'unknown',
 })
 
+export const WEBUI_BUILD_KIND = import.meta.env.VITE_BAREOS_BUILD_KIND || BUILD_KINDS.selfcompiled
+
 export const BUILD_KIND_STORAGE_KEY = 'bareos-webui.buildKind'
 export const RIBBON_DISMISSED_STORAGE_KEY = 'bareos-webui.unsupportedRibbonDismissed'
 
@@ -42,6 +44,9 @@ export const EVALUATION_URL = 'https://www.bareos.com/try/'
 export const SUBSCRIPTION_URL = 'https://www.bareos.com/product/subscription/'
 export const SUPPORT_URL = 'https://www.bareos.com/product/support/'
 export const EXPERT_CIRCLE_URL = 'https://www.bareos.com/meet/'
+export const SUPPORT_CENTER_URL = 'https://servicedesk.bareos.com/'
+export const SUBSCRIPTION_REPOSITORY_URL = 'https://download.bareos.com/bareos/'
+export const SUBSCRIPTION_FAQ_URL = 'https://servicedesk.bareos.com/help/en-us/3-subscription'
 
 export const SUBSCRIPTION_ONLY_PLUGINS = ['Proxmox', 'Hyper-V', 'Barri']
 
@@ -105,6 +110,31 @@ export const MENU_OFFERINGS = Object.freeze(
   ['evaluation', 'subscription', 'support', 'expert-circle']
     .map(id => COMMERCIAL_OFFERINGS.find(offering => offering.id === id)),
 )
+
+export const SUBSCRIPTION_MENU_OFFERINGS = Object.freeze([
+  {
+    id: 'support-center',
+    icon: 'support_agent',
+    label: messageId('Support Center'),
+    url: SUPPORT_CENTER_URL,
+    tooltip: messageId('Support contract required.'),
+  },
+  {
+    id: 'subscription-repository',
+    icon: 'download',
+    label: messageId('Subscription Repository'),
+    url: SUBSCRIPTION_REPOSITORY_URL,
+  },
+  {
+    id: 'subscription-faq',
+    icon: 'help_outline',
+    label: messageId('Subscription FAQ'),
+    url: SUBSCRIPTION_FAQ_URL,
+  },
+  ...COMMERCIAL_OFFERINGS.filter(
+    offering => ['training', 'expert-circle'].includes(offering.id),
+  ),
+])
 
 export function classifyBinaryInfo(binaryInfo) {
   const text = String(binaryInfo ?? '').trim().toLowerCase()

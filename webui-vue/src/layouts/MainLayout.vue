@@ -89,15 +89,14 @@
             <q-item-section avatar><q-icon name="bug_report" /></q-item-section>
             <q-item-section>{{ t('Issue Tracker') }}</q-item-section>
           </q-item>
-          <template v-if="buildInfo.promote">
-            <q-item v-for="offering in MENU_OFFERINGS" :key="offering.id"
-                    clickable v-ripple tag="a" :href="offering.url" target="_blank"
-                    rel="noopener noreferrer" :data-testid="`drawer-offering-${offering.id}`"
-                    @click="drawerOpen = false">
-              <q-item-section avatar><q-icon :name="offering.icon" /></q-item-section>
-              <q-item-section>{{ t(offering.label) }}</q-item-section>
-            </q-item>
-          </template>
+          <q-item v-for="offering in menuOfferings" :key="offering.id"
+                  clickable v-ripple tag="a" :href="offering.url" target="_blank"
+                  rel="noopener noreferrer" :data-testid="`drawer-offering-${offering.id}`"
+                  @click="drawerOpen = false">
+            <q-item-section avatar><q-icon :name="offering.icon" /></q-item-section>
+            <q-item-section>{{ t(offering.label) }}</q-item-section>
+            <q-tooltip v-if="offering.tooltip">{{ t(offering.tooltip) }}</q-tooltip>
+          </q-item>
           <q-separator dark />
           <q-item clickable v-ripple @click="logout">
             <q-item-section avatar><q-icon name="logout" /></q-item-section>
@@ -113,7 +112,8 @@
 
         <!-- Hamburger (mobile / tablet) -->
         <q-btn v-if="$q.screen.lt.md" flat round dense icon="menu" color="white"
-               class="q-mr-sm" @click="drawerOpen = !drawerOpen" />
+               class="q-mr-sm" data-testid="mobile-drawer-toggle"
+               @click="drawerOpen = !drawerOpen" />
 
         <!-- Logo -->
         <router-link to="/dashboard" style="display:inline-flex; align-items:center">
@@ -217,14 +217,14 @@
                   <q-item-section avatar><q-icon name="bug_report" /></q-item-section>
                   <q-item-section>{{ t('Issue Tracker') }}</q-item-section>
                 </q-item>
-                <template v-if="buildInfo.promote">
-                  <q-item v-for="offering in MENU_OFFERINGS" :key="offering.id"
-                          clickable tag="a" :href="offering.url" target="_blank" rel="noopener noreferrer"
-                          v-close-popup :data-testid="`menu-offering-${offering.id}`">
-                    <q-item-section avatar><q-icon :name="offering.icon" /></q-item-section>
-                    <q-item-section>{{ t(offering.label) }}</q-item-section>
-                  </q-item>
-                </template>
+                <q-item v-for="offering in menuOfferings" :key="offering.id"
+                        clickable tag="a" :href="offering.url" target="_blank"
+                        rel="noopener noreferrer" v-close-popup
+                        :data-testid="`menu-offering-${offering.id}`">
+                  <q-item-section avatar><q-icon :name="offering.icon" /></q-item-section>
+                  <q-item-section>{{ t(offering.label) }}</q-item-section>
+                  <q-tooltip v-if="offering.tooltip">{{ t(offering.tooltip) }}</q-tooltip>
+                </q-item>
                 <q-separator />
                 <q-item clickable v-close-popup @click="logout">
                   <q-item-section avatar><q-icon name="logout" /></q-item-section>
@@ -236,6 +236,7 @@
         </template>
 
       </q-toolbar>
+      <SubscriptionPreviewBanner />
       <div v-if="buildInfo.promote && !buildInfo.ribbonDismissed"
            class="unsupported-build-ribbon row items-center justify-center no-wrap"
            data-testid="unsupported-build-ribbon">
@@ -321,6 +322,7 @@ import bareosLogo from '../assets/bareos-logo-small.png'
 import { bareosVersion as appVersion } from '../generated/bareos-version.js'
 import DirectorScopeMenuContent from '../components/DirectorScopeMenuContent.vue'
 import InsecureConnectionBanner from '../components/InsecureConnectionBanner.vue'
+import SubscriptionPreviewBanner from '../components/SubscriptionPreviewBanner.vue'
 import { createDirectorCommandClient } from '../composables/directorAggregate.js'
 import { useDirectorScope } from '../composables/useDirectorScope.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -338,10 +340,12 @@ import {
 } from '../stores/releaseInfo.js'
 import { useSettingsStore } from '../stores/settings.js'
 import { useBuildInfoStore } from '../stores/buildInfo.js'
+import { useSubscriptionPreviewStore } from '../stores/subscriptionPreview.js'
 import {
   COMMERCIAL_OFFERINGS,
   EVALUATION_URL,
   MENU_OFFERINGS,
+  SUBSCRIPTION_MENU_OFFERINGS,
   UNSUPPORTED_BUILD_TEXT,
   buildKindLabel,
 } from '../utils/commercialOffering.js'
@@ -351,11 +355,15 @@ const auth     = useAuthStore()
 const consoleSessions = useConsoleSessionsStore()
 const director = useDirectorStore()
 const buildInfo = useBuildInfoStore()
+const preview = useSubscriptionPreviewStore()
 const releaseInfo = useReleaseInfoStore()
 const router   = useRouter()
 const drawerOpen = ref(false)
 const directorVersion = ref('')
 const { t } = useI18n()
+const menuOfferings = computed(() => (
+  preview.showSubscription ? SUBSCRIPTION_MENU_OFFERINGS : MENU_OFFERINGS
+))
 const offeringTooltip = computed(() => (
   `${t(buildKindLabel(buildInfo.kind))} · ${t('Available from bareos.com')}: ${COMMERCIAL_OFFERINGS.map(offering => t(offering.label)).join(', ')}`
 ))
