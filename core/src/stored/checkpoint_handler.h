@@ -32,7 +32,7 @@ class CheckpointHandler {
   using Clock = std::chrono::steady_clock;
 
 
-  CheckpointHandler(std::chrono::seconds interval) noexcept
+  explicit CheckpointHandler(std::chrono::seconds interval) noexcept
       : checkpoint_interval_(interval), last_checkpoint_time_{Clock::now()}
   {
   }
