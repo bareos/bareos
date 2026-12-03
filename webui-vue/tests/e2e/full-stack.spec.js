@@ -39,40 +39,46 @@ for (const [description, binaryInfo, promoted] of [
   ['subscription', ['Bareos subscription', 'Bareos subscription'], false],
 ]) {
   test(`shows commercial offerings for ${description} directors`, async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-03T12:00:00Z') })
     let authenticated = false
     const directors = ['bareos-dir', 'bareos-dir-2']
-    await page.route('**/api/**', async (route) => {
-      const url = new URL(route.request().url())
-      if (url.pathname.endsWith('/directors')) {
-        await route.fulfill({ json: { type: 'director_list', directors } })
-      } else if (url.pathname.endsWith('/session') && authenticated) {
-        await route.fulfill({
-          json: { authenticatedDirectors: directors.map(director => ({ director, username: 'admin' })) },
-        })
-      } else {
-        await route.fulfill({ status: 401, json: {} })
-      }
-    })
-    await page.routeWebSocket('**/ws', (socket) => {
-      let director = ''
-      socket.onMessage((data) => {
-        const message = JSON.parse(data)
-        if (message.type === 'session') {
-          director = message.director
-          socket.send(JSON.stringify({ type: 'auth_ok' }))
-        } else if (message.type === 'command') {
-          const header = {
-            binary_info: binaryInfo[directors.indexOf(director)],
-            version: '26.0.0',
-          }
-          socket.send(JSON.stringify({ type: 'response', id: message.id, data: { header } }))
+    async function mockDirectorConnection(targetPage) {
+      await targetPage.route('**/api/**', async (route) => {
+        const url = new URL(route.request().url())
+        if (url.pathname.endsWith('/directors')) {
+          await route.fulfill({ json: { type: 'director_list', directors } })
+        } else if (url.pathname.endsWith('/session') && authenticated) {
+          await route.fulfill({
+            json: { authenticatedDirectors: directors.map(director => ({ director, username: 'admin' })) },
+          })
+        } else {
+          await route.fulfill({ status: 401, json: {} })
         }
       })
-    })
+      await targetPage.routeWebSocket('**/ws', (socket) => {
+        let director = ''
+        socket.onMessage((data) => {
+          const message = JSON.parse(data)
+          if (message.type === 'session') {
+            director = message.director
+            socket.send(JSON.stringify({ type: 'auth_ok' }))
+          } else if (message.type === 'command') {
+            const header = {
+              binary_info: binaryInfo[directors.indexOf(director)],
+              version: '26.0.0',
+            }
+            socket.send(JSON.stringify({ type: 'response', id: message.id, data: { header } }))
+          }
+        })
+      })
+    }
+    await mockDirectorConnection(page)
 
     await page.goto('/bareos/')
+    const securityWarning = page.locator('.q-banner.bg-warning[role="alert"]')
     await expect(page.getByTestId('login-commercial-offering')).toBeVisible()
-    await expect(page.getByTestId('unsupported-build-sash')).toBeVisible()
+    await expect(securityWarning).toBeVisible()
+    await expect(page.getByTestId('unsupported-build-sash')).toHaveCount(0)
     authenticated = true
     await page.reload()
     await expect(page.getByTestId('director-status-label')).toContainText('Connected')
@@ -85,10 +91,30 @@ for (const [description, binaryInfo, promoted] of [
     if (promoted) {
       await expect(ribbon).toContainText('not for production use')
       await expect(statusbar).toBeVisible()
+      const ribbonBox = await ribbon.boundingBox()
+      const warningBox = await securityWarning.boundingBox()
+      expect(ribbonBox.x).toBeCloseTo(warningBox.x, 0)
+      expect(ribbonBox.width).toBeCloseTo(warningBox.width, 0)
+      await page.setViewportSize({ width: 390, height: 844 })
+      const narrowRibbonBox = await ribbon.boundingBox()
+      const narrowWarningBox = await securityWarning.boundingBox()
+      expect(narrowRibbonBox.x).toBeCloseTo(narrowWarningBox.x, 0)
+      expect(narrowRibbonBox.width).toBeCloseTo(narrowWarningBox.width, 0)
+      await page.setViewportSize({ width: 1280, height: 720 })
       await page.getByTestId('unsupported-build-ribbon-close').click()
       await expect(ribbon).toHaveCount(0)
-      await expect(page.locator('.unsupported-build-toast')).toBeVisible()
+      await expect(page.locator('.q-notification')).toHaveCount(0)
       await page.reload()
+      await expect(page.getByTestId('director-status-label')).toContainText('Connected')
+      await expect(ribbon).toHaveCount(0)
+      const newTab = await page.context().newPage()
+      await mockDirectorConnection(newTab)
+      await newTab.goto('/bareos/')
+      await expect(newTab.getByTestId('unsupported-build-ribbon')).toBeVisible()
+      await newTab.close()
+      await page.goto('/bareos/#/login?mode=add&director=bareos-dir')
+      await expect(page.getByTestId('login-form')).toBeVisible()
+      await page.goto('/bareos/#/dashboard')
       await expect(page.getByTestId('director-status-label')).toContainText('Connected')
       await expect(ribbon).toHaveCount(0)
     } else {
@@ -101,6 +127,14 @@ for (const [description, binaryInfo, promoted] of [
     authenticated = false
     await page.goto('/bareos/')
     await expect(page.getByTestId('login-commercial-offering')).toHaveCount(promoted ? 1 : 0)
+    if (promoted) {
+      authenticated = true
+      await page.reload()
+      await expect(page.getByTestId('director-status-label')).toContainText('Connected')
+      await expect(ribbon).toHaveCount(0)
+      await page.clock.fastForward('24:00:00')
+      await expect(ribbon).toBeVisible()
+    }
   })
 }
 

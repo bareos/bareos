@@ -143,30 +143,6 @@ export function buildKindLabel(kind) {
   }
 }
 
-/**
- * Quasar Notify options shown once the unsupported-build ribbon is closed.
- * `t` translates, `open` opens an external page (window.open by default).
- */
-export function closedRibbonNotification(t = text => text, open = openExternal) {
-  return {
-    message: t('For production use: try it for free or buy a subscription'),
-    icon: 'rocket_launch',
-    color: 'grey-9',
-    textColor: 'white',
-    position: 'bottom-right',
-    timeout: 8000,
-    classes: 'unsupported-build-toast',
-    actions: [
-      { label: t('Try for free'), color: 'amber', noCaps: true, handler: () => open(EVALUATION_URL) },
-      { label: t('Buy a subscription'), color: 'amber', noCaps: true, handler: () => open(SUBSCRIPTION_URL) },
-    ],
-  }
-}
-
-function openExternal(url) {
-  globalThis.open?.(url, '_blank', 'noopener,noreferrer')
-}
-
 /** Browser tab title, marked while an unsupported build is in use. */
 export function formatDocumentTitle(pageTitle, unsupported = false) {
   const base = pageTitle ? `${pageTitle} - Bareos` : 'Bareos WebUI'
@@ -200,22 +176,22 @@ function sessionStore(storageImpl) {
   }
 }
 
-/** The ribbon stays closed until the next login in this browser tab. */
-export function loadRibbonDismissed(storageImpl) {
+export function loadRibbonDismissalExpiry(storageImpl) {
   try {
-    return sessionStore(storageImpl)?.getItem(RIBBON_DISMISSED_STORAGE_KEY) === '1'
+    const expiresAt = Number(sessionStore(storageImpl)?.getItem(RIBBON_DISMISSED_STORAGE_KEY))
+    return Number.isSafeInteger(expiresAt) && expiresAt > Date.now() ? expiresAt : 0
   } catch {
-    return false
+    return 0
   }
 }
 
-export function storeRibbonDismissed(dismissed, storageImpl) {
+export function storeRibbonDismissalExpiry(expiresAt, storageImpl) {
   try {
     const store = sessionStore(storageImpl)
-    if (dismissed) store?.setItem(RIBBON_DISMISSED_STORAGE_KEY, '1')
+    if (expiresAt) store?.setItem(RIBBON_DISMISSED_STORAGE_KEY, String(expiresAt))
     else store?.removeItem(RIBBON_DISMISSED_STORAGE_KEY)
   } catch {
-    // without storage the ribbon just stays closed until reload
+    /* Without storage, dismissal lasts in memory until expiry or reload. */
   }
 }
 

@@ -19,8 +19,8 @@
    02110-1301, USA.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, disposePinia, getActivePinia, setActivePinia } from 'pinia'
 import {
   BUILD_KINDS,
   BUILD_KIND_STORAGE_KEY,
@@ -35,10 +35,9 @@ import {
   buildKindLabel,
   classifyBinaryInfo,
   RIBBON_DISMISSED_STORAGE_KEY,
-  closedRibbonNotification,
   formatDocumentTitle,
-  loadRibbonDismissed,
-  storeRibbonDismissed,
+  loadRibbonDismissalExpiry,
+  storeRibbonDismissalExpiry,
   loadCachedBuildKind,
   shouldPromote,
   storeBuildKind,
@@ -136,31 +135,20 @@ describe('commercial offering helpers', () => {
 
   it('remembers a closed ribbon in the given storage', () => {
     const storage = memoryStorage()
-    expect(loadRibbonDismissed(storage)).toBe(false)
-    storeRibbonDismissed(true, storage)
-    expect(storage.data[RIBBON_DISMISSED_STORAGE_KEY]).toBe('1')
-    expect(loadRibbonDismissed(storage)).toBe(true)
-    storeRibbonDismissed(false, storage)
-    expect(loadRibbonDismissed(storage)).toBe(false)
-    expect(loadRibbonDismissed(null)).toBe(false)
+    const expiresAt = Date.now() + 1000
+    expect(loadRibbonDismissalExpiry(storage)).toBe(0)
+    storeRibbonDismissalExpiry(expiresAt, storage)
+    expect(loadRibbonDismissalExpiry(storage)).toBe(expiresAt)
+    storeRibbonDismissalExpiry(0, storage)
+    expect(loadRibbonDismissalExpiry(storage)).toBe(0)
+    expect(loadRibbonDismissalExpiry(null)).toBe(0)
     const throwing = { getItem() { throw new Error('denied') }, setItem() { throw new Error('denied') } }
-    expect(loadRibbonDismissed(throwing)).toBe(false)
-    expect(() => storeRibbonDismissed(true, throwing)).not.toThrow()
+    expect(loadRibbonDismissalExpiry(throwing)).toBe(0)
+    expect(() => storeRibbonDismissalExpiry(expiresAt, throwing)).not.toThrow()
   })
 
   it('says the build is not for production use', () => {
     expect(UNSUPPORTED_BUILD_TEXT).toMatch(/not for production use/)
-  })
-
-  it('offers evaluation and subscription after the ribbon is closed', () => {
-    const opened = []
-    const options = closedRibbonNotification(text => `T:${text}`, url => opened.push(url))
-    expect(options.message).toBe('T:For production use: try it for free or buy a subscription')
-    expect(options.classes).toBe('unsupported-build-toast')
-    expect(options.actions.map(action => action.label))
-      .toEqual(['T:Try for free', 'T:Buy a subscription'])
-    options.actions.forEach(action => action.handler())
-    expect(opened).toEqual([EVALUATION_URL, SUBSCRIPTION_URL])
   })
 
   it('marks the browser tab title for unsupported builds', () => {
@@ -178,6 +166,10 @@ describe('build info store', () => {
     setActivePinia(createPinia())
   })
 
+  afterEach(() => {
+    disposePinia(getActivePinia())
+  })
+
   it('promotes on a first visit before any director is known', () => {
     const store = useBuildInfoStore()
     expect(store.kind).toBe(BUILD_KINDS.unknown)
@@ -190,6 +182,7 @@ describe('build info store', () => {
     expect(store.promote).toBe(false)
     expect(localStorage.getItem(BUILD_KIND_STORAGE_KEY)).toBe('subscription')
 
+    store.$dispose()
     setActivePinia(createPinia())
     const reloaded = useBuildInfoStore()
     expect(reloaded.kind).toBe(BUILD_KINDS.subscription)
@@ -229,6 +222,7 @@ describe('build info store', () => {
     expect(store.promote).toBe(true)
     expect(localStorage.getItem(BUILD_KIND_STORAGE_KEY)).toBe('subscription')
 
+    store.$dispose()
     setActivePinia(createPinia())
     const reloaded = useBuildInfoStore()
     expect(reloaded.kind).toBe(BUILD_KINDS.subscription)
@@ -247,10 +241,98 @@ describe('build info store', () => {
     const store = useBuildInfoStore()
     expect(store.ribbonDismissed).toBe(false)
     store.setRibbonDismissed(true)
+    store.$dispose()
     setActivePinia(createPinia())
     expect(useBuildInfoStore().ribbonDismissed).toBe(true)
     useBuildInfoStore().setRibbonDismissed(false)
     expect(sessionStorage.getItem(RIBBON_DISMISSED_STORAGE_KEY)).toBeNull()
+  })
+
+  it('shows the ribbon again 24 hours after dismissal', () => {
+    vi.useFakeTimers()
+    try {
+      const store = useBuildInfoStore()
+      store.setRibbonDismissed(true)
+      vi.advanceTimersByTime(24 * 60 * 60 * 1000 - 1)
+      expect(store.ribbonDismissed).toBe(true)
+      vi.advanceTimersByTime(1)
+      expect(store.ribbonDismissed).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves the original dismissal expiry after a reload', () => {
+    vi.useFakeTimers()
+    try {
+      const store = useBuildInfoStore()
+      store.setRibbonDismissed(true)
+      store.$dispose()
+      vi.advanceTimersByTime(23 * 60 * 60 * 1000)
+      setActivePinia(createPinia())
+      const reloaded = useBuildInfoStore()
+      expect(reloaded.ribbonDismissed).toBe(true)
+      vi.advanceTimersByTime(60 * 60 * 1000)
+      expect(reloaded.ribbonDismissed).toBe(false)
+      reloaded.$dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('updates the ribbon when a suspended tab resumes after expiry', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-03T12:00:00Z'))
+      const store = useBuildInfoStore()
+      store.setRibbonDismissed(true)
+      vi.setSystemTime(new Date('2026-12-04T12:00:01Z'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(store.ribbonDismissed).toBe(false)
+      store.$dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts a new 24-hour dismissal when the ribbon is closed again', () => {
+    vi.useFakeTimers()
+    try {
+      const store = useBuildInfoStore()
+      store.setRibbonDismissed(true)
+      vi.advanceTimersByTime(23 * 60 * 60 * 1000)
+      store.setRibbonDismissed(true)
+      vi.advanceTimersByTime(60 * 60 * 1000)
+      expect(store.ribbonDismissed).toBe(true)
+      vi.advanceTimersByTime(23 * 60 * 60 * 1000)
+      expect(store.ribbonDismissed).toBe(false)
+      store.$dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['invalid', '1', 'Infinity'])('ignores invalid or expired dismissal %s', (value) => {
+    sessionStorage.setItem(RIBBON_DISMISSED_STORAGE_KEY, value)
+    expect(useBuildInfoStore().ribbonDismissed).toBe(false)
+  })
+
+  it('still expires the dismissal when session storage is unavailable', () => {
+    vi.useFakeTimers()
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('Storage unavailable')
+    })
+    try {
+      const store = useBuildInfoStore()
+      store.setRibbonDismissed(true)
+      expect(store.ribbonDismissed).toBe(true)
+      vi.advanceTimersByTime(24 * 60 * 60 * 1000)
+      expect(store.ribbonDismissed).toBe(false)
+      store.$dispose()
+    } finally {
+      setItem.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   it('ignores status results without a header', () => {

@@ -136,12 +136,6 @@
       <CommercialOfferingCard :kind="buildInfo.kind" compact />
     </div>
 
-    <div v-if="buildInfo.promote" class="unsupported-build-sash"
-         data-testid="unsupported-build-sash" aria-hidden="true">
-      <div class="sash-title">{{ t('Unsupported build') }}</div>
-      <div class="sash-subtitle">{{ t('Not for production use') }}</div>
-    </div>
-
     <div class="login-language-anchor">
       <LanguageSelect v-model="localeRef" hide-label class="login-language-select" />
     </div>
@@ -336,7 +330,6 @@ watch(
 )
 
 onMounted(async () => {
-  buildInfo.setRibbonDismissed(false)
   if (requestedDirector.value) {
     directorRef.value = requestedDirector.value
   }
@@ -638,35 +631,6 @@ async function skipFailedDirectors() {
   min-height: 42px;
   font-weight: 600;
   letter-spacing: 0;
-}
-
-.unsupported-build-sash {
-  position: fixed;
-  top: 52px;
-  left: -78px;
-  z-index: 10;
-  width: 300px;
-  padding: 5px 0;
-  transform: rotate(-45deg);
-  background: #ffb300;
-  color: rgba(0, 0, 0, 0.87);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
-  line-height: 1.25;
-  text-align: center;
-  text-transform: uppercase;
-  pointer-events: none;
-}
-
-.sash-title {
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-}
-
-.sash-subtitle {
-  font-size: 0.62rem;
-  font-weight: 500;
-  letter-spacing: 0.06em;
 }
 
 .login-language-anchor {

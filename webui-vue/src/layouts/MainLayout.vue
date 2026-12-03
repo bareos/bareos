@@ -249,7 +249,7 @@
         <q-btn flat round dense size="xs" icon="close" class="unsupported-build-ribbon-close"
                :aria-label="t('Close')" data-testid="unsupported-build-ribbon-close"
                @click="closeUnsupportedRibbon">
-          <q-tooltip>{{ t('Hide until the next login') }}</q-tooltip>
+          <q-tooltip>{{ t('Hide for 24 hours') }}</q-tooltip>
         </q-btn>
       </div>
     </q-header>
@@ -343,7 +343,6 @@ import {
   EVALUATION_URL,
   MENU_OFFERINGS,
   UNSUPPORTED_BUILD_TEXT,
-  closedRibbonNotification,
   buildKindLabel,
 } from '../utils/commercialOffering.js'
 
@@ -678,7 +677,6 @@ const directorUpdateAlert = computed(() => {
 
 function closeUnsupportedRibbon() {
   buildInfo.setRibbonDismissed(true)
-  $q.notify(closedRibbonNotification(t))
 }
 
 async function logout() {
@@ -698,7 +696,9 @@ async function logout() {
 .unsupported-build-ribbon {
   position: relative;
   min-height: 24px;
+  margin: 0 16px;
   padding: 2px 36px;
+  border-radius: 4px;
   background: #ffb300;
   color: rgba(0, 0, 0, 0.87);
   font-size: 0.78rem;

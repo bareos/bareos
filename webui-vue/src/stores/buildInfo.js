@@ -19,16 +19,16 @@
    02110-1301, USA.
  */
 
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
   BUILD_KINDS,
   classifyBinaryInfo,
   loadCachedBuildKind,
-  loadRibbonDismissed,
+  loadRibbonDismissalExpiry,
   shouldPromote,
   storeBuildKind,
-  storeRibbonDismissed,
+  storeRibbonDismissalExpiry,
   summariseBuildKinds,
 } from '../utils/commercialOffering.js'
 
@@ -41,7 +41,9 @@ export const useBuildInfoStore = defineStore('build-info', () => {
   const kindsByDirector = ref({})
   const reportedDirectors = ref({})
   const cachedKind = ref(loadCachedBuildKind())
-  const ribbonDismissed = ref(loadRibbonDismissed())
+  let ribbonDismissalExpiry = loadRibbonDismissalExpiry()
+  const ribbonDismissed = ref(ribbonDismissalExpiry > 0)
+  let ribbonTimer
 
   const kinds = computed(() => Object.values(kindsByDirector.value))
   const kind = computed(() => (
@@ -101,9 +103,35 @@ export const useBuildInfoStore = defineStore('build-info', () => {
   }
 
   function setRibbonDismissed(dismissed) {
-    ribbonDismissed.value = Boolean(dismissed)
-    storeRibbonDismissed(ribbonDismissed.value)
+    ribbonDismissalExpiry = dismissed ? Date.now() + 24 * 60 * 60 * 1000 : 0
+    storeRibbonDismissalExpiry(ribbonDismissalExpiry)
+    updateRibbonDismissal()
   }
+
+  function updateRibbonDismissal() {
+    clearTimeout(ribbonTimer)
+    const remaining = ribbonDismissalExpiry - Date.now()
+    ribbonDismissed.value = remaining > 0
+    if (ribbonDismissed.value) {
+      ribbonTimer = setTimeout(updateRibbonDismissal, Math.min(remaining, 2147483647))
+    } else {
+      ribbonDismissalExpiry = 0
+      storeRibbonDismissalExpiry(0)
+    }
+  }
+
+  function refreshRibbonDismissal() {
+    if (ribbonDismissalExpiry) updateRibbonDismissal()
+  }
+
+  if (ribbonDismissed.value) updateRibbonDismissal()
+  document.addEventListener('visibilitychange', refreshRibbonDismissal)
+  window.addEventListener('pageshow', refreshRibbonDismissal)
+  onScopeDispose(() => {
+    clearTimeout(ribbonTimer)
+    document.removeEventListener('visibilitychange', refreshRibbonDismissal)
+    window.removeEventListener('pageshow', refreshRibbonDismissal)
+  })
 
   return {
     kindsByDirector, kind, promote, ribbonDismissed,
