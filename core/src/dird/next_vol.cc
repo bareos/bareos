@@ -60,7 +60,8 @@ std::vector<std::string> parse_unwanted_volumes(const char* unwanted_volumes)
 }
 
 /* A resumed job continues on the volume its interrupted part wrote to last,
- * as long as that volume takes more data. */
+ * as long as that volume takes more data. Otherwise it gets a volume as any
+ * other job. */
 static bool UseResumeVolume(JobControlRecord* jcr,
                             MediaDbRecord* mr,
                             const std::vector<std::string>& unwanted_volumes)
@@ -71,11 +72,12 @@ static bool UseResumeVolume(JobControlRecord* jcr,
   if (DbLocker _{jcr->db}; !jcr->db->GetMediaRecord(jcr, &rmr)) {
     return false;
   }
-  if (!bstrcmp(rmr.VolStatus, "Append") || rmr.PoolId != mr->PoolId
-      || !bstrcmp(rmr.MediaType, mr->MediaType)
+  if (!bstrcmp(rmr.VolStatus, "Append") || rmr.Enabled != VOL_ENABLED
+      || rmr.PoolId != mr->PoolId || !bstrcmp(rmr.MediaType, mr->MediaType)
       || std::find(unwanted_volumes.begin(), unwanted_volumes.end(),
                    rmr.VolumeName)
-             != unwanted_volumes.end()) {
+             != unwanted_volumes.end()
+      || HasVolumeExpired(jcr, &rmr)) {
     return false;
   }
   *mr = rmr;
