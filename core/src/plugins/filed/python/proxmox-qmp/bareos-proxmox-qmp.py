@@ -101,6 +101,7 @@ def get_snap_export_name(name):
 def get_snap_path(uid, name, path):
     return f"{path}/bqmp-{uid}-{name}.qcow2"
 
+
 def get_cbw_node(name):
     return f"bqmp-cbw-{name}"
 
@@ -302,43 +303,43 @@ class BQMPFacade:
                     "on-cbw-error": "break-snapshot",
                     "on-target-error": "report",
                     "filter-node-name": get_cbw_node(vdisk.disk_name),
-                    "auto-dismiss": False
+                    "auto-dismiss": False,
                 },
             }
         )
 
     async def add_snapshot_export(self, devicename):
-        await self.qmp_execute("blockdev-add",
+        await self.qmp_execute(
+            "blockdev-add",
             {
                 "driver": "snapshot-access",
                 "node-name": get_snap_access_node(devicename),
-                "file": get_cbw_node(devicename)
-            })
+                "file": get_cbw_node(devicename),
+            },
+        )
 
-
-        await self.qmp_execute("block-export-add",
+        await self.qmp_execute(
+            "block-export-add",
             {
                 "id": get_snap_access_node(devicename),
                 "type": "nbd",
                 "node-name": get_snap_access_node(devicename),
                 "name": get_snap_node(devicename),
                 "writable": False,
-                "bitmaps": [ {
-                    "node": get_node_name(devicename),
-                    "name": "bqmp-bitmap"
-                    } ]
-            })
+                "bitmaps": [{"node": get_node_name(devicename), "name": "bqmp-bitmap"}],
+            },
+        )
 
     async def remove_snapshot_export(self, devicename):
         try:
-            await self.qmp_execute("block-export-del", {
-                    "id": get_snap_access_node(devicename)
-                })
+            await self.qmp_execute(
+                "block-export-del", {"id": get_snap_access_node(devicename)}
+            )
         except:
             pass
-        await self.qmp.execute("blockdev-del", {
-                "node-name": get_snap_access_node(devicename)
-            })
+        await self.qmp.execute(
+            "blockdev-del", {"node-name": get_snap_access_node(devicename)}
+        )
 
     async def cancel_snapshot_backup(self, devicename):
         await self.qmp_execute(
@@ -539,8 +540,8 @@ class BQMPFacade:
         job_info = await self.qmp_execute("query-block-jobs")
         if job_info is None or len(job_info) == 0:
             return
-        snap_job_names = [ get_snap_node(n) for n in self.selected_disks ]
-        wanted_jobs = [ job for job in job_info if job["device"] in snap_job_names ]
+        snap_job_names = [get_snap_node(n) for n in self.selected_disks]
+        wanted_jobs = [job for job in job_info if job["device"] in snap_job_names]
         for job in wanted_jobs:
             if "error" in job:
                 dev = job["device"]
@@ -553,14 +554,14 @@ class BQMPFacade:
             if job_info is None or len(job_info) == 0:
                 break
 
-            snap_job_names = [ get_snap_node(n) for n in self.selected_disks ]
-            wanted_jobs = [ job for job in job_info if job["device"] in snap_job_names ]
+            snap_job_names = [get_snap_node(n) for n in self.selected_disks]
+            wanted_jobs = [job for job in job_info if job["device"] in snap_job_names]
             if len(wanted_jobs) == 0:
                 break
 
             for job in wanted_jobs:
                 if job["status"] == "concluded":
-                    await self.qmp_execute("job-dismiss", { "id": job["device"] })
+                    await self.qmp_execute("job-dismiss", {"id": job["device"]})
             await asyncio.sleep(1)
 
     async def cancel_backup_job(self, force=False):
@@ -785,8 +786,12 @@ class BQMPFacade:
 
     async def run_snapshot_backup(self, store_path, incremental=False):
         self.listener = qemu.qmp.EventListener(
-            ("BLOCK_JOB_COMPLETED", "BLOCK_JOB_CANCELLED",
-                "BLOCK_JOB_ERROR", "BLOCK_IO_ERROR")
+            (
+                "BLOCK_JOB_COMPLETED",
+                "BLOCK_JOB_CANCELLED",
+                "BLOCK_JOB_ERROR",
+                "BLOCK_IO_ERROR",
+            )
         )
         self.qmp.register_listener(self.listener)
 
@@ -1045,7 +1050,7 @@ async def main_wrapper(
 
 def log(msg):
     sys.stderr.write(msg)
-    sys.stderr.write('\n')
+    sys.stderr.write("\n")
     sys.stderr.flush()
 
 

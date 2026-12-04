@@ -1,5 +1,23 @@
 #!/usr/bin/env python
 # bareos-check-sources:disable-copyright-check
+# BAREOS - Backup Archiving REcovery Open Sourced
+#
+# Copyright (C) 2026-2026 Bareos GmbH & Co. KG
+#
+# This program is Free Software; you can redistribute it and/or
+# modify it under the terms of version three of the GNU Affero General Public
+# License as published by the Free Software Foundation, which is
+# listed in the file LICENSE.
+#
+# This program is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+# Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program; if not, write to the Free Software
+# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+# 02110-1301, USA.
 """
 Bareos QMP Backup NBD Server Module
 
@@ -56,6 +74,7 @@ BASE_CONTEXT = "base:allocation"
 NBD_STATE_HOLE = 1 << 0
 NBD_STATE_ZERO = 1 << 1
 QEMU_STATE_DIRTY = 1 << 0
+
 
 class BackingStore:
     """
@@ -706,8 +725,14 @@ def log(s):
 
 
 async def read_nbd_image(
-    drv_index, export, nbd_addr, bitmap_name, backing_store,
-    listener, shutdown_event, incremental=False
+    drv_index,
+    export,
+    nbd_addr,
+    bitmap_name,
+    backing_store,
+    listener,
+    shutdown_event,
+    incremental=False,
 ):
     has_dirty = False
     has_alloc = False
@@ -785,7 +810,7 @@ async def read_nbd_image(
                 )
             subrange_offset += alloc_length
             # check for block job events
-            await asyncio.sleep(0) # yield to asyncio event loop
+            await asyncio.sleep(0)  # yield to asyncio event loop
             if shutdown_event.is_set():
                 log("shutdown event received")
                 break
@@ -800,7 +825,9 @@ async def read_nbd_image(
                 if "error" in event_data:
                     error = event_data["error"]
                 if error is not None or event_type != "BLOCK_JOB_COMPLETED":
-                    raise Exception(f"qemu block job {dev} failed: {event_type} {error}")
+                    raise Exception(
+                        f"qemu block job {dev} failed: {event_type} {error}"
+                    )
 
             if shutdown_event.is_set():
                 break
@@ -828,7 +855,9 @@ def read_nbd_range(nbdconn, offset, length, drv_index, backing_store):
             data = nbdconn.pread(to_read, curr)
         except nbd.Error as e:
             if "EINVAL" in str(e):
-                raise Exception("Error: snapshot turned invalid - not enough disk space at <snapshotpath>?")
+                raise Exception(
+                    "Error: snapshot turned invalid - not enough disk space at <snapshotpath>?"
+                )
             else:
                 raise e
 
