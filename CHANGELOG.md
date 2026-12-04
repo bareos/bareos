@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - core: stored increase MaximumChangerWait default to 900 [PR #2948]
 - filemarks: use immediate filemarks when writing to tape, set default maxfilesize to 25GB [PR #2664]
 - WebUI: Promote Vue WebUI and update packaging [PR #2913]
+- stored: improves message search and readability [PR #2960]
 
 ### Removed
 - dird: deprecate Pool->FileRetention, Pool->JobRetention, WriteVerifyList [PR #2567]
@@ -2473,4 +2474,5 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2948]: https://github.com/bareos/bareos/pull/2948
 [PR #2949]: https://github.com/bareos/bareos/pull/2949
 [PR #2953]: https://github.com/bareos/bareos/pull/2953
+[PR #2960]: https://github.com/bareos/bareos/pull/2960
 [unreleased]: https://github.com/bareos/bareos/tree/master
