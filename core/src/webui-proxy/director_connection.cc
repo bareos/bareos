@@ -230,9 +230,7 @@ bool DirectorConnection::HasPendingInput(int timeout_ms) const
   if (ssl_ && SSL_pending(ssl_) > 0) { return true; }
   assert(fd_ >= 0);
 
-  struct pollfd pfd {
-    fd_, POLLIN, 0
-  };
+  struct pollfd pfd{fd_, POLLIN, 0};
   int rc = poll(&pfd, 1, timeout_ms);
   return rc > 0 && (pfd.revents & POLLIN);
 }
@@ -536,7 +534,7 @@ DirectorConnection DirectorConnection::Connect(const DirectorConfig& cfg)
 
 void DirectorConnection::ConnectTcp(const DirectorConfig& cfg)
 {
-  struct addrinfo hints {};
+  struct addrinfo hints{};
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
 

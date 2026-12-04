@@ -43,7 +43,7 @@ namespace {
 
 struct stat ConfigMetadata(int fd, const std::string& path)
 {
-  struct stat metadata {};
+  struct stat metadata{};
   if (fstat(fd, &metadata) != 0) {
     throw ProxyConfigFileError(
         "Proxy config: cannot inspect permissions of '" + path
