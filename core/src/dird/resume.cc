@@ -29,6 +29,7 @@
 #include "lib/edit.h"
 
 #include <algorithm>
+#include <mutex>
 
 namespace directordaemon {
 
@@ -212,16 +213,21 @@ bool SetupResumedJob(JobControlRecord* jcr)
          jr.JobId, JobLevelToString(jcr->getJobLevel()));
     return false;
   }
-  if (JobControlRecord* running = get_jcr_by_id(jr.JobId)) {
-    FreeJcr(running);
-    Jmsg(jcr, M_FATAL, 0, T_("Cannot resume JobId %u: it is still running.\n"),
-         jr.JobId);
-    return false;
-  }
 
   /* Take over the job record. The job keeps its start time, so that the next
-   * incremental backup picks up everything that changed since. */
-  jcr->JobId = jr.JobId;
+   * incremental backup picks up everything that changed since. A job that
+   * resumes the same JobId at the same time finds this one running. */
+  {
+    static std::mutex take_over_mutex;
+    std::lock_guard take_over_lock(take_over_mutex);
+    if (JobControlRecord* running = get_jcr_by_id(jr.JobId)) {
+      FreeJcr(running);
+      Jmsg(jcr, M_FATAL, 0,
+           T_("Cannot resume JobId %u: it is still running.\n"), jr.JobId);
+      return false;
+    }
+    jcr->JobId = jr.JobId;
+  }
   bstrncpy(jcr->Job, jr.Job, sizeof(jcr->Job));
   jcr->dir_impl->jr.JobId = jr.JobId;
   bstrncpy(jcr->dir_impl->jr.Job, jr.Job, sizeof(jcr->dir_impl->jr.Job));
