@@ -66,29 +66,3 @@ install(
   DESTINATION "${configtemplatedir}"
   COMPONENT webui
 )
-
-# ---------------------------------------------------------------------------
-# Unit tests
-# ---------------------------------------------------------------------------
-if(BUILD_TESTING AND GTest_FOUND)
-  include(GoogleTest)
-
-  add_executable(
-    test_webui_proxy
-    tests/test_bareos_base64.cc
-    tests/test_director_connection.cc
-    tests/test_http_protocol.cc
-    tests/test_proxy_auth_session.cc
-    tests/test_proxy_config.cc
-    tests/test_proxy_log.cc
-    tests/test_proxy_session.cc
-    tests/test_ws_codec.cc
-    $<TARGET_OBJECTS:webui-proxy-objects>
-  )
-  target_link_libraries(
-    test_webui_proxy
-    PRIVATE Bareos::Lib OpenSSL::SSL OpenSSL::Crypto Jansson::Jansson
-            GTest::gtest GTest::gtest_main Threads::Threads
-  )
-  gtest_discover_tests(test_webui_proxy)
-endif()

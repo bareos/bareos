@@ -19,7 +19,7 @@
    02110-1301, USA.
  */
 
-#include "../proxy_auth_session.h"
+#include "../webui-proxy/proxy_auth_session.h"
 
 #include <gtest/gtest.h>
 #include <thread>

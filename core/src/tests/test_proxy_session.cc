@@ -19,10 +19,10 @@
    02110-1301, USA.
  */
 
-#include "../proxy_auth_session.h"
-#include "../director_connection.h"
-#include "../proxy_session.h"
-#include "../bareos_base64.h"
+#include "../webui-proxy/proxy_auth_session.h"
+#include "../webui-proxy/director_connection.h"
+#include "../webui-proxy/proxy_session.h"
+#include "../webui-proxy/bareos_base64.h"
 
 #include "lib/cram_md5.h"
 #include "lib/bnet_protocol_signals.h"

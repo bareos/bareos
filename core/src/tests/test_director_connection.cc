@@ -20,10 +20,10 @@
  */
 
 #define private public
-#include "../director_connection.h"
+#include "../webui-proxy/director_connection.h"
 #undef private
 
-#include "../bareos_base64.h"
+#include "../webui-proxy/bareos_base64.h"
 #include "lib/cram_md5.h"
 #include "lib/ascii_control_characters.h"
 #include "lib/bnet_protocol_signals.h"
