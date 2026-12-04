@@ -55,6 +55,29 @@ set(WEBUI_VUE_PACKAGE_JSON "${WEBUI_VUE_SRC}/package.json")
 set(WEBUI_VUE_PACKAGE_LOCK "${WEBUI_VUE_SRC}/package-lock.json")
 set(WEBUI_VUE_BUILD_SCRIPT "${WEBUI_VUE_SRC}/build-dist.cmake")
 set(WEBUI_VUE_BUILD_STAMP "${CMAKE_CURRENT_BINARY_DIR}/webui-vue-build.stamp")
+set(BAREOS_WEBUI_BUILD_KIND
+    "selfcompiled"
+    CACHE STRING "Bareos WebUI build identity"
+)
+set_property(
+  CACHE BAREOS_WEBUI_BUILD_KIND PROPERTY STRINGS subscription community
+                                         prerelease selfcompiled unknown
+)
+if(NOT BAREOS_WEBUI_BUILD_KIND MATCHES
+   "^(subscription|community|prerelease|selfcompiled|unknown)$"
+)
+  message(
+    FATAL_ERROR "Invalid BAREOS_WEBUI_BUILD_KIND: ${BAREOS_WEBUI_BUILD_KIND}"
+  )
+endif()
+set(WEBUI_VUE_BUILD_KIND_FILE
+    "${CMAKE_CURRENT_BINARY_DIR}/webui-vue-build-kind.txt"
+)
+file(
+  GENERATE
+  OUTPUT "${WEBUI_VUE_BUILD_KIND_FILE}"
+  CONTENT "${BAREOS_WEBUI_BUILD_KIND}\n"
+)
 set(WEBUI_VUE_AUDIT_STAMP "${CMAKE_CURRENT_BINARY_DIR}/webui-vue-audit.stamp")
 set(WEBUI_VUE_NPM_CI_STAMP "${CMAKE_CURRENT_BINARY_DIR}/webui-vue-npm-ci.stamp")
 set(WEBUI_VUE_NPM_MISSING_SCRIPT
@@ -125,10 +148,13 @@ if(NPM_EXECUTABLE)
 
   add_custom_command(
     OUTPUT "${WEBUI_VUE_BUILD_STAMP}"
-    COMMAND ${CMAKE_COMMAND} -DDIST_DIR=${WEBUI_VUE_DIST} -P
-            "${WEBUI_VUE_BUILD_SCRIPT}"
+    COMMAND
+      ${CMAKE_COMMAND} -DDIST_DIR=${WEBUI_VUE_DIST}
+      -DBAREOS_WEBUI_BUILD_KIND=${BAREOS_WEBUI_BUILD_KIND} -P
+      "${WEBUI_VUE_BUILD_SCRIPT}"
     COMMAND ${CMAKE_COMMAND} -E touch "${WEBUI_VUE_BUILD_STAMP}"
-    DEPENDS "${WEBUI_VUE_AUDIT_STAMP}" ${WEBUI_VUE_BUILD_INPUTS}
+    DEPENDS "${WEBUI_VUE_AUDIT_STAMP}" "${WEBUI_VUE_BUILD_KIND_FILE}"
+            ${WEBUI_VUE_BUILD_INPUTS}
     COMMENT "Building Bareos WebUI Vue dist bundle"
     USES_TERMINAL VERBATIM
   )

@@ -1041,6 +1041,7 @@ async function onClientChange(clientName) {
   }
 
   if (!selectedClient) {
+    loadingBackups.value = false
     if (sourceDirector.value) {
       await Promise.all([
         loadRestoreClients(),
@@ -1054,6 +1055,7 @@ async function onClientChange(clientName) {
     return
   }
 
+  loadingBackups.value = true
   await Promise.all([
     loadRestoreClients(),
     loadRestoreJobs(),
