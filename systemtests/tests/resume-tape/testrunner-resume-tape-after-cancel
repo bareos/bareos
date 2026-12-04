@@ -1,0 +1,44 @@
+#!/bin/bash
+set -e
+set -o pipefail
+set -u
+#
+# Cancel the job. The storage daemon closes the tape properly, the resumed
+# job continues behind what the canceled one wrote.
+#
+TestName="$(basename "$(pwd)")"
+export TestName
+
+#shellcheck source=../../environment.in
+. ./environment
+
+#shellcheck source=../../scripts/functions
+. "${BAREOS_SCRIPTS_DIR}"/functions
+#shellcheck source=../resume/functions
+. functions
+#shellcheck source=tape-functions
+. tape-functions
+
+start_test
+
+backup_log=${runner_tmp}/backup.out
+resume_log=${runner_tmp}/resume.out
+restore_log=${runner_tmp}/restore.out
+restore_directory=${runner_tmp}/restore
+
+reset_tapes
+setup_runner_data
+start_slow_backup "${backup_log}"
+wait_for_message 'Insert of attributes batch table done' 2
+cancel_job "${jobid}" "${backup_log}"
+expect_grep "Termination:.*Backup Canceled" "${backup_log}" \
+  "Job was not canceled!"
+
+resume_job "${jobid}" "${resume_log}"
+check_resumed_job "${jobid}" "${resume_log}"
+
+restore_current "${restore_log}" "${restore_directory}"
+check_restore_diff "${data}" "${restore_directory}"
+
+check_for_zombie_jobs storage=Tape-0
+end_test

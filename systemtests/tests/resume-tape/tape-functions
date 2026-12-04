@@ -1,0 +1,42 @@
+#!/bin/bash
+#
+# Helpers for the tape testrunners, in addition to ../resume/functions.
+#
+
+# Purge the tapes of earlier runners, so that every runner starts at the
+# beginning of a tape.
+reset_tapes()
+{
+  sql "SELECT 'volume=' || VolumeName FROM Media" "${runner_tmp}/volumes.out" \
+    >/dev/null
+  {
+    echo "@${out} ${runner_tmp}/purge.out"
+    sed -n -e 's/^| volume=\([^ ]*\) *|$/purge volume=\1 yes/p' \
+      "${runner_tmp}/volumes.out"
+    echo "quit"
+  } >"$tmp/bconcmds"
+  run_bconsole >/dev/null
+}
+
+# Kill the storage daemon in the middle of writing and start it again.
+kill_storage_daemon()
+{
+  pkill -KILL -f "${BAREOS_STORAGEDAEMON_BINARY}"
+  sleep 3
+  "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-sd start
+}
+
+# last_volume <jobid>: the volume of the last JobMedia record of the job
+last_volume()
+{
+  sql "SELECT 'volume=' || VolumeName FROM JobMedia JOIN Media USING (MediaId) WHERE JobId=$1 ORDER BY JobMediaId DESC LIMIT 1" \
+    "${runner_tmp}/last-volume.out" >/dev/null
+  sed -n -e 's/^| volume=\([^ ]*\) *|$/\1/p' "${runner_tmp}/last-volume.out"
+}
+
+# On tape, a resumed job continues behind a file mark: at block 0.
+expect_resume_at_file_mark()
+{
+  expect_grep "Resuming on volume \"$1\" at [0-9]*:0, overwriting" "$2" \
+    "Resumed job did not continue at a file mark of volume $1."
+}
