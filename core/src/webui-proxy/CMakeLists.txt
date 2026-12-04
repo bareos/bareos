@@ -67,28 +67,20 @@ install(
   COMPONENT webui
 )
 
-# ---------------------------------------------------------------------------
-# Unit tests
-# ---------------------------------------------------------------------------
-if(BUILD_TESTING AND GTest_FOUND)
-  include(GoogleTest)
-
+if(BUILD_TESTING)
+  # Exercise main's implicit config selection without touching the host's /etc.
   add_executable(
-    test_webui_proxy
-    tests/test_bareos_base64.cc
-    tests/test_director_connection.cc
-    tests/test_http_protocol.cc
-    tests/test_proxy_auth_session.cc
-    tests/test_proxy_config.cc
-    tests/test_proxy_log.cc
-    tests/test_proxy_session.cc
-    tests/test_ws_codec.cc
-    $<TARGET_OBJECTS:webui-proxy-objects>
+    bareos-webui-proxy-startup main.cc proxy_server.cc
+                               $<TARGET_OBJECTS:webui-proxy-objects>
+  )
+  target_compile_definitions(
+    bareos-webui-proxy-startup
+    PRIVATE
+      WEBUI_PROXY_DEFAULT_CONFIG_PATH="${CMAKE_BINARY_DIR}/systemtests/tests/webui-proxy/config/default.ini"
   )
   target_link_libraries(
-    test_webui_proxy
+    bareos-webui-proxy-startup
     PRIVATE Bareos::Lib OpenSSL::SSL OpenSSL::Crypto Jansson::Jansson
-            GTest::gtest GTest::gtest_main Threads::Threads
+            Threads::Threads CLI11::CLI11
   )
-  gtest_discover_tests(test_webui_proxy)
 endif()

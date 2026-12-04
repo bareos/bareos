@@ -19,7 +19,7 @@
    02110-1301, USA.
  */
 
-#include "../ws_codec.h"
+#include "../webui-proxy/ws_codec.h"
 
 #include <sys/socket.h>
 #include <unistd.h>

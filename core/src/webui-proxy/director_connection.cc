@@ -23,6 +23,7 @@
 #include "lib/cram_md5.h"
 #include "lib/ascii_control_characters.h"
 #include "lib/bnet_protocol_signals.h"
+#include "lib/bnet.h"
 #include "proxy_log.h"
 #include "lib/util.h"
 #include "lib/version.h"
@@ -32,6 +33,7 @@
 #include <array>
 #include <cassert>
 #include <cerrno>
+#include <charconv>
 #include <cstring>
 #include <ctime>
 #include <stdexcept>
@@ -61,6 +63,21 @@ std::string GetTlsPskIdentityForDirector(const std::string& console_name)
 namespace {
 
 constexpr size_t kHmacMd5DigestBytes = 16;
+
+uint32_t AuthenticationMessageId(std::string_view message)
+{
+  const auto separator
+      = message.find(AsciiControlCharacters::RecordSeparator());
+  if (separator != std::string_view::npos) {
+    uint32_t id = kMessageIdUnknown;
+    const auto* id_end = message.data() + separator;
+    const auto [end, error] = std::from_chars(message.data(), id_end, id);
+    if (error == std::errc{} && end == id_end) { return id; }
+  }
+  throw std::runtime_error(
+      "Director: invalid authentication response ID; expected an unsigned "
+      "32-bit decimal ID followed by a record separator");
+}
 
 /**
  * Compute HMAC-MD5(key, data) and return the 16-byte raw digest.
@@ -344,7 +361,8 @@ void DirectorConnection::Authenticate(const DirectorConfig& cfg)
   // Step 4: receive director's "1000 OK auth\n"
   std::string auth_result = RecvFrame();
   if (auth_result.find("1000 OK auth") == std::string::npos) {
-    throw std::runtime_error("Director: authentication failed: " + auth_result);
+    throw DirectorAuthenticationError("Director: authentication failed: "
+                                      + auth_result);
   }
 
   // Step 5: send our own challenge to verify the director
@@ -379,20 +397,107 @@ void DirectorConnection::Authenticate(const DirectorConfig& cfg)
     SendFrame("1000 OK auth\n");
   } else {
     SendFrame("1999 Authorization failed.\n");
-    throw std::runtime_error(
+    throw DirectorAuthenticationError(
         "Director: failed to verify director identity (wrong CRAM-MD5 "
         "response)");
   }
 
-  // Step 8: receive welcome (>= 18.2: "1000\x1eOK: <name> Version: ...").
-  // The director also sends a second info frame (1002\x1e...) that we discard.
-  std::string welcome = RecvFrame();
-  if (welcome.find("1000") == std::string::npos) {
-    throw std::runtime_error("Director: unexpected welcome: " + welcome);
+  /* Configuring PAM credentials makes PAM mandatory: the Director must request
+   * PAM here, or AuthenticateViaPam() fails instead of falling back. */
+  if (cfg.pam_credentials) {
+    AuthenticateViaPam(*cfg.pam_credentials);
+    FinishPamAuthentication(cfg);
+  } else {
+    FinishAuthenticationWithoutPam(cfg);
   }
+}
+
+void DirectorConnection::AuthenticateViaPam(const PamCredentials& credentials)
+{
+  if (!tls_psk_active_) {
+    throw PamAuthenticationError(
+        "Director: PAM authentication failed: TLS is required");
+  }
+
+  const std::string pam_msg = RecvFrame();
+
+  uint32_t pam_id = kMessageIdUnknown;
+  try {
+    pam_id = AuthenticationMessageId(pam_msg);
+  } catch (const std::runtime_error& error) {
+    throw PamAuthenticationError(error.what());
+  }
+  if (pam_id != kMessageIdPamRequired) {
+    throw PamAuthenticationError(
+        "Director: PAM authentication failed: Console did not request PAM");
+  }
+
+  const char separator = AsciiControlCharacters::RecordSeparator();
+  SendFrame(std::to_string(kMessageIdPamUserCredentials) + separator
+            + credentials.username() + separator + credentials.password());
+}
+
+void DirectorConnection::FinishAuthenticationWithoutPam(
+    const DirectorConfig& cfg)
+{
+  const auto welcome = RecvFrame();
+  const auto welcome_id = AuthenticationMessageId(welcome);
+  if (welcome_id == kMessageIdPamRequired) {
+    if (!tls_psk_active_) {
+      throw DirectorAuthenticationError(
+          "Director: PAM authentication failed: TLS is required");
+    }
+    throw DirectorAuthenticationError(
+        "Director: PAM authentication failed: credentials required");
+  }
+  if (welcome_id != kMessageIdOk) {
+    throw DirectorAuthenticationError(
+        "Director: authentication failed: welcome rejected");
+  }
+
+  FinishAuthenticationResponse(cfg);
+}
+
+void DirectorConnection::FinishPamAuthentication(const DirectorConfig& cfg)
+{
+  int32_t welcome_signal = 0;
+  std::string welcome;
+  try {
+    welcome = RecvFrame(&welcome_signal);
+  } catch (const std::runtime_error&) {
+    throw PamAuthenticationError(
+        "Director: PAM authentication failed: failed to read welcome after "
+        "PAM credentials");
+  }
+  if (welcome_signal == BNET_TERMINATE) {
+    throw PamAuthenticationError(
+        "Director: PAM authentication failed: Director terminated PAM "
+        "authentication");
+  }
+
+  uint32_t welcome_id = kMessageIdUnknown;
+  try {
+    welcome_id = AuthenticationMessageId(welcome);
+  } catch (const std::runtime_error& error) {
+    throw PamAuthenticationError(error.what());
+  }
+  if (welcome_id != kMessageIdOk) {
+    throw PamAuthenticationError(
+        "Director: PAM authentication failed: Director rejected PAM "
+        "credentials");
+  }
+
+  FinishAuthenticationResponse(cfg);
+}
+
+void DirectorConnection::FinishAuthenticationResponse(const DirectorConfig& cfg)
+{
   std::string info = RecvFrame();
-  if (info.find("1002") == std::string::npos) {
-    throw std::runtime_error("Director: unexpected info message: " + info);
+  const auto info_id = AuthenticationMessageId(info);
+  if (info_id != kMessageIdInfoMessage) {
+    throw std::runtime_error("Director: expected info message (ID "
+                             + std::to_string(kMessageIdInfoMessage)
+                             + "), received ID " + std::to_string(info_id));
   }
 
   // Step 9: activate JSON API if requested.
@@ -499,8 +604,21 @@ void DirectorConnection::ConnectTlsPsk(const DirectorConfig& cfg)
     if (ssl_error == SSL_ERROR_WANT_READ || ssl_error == SSL_ERROR_WANT_WRITE) {
       continue;
     }
-    throw std::runtime_error("Director: TLS-PSK handshake failed: "
-                             + GetOpenSslError());
+    throw DirectorAuthenticationError("Director: TLS-PSK handshake failed: "
+                                      + GetOpenSslError());
+  }
+  const char* negotiated_psk_identity = SSL_get_psk_identity(ssl_);
+  /* This fresh context offers no resumable session, so reuse in TLS 1.3
+   * means the configured external PSK was selected. */
+  const bool psk_negotiated
+      = SSL_version(ssl_) == TLS1_3_VERSION
+            ? SSL_session_reused(ssl_) == 1
+            : negotiated_psk_identity
+                  && tls_psk_identity_ == negotiated_psk_identity;
+  if (!psk_negotiated) {
+    throw DirectorAuthenticationError(
+        "Director: TLS-PSK handshake failed: configured PSK was not "
+        "negotiated");
   }
   tls_psk_active_ = true;
 }

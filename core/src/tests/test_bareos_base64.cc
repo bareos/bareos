@@ -22,7 +22,7 @@
  * @file
  * Unit tests for bareos_base64.
  */
-#include "../bareos_base64.h"
+#include "../webui-proxy/bareos_base64.h"
 
 #include <cstdint>
 #include <string>

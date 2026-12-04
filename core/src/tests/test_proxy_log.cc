@@ -19,7 +19,7 @@
    02110-1301, USA.
  */
 
-#include "../proxy_log.h"
+#include "../webui-proxy/proxy_log.h"
 
 #include <cctype>
 #include <unistd.h>

@@ -145,6 +145,32 @@ endmacro() # bareos_add_test
 
 include(GoogleTest)
 
+if(BUILD_TESTING AND TARGET webui-proxy-objects)
+  add_executable(
+    test_webui_proxy
+    test_bareos_base64.cc
+    test_director_connection.cc
+    test_http_protocol.cc
+    test_proxy_auth_session.cc
+    test_proxy_config.cc
+    test_proxy_log.cc
+    test_proxy_session.cc
+    test_ws_codec.cc
+    $<TARGET_OBJECTS:webui-proxy-objects>
+  )
+  target_link_libraries(
+    test_webui_proxy
+    PRIVATE Bareos::Lib OpenSSL::SSL OpenSSL::Crypto Jansson::Jansson
+            GTest::gtest GTest::gtest_main Threads::Threads
+  )
+  target_compile_definitions(
+    test_webui_proxy
+    PRIVATE
+      WEBUI_PROXY_TEST_TLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/configs/test_bsock/tls"
+  )
+  gtest_discover_tests(test_webui_proxy)
+endif()
+
 set(LINK_LIBRARIES Bareos::SD Bareos::Dir Bareos::Console Bareos::LibSD
                    Bareos::Lib Bareos::SQL Bareos::Findlib GTest::gtest_main
 )
@@ -502,6 +528,7 @@ bareos_add_test(
 
 if(NOT HAVE_WIN32)
   bareos_add_test(fvec LINK_LIBRARIES GTest::gtest_main)
+  bareos_add_test(raii_fd_tests LINK_LIBRARIES Bareos::Lib GTest::gtest_main)
   bareos_add_test(
     dedupable_util_test LINK_LIBRARIES Bareos::Lib GTest::gtest_main
   )

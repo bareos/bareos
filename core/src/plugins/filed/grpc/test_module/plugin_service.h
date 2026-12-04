@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2024-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2024-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -25,35 +25,11 @@
 #include <sys/stat.h>
 #include <future>
 #include <optional>
+#include "lib/raii_fd.h"
 #include "plugin.grpc.pb.h"
 #include "plugin.pb.h"
 
 namespace bp = bareos::plugin;
-
-class raii_fd {
- public:
-  raii_fd() = default;
-  explicit raii_fd(int fd_) : fd{fd_} {}
-
-  raii_fd(const raii_fd&) = delete;
-  raii_fd& operator=(const raii_fd&) = delete;
-  raii_fd(raii_fd&& other) { *this = std::move(other); }
-  raii_fd& operator=(raii_fd&& other)
-  {
-    std::swap(fd, other.fd);
-    return *this;
-  }
-
-  int get() { return fd; }
-
-  ~raii_fd()
-  {
-    if (fd >= 0) { close(fd); }
-  }
-
- private:
-  int fd{-1};
-};
 
 class PluginService : public bp::Plugin::Service {
  public:
