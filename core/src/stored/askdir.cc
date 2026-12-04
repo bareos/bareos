@@ -76,6 +76,8 @@ inline constexpr const char Update_jobrecord[]
 
 inline constexpr const char Update_filelist[]
     = "Catreq Job=%s UpdateFileList\n";
+inline constexpr const char Other_jobs_wrote_from[]
+    = "CatReq Job=%s OtherJobsWroteFrom MediaId=%s File=%u Block=%u\n";
 
 inline constexpr const char FileAttributes[] = "UpdCat Job=%s FileAttributes ";
 
@@ -90,6 +92,8 @@ inline constexpr const char OK_media[]
       " LabelType=%ld MediaId=%lld EncryptionKey=%127s"
       " MinBlocksize=%lu MaxBlocksize=%lu\n";
 inline constexpr const char OK_create[] = "1000 OK CreateJobMedia\n";
+inline constexpr const char OK_other_jobs_wrote_from[]
+    = "1000 OK OtherJobsWroteFrom found=%d\n";
 
 /**
  * Common routine for:
@@ -732,6 +736,37 @@ bool DeleteNullJobmediaRecords(JobControlRecord* jcr)
   Dmsg1(100, ">dird %s", dir->msg);
   if (strncmp(dir->msg, "1000", 4) == 0) { return true; }
   return false;
+}
+
+/**
+ * Ask the Director whether a job other than this one wrote to the volume in
+ * the device at or behind the position File/Block.
+ *
+ * Returns: true  on success, found tells the answer
+ *          false on failure
+ */
+bool StorageDaemonDeviceControlRecord::DirOtherJobsWroteFrom(uint32_t vol_file,
+                                                             uint32_t vol_block,
+                                                             bool& found)
+{
+  BareosSocket* dir = jcr->dir_bsock;
+  char ed1[50];
+  int answer = 1;
+
+  dir->fsend(Other_jobs_wrote_from, jcr->Job,
+             edit_int64(dev->VolCatInfo.VolMediaId, ed1), vol_file, vol_block);
+  Dmsg1(debuglevel, ">dird %s", dir->msg);
+  if (dir->recv() <= 0) {
+    Mmsg(jcr->errmsg, "Network error on BnetRecv in DirOtherJobsWroteFrom.\n");
+    return false;
+  }
+  Dmsg1(debuglevel, "<dird %s", dir->msg);
+  if (bsscanf(dir->msg, OK_other_jobs_wrote_from, &answer) != 1) {
+    Mmsg(jcr->errmsg, "Bad response from Director: %s", dir->msg);
+    return false;
+  }
+  found = answer != 0;
+  return true;
 }
 
 bool DeviceControlRecord::DirGetVolumeInfo(enum get_vol_info_rw)

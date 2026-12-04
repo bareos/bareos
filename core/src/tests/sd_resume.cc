@@ -75,13 +75,34 @@ std::vector<char> Block(uint32_t session_id, uint32_t session_time)
   ser_uint32(checksum);
   return block;
 }
+
+// Answers in place of the director whether other jobs wrote to the volume.
+class TestDeviceControlRecord : public StorageDaemonDeviceControlRecord {
+ public:
+  bool director_answers = true;
+  bool other_jobs_wrote = false;
+  bool asked = false;
+  uint32_t asked_file = 0;
+  uint32_t asked_block = 0;
+
+  bool DirOtherJobsWroteFrom(uint32_t vol_file,
+                             uint32_t vol_block,
+                             bool& found) override
+  {
+    asked = true;
+    asked_file = vol_file;
+    asked_block = vol_block;
+    found = other_jobs_wrote;
+    return director_answers;
+  }
+};
 }  // namespace
 
 class ResumePosition : public sd {
  protected:
   JobControlRecord* jcr{};
   Device* dev{};
-  DeviceControlRecord* dcr{};
+  TestDeviceControlRecord* dcr{};
   std::filesystem::path volume;
 
   void SetUp() override;
@@ -105,7 +126,7 @@ void ResumePosition::SetUp()
   ASSERT_TRUE(dev);
   ASSERT_EQ(dev->GetSeekMode(), SeekMode::BYTES);
 
-  dcr = new StorageDaemonDeviceControlRecord;
+  dcr = new TestDeviceControlRecord;
   SetupNewDcrDevice(jcr, dcr, dev, nullptr);
   bstrncpy(dcr->VolumeName, "resume-volume", sizeof(dcr->VolumeName));
 
@@ -161,6 +182,9 @@ TEST_F(ResumePosition, CutsOffWhatTheJobWroteBehindThePosition)
   ASSERT_TRUE(dcr->PositionForResume());
   EXPECT_EQ(VolumeSize(), 100u);
   EXPECT_EQ(dev->VolCatInfo.VolCatBytes, 100u);
+  EXPECT_TRUE(dcr->asked);
+  EXPECT_EQ(dcr->asked_file, 0u);
+  EXPECT_EQ(dcr->asked_block, 100u);
   // only on the first mount
   EXPECT_EQ(jcr->sd_impl->resume_media_id, 0);
   EXPECT_FALSE(jcr->sd_impl->resume_seek_mode.has_value());
@@ -224,7 +248,28 @@ TEST_F(ResumePosition, AppendsWhileAnotherJobWritesToTheVolume)
 
   EXPECT_FALSE(dcr->PositionForResume());
   EXPECT_EQ(VolumeSize(), content.size());
+  EXPECT_FALSE(dcr->asked);
   dev->num_writers = 0;
+}
+
+TEST_F(ResumePosition, AppendsWhenAnotherJobWroteBehindThePosition)
+{
+  std::vector<char> content(100, 'x');
+  Open(content, 40);
+  dcr->other_jobs_wrote = true;
+
+  EXPECT_FALSE(dcr->PositionForResume());
+  EXPECT_EQ(VolumeSize(), content.size());
+}
+
+TEST_F(ResumePosition, AppendsWhenTheDirectorCannotTell)
+{
+  std::vector<char> content(100, 'x');
+  Open(content, 40);
+  dcr->director_answers = false;
+
+  EXPECT_FALSE(dcr->PositionForResume());
+  EXPECT_EQ(VolumeSize(), content.size());
 }
 
 TEST_F(ResumePosition, RefusesADeviceOfAnotherKind)

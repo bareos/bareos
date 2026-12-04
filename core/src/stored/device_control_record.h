@@ -162,6 +162,13 @@ class DeviceControlRecord {
   virtual bool DirGetVolumeInfo(enum get_vol_info_rw writing);
   virtual bool DirAskToUpdateFileList() { return true;}
   virtual bool DirAskToUpdateJobRecord() { return true;}
+  /* Without a director, assume that another job wrote behind the position, so
+   * that nothing is overwritten. */
+  virtual bool DirOtherJobsWroteFrom(uint32_t, uint32_t, bool& found)
+  {
+    found = true;
+    return true;
+  }
 
   // Methods in lock.c
   void dblock(int why);

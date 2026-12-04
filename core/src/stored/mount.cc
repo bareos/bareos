@@ -33,6 +33,7 @@
 #include "stored/device_control_record.h"
 #include "stored/stored_jcr_impl.h"
 #include "stored/label.h"
+#include "stored/reserve.h"
 #include "lib/edit.h"
 #include "include/jcr.h"
 #include "lib/bsock.h"
@@ -649,16 +650,44 @@ bool DeviceControlRecord::PositionForResume()
   }
   impl->resume_media_id = 0; /* only on first mount */
 
-  if (dev->num_writers > 0) {
+  const uint32_t rfile = impl->resume_file;
+  const uint32_t rblock = impl->resume_block;
+
+  /* Another job may have written behind the position since the director
+   * checked the catalog. A job releasing the device records its JobMedia and
+   * stops counting as writer under the volume lock, so under that lock either
+   * it still counts as writer or the catalog knows what it wrote. */
+  bool in_use = false;
+  bool asked = false;
+  bool other_data = true;
+  with_volume_lock([&] {
+    if (dev->num_writers > 0) {
+      in_use = true;
+      return;
+    }
+    asked = DirOtherJobsWroteFrom(rfile, rblock, other_data);
+  });
+  if (in_use) {
     Jmsg(jcr, M_INFO, 0,
          "Volume \"%s\" is in use by another job, cannot resume behind "
          "the safe data.\n",
          VolumeName);
     return false;
   }
-
-  const uint32_t rfile = impl->resume_file;
-  const uint32_t rblock = impl->resume_block;
+  if (!asked) {
+    Jmsg(jcr, M_WARNING, 0,
+         "Cannot ask the director about volume \"%s\", appending at its end "
+         "instead: %s",
+         VolumeName, jcr->errmsg);
+    return false;
+  }
+  if (other_data) {
+    Jmsg(jcr, M_INFO, 0,
+         "Another job wrote to volume \"%s\" behind %u:%u, appending at its "
+         "end instead.\n",
+         VolumeName, rfile, rblock);
+    return false;
+  }
   if (!dev->Reposition(this, rfile, rblock)) {
     Jmsg(jcr, M_WARNING, 0,
          "Cannot position volume \"%s\" to %u:%u for resume: ERR=%s\n",
