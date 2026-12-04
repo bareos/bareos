@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2018-2022 Bareos GmbH & Co. KG
+   Copyright (C) 2018-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -38,8 +38,9 @@ struct RerunArguments {
 
 RerunArguments GetRerunCmdlineArguments(UaContext* ua);
 bool reRunCmd(UaContext* ua, const char* cmd);
+bool ResumeCmd(UaContext* ua, const char* cmd);
 bool RunCmd(UaContext* ua, const char* cmd);
-int DoRunCmd(UaContext* ua, const char* cmd);
+int DoRunCmd(UaContext* ua, const char* cmd, JobId_t resume_jobid = 0);
 
 } /* namespace directordaemon */
 #endif  // BAREOS_DIRD_UA_RUN_H_
