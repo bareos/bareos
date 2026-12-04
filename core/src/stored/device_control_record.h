@@ -93,6 +93,7 @@ class DeviceControlRecord {
   bool NewVol{};             /**< Set if new Volume mounted */
   bool WroteVol{};           /**< Set if Volume written */
   bool NewFile{};            /**< Set when EOF written */
+  bool FileMarkWritten{};    /**< Set when EOF written, for checkpoints */
   bool reserved_volume{};    /**< Set if we reserved a volume */
   bool any_volume{};         /**< Any OK for dir_find_next... */
   bool attached_to_dev{};    /**< Set when attached to dev */

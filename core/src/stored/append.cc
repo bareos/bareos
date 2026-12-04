@@ -391,7 +391,8 @@ bool DoAppendData(JobControlRecord* jcr, BareosSocket* bs, const char* what)
    * and 3. for the MD5 if any. */
   jcr->run_time = time(NULL); /* start counting time for rates */
 
-  const bool checkpoints_enabled = me->checkpoint_interval > 0;
+  const bool checkpoints_enabled
+      = me->checkpoint_interval > 0 || me->checkpoint_at_file_mark;
   CheckpointHandler checkpoint_handler(me->checkpoint_interval);
 
   std::vector<ProcessedFile> processed_files{};
@@ -587,9 +588,14 @@ bool DoAppendData(JobControlRecord* jcr, BareosSocket* bs, const char* what)
         }
 
         if (checkpoints_enabled && checkpoint_handler.IsReadyForCheckpoint()) {
+          auto* dcr = jcr->sd_impl->dcr;
           if (volume_changed) {
             checkpoint_handler.DoVolumeChangeBackupCheckpoint(jcr);
-            current_volumeid = jcr->sd_impl->dcr->VolMediaId;
+            current_volumeid = dcr->VolMediaId;
+            dcr->FileMarkWritten = false;
+          } else if (me->checkpoint_at_file_mark && dcr->FileMarkWritten) {
+            checkpoint_handler.DoFileMarkCheckpoint(jcr);
+            dcr->FileMarkWritten = false;
           } else {
             checkpoint_handler.DoTimedCheckpoint(jcr);
           }
