@@ -116,7 +116,7 @@ def create_snapshot_image(uid, name, path, size):
     if p.returncode == 0:
         return file
     else:
-        raise Exception("failed to create snapshot image: {p.stdout} ({p.returncode})")
+        raise Exception(f"failed to create snapshot image: {p.stdout} ({p.returncode})")
 
 
 class VirtualDisk:
@@ -443,10 +443,12 @@ class BQMPFacade:
             print("start_snapshot_backup args:", args)
 
         await self.freeze_guest()
-        result = await self.qmp.execute("transaction", args)
-        if self.debug:
-            print("start_snapshot_backup result:", result)
-        await self.thaw_guest()
+        try:
+            result = await self.qmp.execute("transaction", args)
+            if self.debug:
+                print("start_snapshot_backup result:", result)
+        finally:
+            await self.thaw_guest()
 
     async def pull_snapshot_blocks(self, backing_store, incremental=False):
         await self.start_nbd_server()
@@ -512,7 +514,12 @@ class BQMPFacade:
     async def abort_snapshot_backup(self):
         for d in self.selected_disks:
             vdisk = self.virtual_disks[d]
-            await self.cancel_snapshot_backup(vdisk.disk_name)
+            try:
+                await self.cancel_snapshot_backup(vdisk.disk_name)
+            except:
+                # ignore error here so we can
+                # try to process the other vdisks
+                pass
         await self.wait_snapshot_jobs()
 
         # stopping the nbd server removes all exports
@@ -532,7 +539,8 @@ class BQMPFacade:
         job_info = await self.qmp_execute("query-block-jobs")
         if job_info is None or len(job_info) == 0:
             return
-        wanted_jobs = [ job for job in job_info if job["device"] in self.selected_disks ]
+        snap_job_names = [ get_snap_node(n) for n in self.selected_disks ]
+        wanted_jobs = [ job for job in job_info if job["device"] in snap_job_names ]
         for job in wanted_jobs:
             if "error" in job:
                 dev = job["device"]
@@ -935,7 +943,7 @@ async def main(
         if cmd == CMD_RESET:
             for name, devicenode, upper_node in devices:
                 try:
-                    await bqmp.remove_bitmap(devicenode)
+                    await bqmp.remove_bitmap(upper_node)
                 except:
                     pass
         await cleanup(bqmp)

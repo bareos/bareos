@@ -63,13 +63,18 @@ def write_ports(f, ports):
     f.truncate()
     for p in ports:
         f.write(p + "\n")
+    f.flush()
 
 
 def acquire_port(start_port):
     port = int(start_port)
     try:
         with open(lockfile, "x") as f:
-            write_ports(f, [str(port)])
+            flock(f, LOCK_EX)
+            try:
+                write_ports(f, [str(port)])
+            finally:
+                flock(f, LOCK_UN)
     except FileExistsError:
         with open(lockfile, "r+") as f:
             flock(f, LOCK_EX)
@@ -99,13 +104,6 @@ def release_port(port):
             write_ports(f, ports)
         finally:
             flock(f, LOCK_UN)
-
-
-def parse_vol_size_gb(s):
-    if s.endswith("G"):
-        return int(s[:-1])
-    else:
-        return 1
 
 
 def parse_vol_size_bytes(sizespec):
@@ -186,7 +184,7 @@ def create_volume(vmid, disk, volspec):
 
     for opt in storageparams.split(","):
         if opt.startswith("size="):
-            volsize = parse_vol_size_gb(opt[len("size=") :])
+            volsize = parse_vol_size_bytes(opt[len("size=") :]) // (1024 * 1024 * 1024)
 
     cmd = f"qm set {vmid} --{disk} {storagename}:{volsize},format={storageformat},{storageparams}"
     output = run_command(cmd)
@@ -571,7 +569,9 @@ class BareosFdQmp(BareosFdPluginBaseclass.BareosFdPluginBaseclass):
             run_command(f"qm suspend {self.options.guestid}")
 
     def _stop_vm(self):
-        run_command(f"qm stop {self.options.guestid}")
+        output = run_command(f"qm stop {self.options.guestid}")
+        if output.strip() != "":
+            raise Error(f"failed to stop VM {self.options.guestid}")
         run_command(f"qm wait {self.options.guestid}")
 
     def _get_vm_status(self):
@@ -1113,6 +1113,7 @@ class BareosFdQmp(BareosFdPluginBaseclass.BareosFdPluginBaseclass):
         return bareosfd.bRC_Error
 
     def _cleanup_job(self):
+        result = bareosfd.bRC_OK
         bareosfd.DebugMessage(100, "_cleanup_job() called\n")
         # on a restore job, close the pipe
         # and wait for the external process to terminate
@@ -1123,7 +1124,7 @@ class BareosFdQmp(BareosFdPluginBaseclass.BareosFdPluginBaseclass):
                 # self._despool_log(init_timeout=0)
 
                 if not self._wait_for_io_process():
-                    return bareosfd.bRC_Error
+                    result = bareosfd.bRC_Error
 
             if not self.options.restoretodisk:
                 self._cleanup_nbd_restore()
@@ -1135,9 +1136,9 @@ class BareosFdQmp(BareosFdPluginBaseclass.BareosFdPluginBaseclass):
                 self._despool_log(init_timeout=0)
 
                 if not self._wait_for_io_process():
-                    return bareosfd.bRC_Error
+                    result = bareosfd.bRC_Error
 
-        return bareosfd.bRC_OK
+        return result
 
     def cancel_job(self, event):
         bareosfd.DebugMessage(100, "cancel_job() called\n")
@@ -1209,5 +1210,8 @@ class BareosFdQmp(BareosFdPluginBaseclass.BareosFdPluginBaseclass):
                 self.io_process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 pass
-        release_port(self.nbd_port)
+
+        if not self.options.restoretodisk:
+            release_port(self.nbd_port)
+
         return self._check_io_process()

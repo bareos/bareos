@@ -57,7 +57,6 @@ NBD_STATE_HOLE = 1 << 0
 NBD_STATE_ZERO = 1 << 1
 QEMU_STATE_DIRTY = 1 << 0
 
-
 class BackingStore:
     """
     This BackingStore class will write a bchunks
@@ -100,7 +99,7 @@ class BackingStore:
             os.remove(f)
         self.size = 0
         self.serial = 0
-        logger.debug("backing store at {} zapped.".format(self.dir))
+        logger.debug(f"backing store at {self.dir} zapped.")
 
     # move to next chunk file
     def next(self):
@@ -108,7 +107,7 @@ class BackingStore:
         self.serial += 1
         filename = self.get_filename()
         self.file = open(filename, self.mode)
-        logger.debug("opened", filename)
+        logger.debug(f"opened {filename}")
 
     # move back to first chunk file
     def reset(self):
@@ -180,8 +179,11 @@ class BackingStore:
                 raise Exception("error decoding chunk header")
             if op == BCHUNK_OP_DATA:
                 data = self.file.read(length)
-            else:
+            elif op == BCHUNK_OP_ZEROES:
                 data = None
+            else:
+                raise Exception("invalid chunk operation")
+
             write_handler(targets[devno], offset, data, length)
 
 
@@ -202,6 +204,7 @@ class StdoutBackingStore(BackingStore):
         self.file = io.open(sys.stdout.fileno(), "wb", closefd=False)
 
     def close(self):
+        self.file.flush()
         pass
 
     def zap(self):
@@ -410,6 +413,8 @@ class NbdServer:
     NBD_RO_FLAG = 1 << 1
     NBD_FLAG_SEND_WRITE_ZEROES = 1 << 6
 
+    NBD_EINVAL = 22
+
     def __init__(self, addr, port, backing_store):
         global logger
         self.log = logger
@@ -612,14 +617,7 @@ class NbdServer:
                     await self.nbd_response(writer, handle)
 
                 elif cmd == self.NBD_CMD_READ:
-                    try:
-                        pass
-                    except IOError as ex:
-                        self.log.error("[%s:%s] %s" % (host, port, ex))
-                        await self.nbd_response(writer, handle, error=ex.errno)
-                        continue
-
-                    await self.nbd_response(writer, handle, data=data)
+                    await self.nbd_response(writer, handle, error=self.NBD_EINVAL)
 
                 elif cmd == self.NBD_CMD_FLUSH:
                     await self.nbd_response(writer, handle)
