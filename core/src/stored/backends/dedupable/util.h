@@ -24,11 +24,8 @@
 
 #include <cstdint>
 #include "lib/network_order.h"
+#include "lib/raii_fd.h"
 #include "include/bareos.h"
-
-extern "C" {
-#include <unistd.h>
-}
 
 namespace dedup {
 
@@ -119,38 +116,6 @@ struct record_header {
 
   // actual payload size
   std::size_t size() const { return DataSize.load(); }
-};
-
-struct raii_fd {
-  raii_fd() = default;
-  explicit raii_fd(int fd_) noexcept : fd{fd_} {}
-  raii_fd(const raii_fd&) = delete;
-  raii_fd& operator=(const raii_fd&) = delete;
-  raii_fd(raii_fd&& other) noexcept : raii_fd{} { *this = std::move(other); }
-  raii_fd& operator=(raii_fd&& other) noexcept
-  {
-    std::swap(fd, other.fd);
-    return *this;
-  }
-
-  int fileno() const noexcept { return fd; }
-
-  int release() noexcept
-  {
-    auto old = fd;
-    fd = -1;
-    return old;
-  }
-
-  explicit operator bool() const noexcept { return fd >= 0; }
-
-  ~raii_fd()
-  {
-    if (fd >= 0) { close(fd); }
-  }
-
- private:
-  int fd{-1};
 };
 
 };  // namespace dedup

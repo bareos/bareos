@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2024-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2024-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -387,7 +387,7 @@ auto PluginService::FileOpen(ServerContext*,
 {
   if (current_file) {
     DebugLog(100, FMT_STRING("trying to open {} while fd {} is still open"),
-             request->file(), current_file->get());
+             request->file(), current_file->fileno());
     return Status(grpc::StatusCode::FAILED_PRECONDITION,
                   "there is still a file open");
   }
@@ -433,10 +433,10 @@ auto PluginService::FileSeek(ServerContext*,
       return Status(grpc::StatusCode::INVALID_ARGUMENT,
                     "invalid start position for seek");
   }
-  auto res = lseek(current_file->get(), offset, whence);
+  auto res = lseek(current_file->fileno(), offset, whence);
   DebugLog(100,
            FMT_STRING("lseek(fd = {}, offset = {}, whence = {} ({})) -> {}"),
-           current_file->get(), offset, whence,
+           current_file->fileno(), offset, whence,
            bp::SeekStart_Name(request->whence()), res);
   if (res < 0) {
     return Status(grpc::StatusCode::UNKNOWN,
@@ -558,16 +558,16 @@ auto PluginService::FileRead(ServerContext* ctx,
   auto max_size = request->num_bytes();
 
   DebugLog(100, FMT_STRING("reading from file {} in {} chunks"),
-           current_file->get(), max_size);
+           current_file->fileno(), max_size);
 
-  auto res = sendfile(io, current_file->get(), nullptr, max_size);
+  auto res = sendfile(io, current_file->fileno(), nullptr, max_size);
 
   if (res < 0) {
     // we need to abort here since we do not know what data was written to the
     // socket
     JobLog(bareos::core::JMsgType::JMSG_FATAL,
            FMT_STRING("Could not send chunk from {} to {}: Err={}"),
-           current_file->get(), io, std::string_view{strerror(errno)});
+           current_file->fileno(), io, std::string_view{strerror(errno)});
     return grpc::Status(grpc::StatusCode::INTERNAL, "Error while reading file");
   }
   bp::fileReadResponse resp;
@@ -607,10 +607,10 @@ auto PluginService::FileWrite(ServerContext*,
                           "Error while reading chunk");
     }
 
-    if (!full_write(current_file->get(), buffer.data(), chunk_size)) {
+    if (!full_write(current_file->fileno(), buffer.data(), chunk_size)) {
       JobLog(bareos::core::JMsgType::JMSG_FATAL,
              FMT_STRING("Could not write {} bytes to {}: Err={}"), chunk_size,
-             current_file->get(), std::string_view{strerror(errno)});
+             current_file->fileno(), std::string_view{strerror(errno)});
       return grpc::Status(grpc::StatusCode::INTERNAL,
                           "Error while writing chunk");
     }
@@ -676,19 +676,19 @@ auto PluginService::setFileAttributes(
   memcpy(&s, attrs.data(), attrs.size());
 
 
-  if (fchown(current_file->get(), s.st_uid, s.st_gid) < 0) {
+  if (fchown(current_file->fileno(), s.st_uid, s.st_gid) < 0) {
     return grpc::Status(grpc::StatusCode::INTERNAL,
                         fmt::format(FMT_STRING("failed setting owner. Err={}"),
                                     strerror(errno)));
   }
-  if (fchmod(current_file->get(), s.st_mode) < 0) {
+  if (fchmod(current_file->fileno(), s.st_mode) < 0) {
     return grpc::Status(
         grpc::StatusCode::INTERNAL,
         fmt::format(FMT_STRING("failed setting permissions. Err={}"),
                     strerror(errno)));
   }
   if (struct timeval times[2] = {{s.st_atime, 0}, {s.st_mtime, 0}};
-      futimes(current_file->get(), times) < 0) {
+      futimes(current_file->fileno(), times) < 0) {
     return grpc::Status(
         grpc::StatusCode::INTERNAL,
         fmt::format(FMT_STRING("failed setting file times. Err={}"),

@@ -502,6 +502,7 @@ bareos_add_test(
 
 if(NOT HAVE_WIN32)
   bareos_add_test(fvec LINK_LIBRARIES GTest::gtest_main)
+  bareos_add_test(raii_fd_tests LINK_LIBRARIES Bareos::Lib GTest::gtest_main)
   bareos_add_test(
     dedupable_util_test LINK_LIBRARIES Bareos::Lib GTest::gtest_main
   )
