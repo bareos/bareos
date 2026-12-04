@@ -46,9 +46,8 @@ done
 start_slow_backup "${backup_log}"
 wait_for_message 'End of medium on Volume' 1 120
 wait_for_message 'Volume changed, doing checkpoint'
-mark_messages
-wait_for_message 'Insert of attributes batch table done' 1
-sleep 2
+# a checkpoint at a file mark on the second tape and blocks behind it
+wait_for_uncheckpointed_writes Tape-0
 kill_storage_daemon
 
 cat <<END_OF_DATA >"$tmp/bconcmds"
@@ -59,6 +58,7 @@ quit
 END_OF_DATA
 run_bconsole
 expect_job_status "${jobid}" E f
+expect_uncheckpointed_writes
 volume=$(last_volume "${jobid}")
 
 resume_job "${jobid}" "${resume_log}"

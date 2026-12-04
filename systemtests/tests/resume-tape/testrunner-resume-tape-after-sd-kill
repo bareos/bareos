@@ -32,7 +32,7 @@ start_slow_backup "${backup_log}"
 # checkpoints at file marks put files into the catalog
 wait_for_message 'Insert of attributes batch table done' 3
 # let the job write some blocks behind the last file mark
-sleep 2
+wait_for_uncheckpointed_writes Tape-0
 kill_storage_daemon
 
 cat <<END_OF_DATA >"$tmp/bconcmds"
@@ -43,6 +43,7 @@ quit
 END_OF_DATA
 run_bconsole
 expect_job_status "${jobid}" E f
+expect_uncheckpointed_writes
 volume=$(last_volume "${jobid}")
 
 resume_job "${jobid}" "${resume_log}"

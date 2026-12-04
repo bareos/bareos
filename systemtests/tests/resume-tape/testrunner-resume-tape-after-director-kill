@@ -31,14 +31,13 @@ reset_tapes
 setup_runner_data
 start_slow_backup "${backup_log}"
 wait_for_message 'Insert of attributes batch table done' 3
-volume=$(last_volume "${jobid}")
 
-pkill -KILL -f "${BAREOS_DIRECTOR_BINARY}"
-sleep 3
+kill_daemon "${BAREOS_DIRECTOR_BINARY}"
 "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-dir start
 wait_for_idle_storage Tape-0
 # the restarted director marks the job it lost as failed
 expect_job_status "${jobid}" f
+volume=$(last_volume "${jobid}")
 
 resume_job "${jobid}" "${resume_log}"
 check_resumed_job "${jobid}" "${resume_log}"

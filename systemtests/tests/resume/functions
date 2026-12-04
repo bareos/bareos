@@ -233,3 +233,98 @@ END_OF_DATA
   echo "Storage daemon still runs a job" >&2
   estat=1
 }
+
+# kill_daemon <binary>: kill the daemon and wait until it is gone, so that a
+# new one can take over its pid file
+kill_daemon()
+{
+  local waited=0
+  pkill -KILL -f "$1" || :
+  while pgrep -f "$1" >/dev/null; do
+    if [[ ${waited} -ge 30 ]]; then
+      echo "$1 did not exit after SIGKILL" >&2
+      estat=1
+      return 1
+    fi
+    sleep 1
+    ((++waited))
+  done
+}
+
+# device_position <storage> <volume>: print "file block" of the device that
+# has the volume mounted, nothing if no device has it
+device_position()
+{
+  : >"${runner_tmp}/position.out"
+  cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out ${runner_tmp}/position.out
+status storage=$1
+quit
+END_OF_DATA
+  run_bconsole >/dev/null
+  tr -d , <"${runner_tmp}/position.out" | awk -v volume="$2" '
+    $1 == "Volume:" { mounted = ($2 == volume) }
+    mounted && /Positioned at File=/ {
+      sub(/^.*File=/, ""); sub(/ Block=/, " "); print; exit
+    }'
+}
+
+# catalog_end: sets end_volume, end_file and end_block from the last JobMedia
+# record of ${jobid}
+catalog_end()
+{
+  sql "SELECT 'end=' || VolumeName || ' ' || JobMedia.EndFile || ' ' || JobMedia.EndBlock FROM JobMedia JOIN Media USING (MediaId) WHERE JobId=${jobid} ORDER BY JobMediaId DESC LIMIT 1" \
+    "${runner_tmp}/catalog-end.out" >/dev/null
+  end_volume=""
+  read -r end_volume end_file end_block <<<"$(sed -n -e 's/^| end=\(.*[^ ]\) *|$/\1/p' "${runner_tmp}/catalog-end.out")" || :
+}
+
+# behind_catalog_end <file> <block>: did the device write behind what the
+# catalog knows? A file device stands on the last byte written, a tape at the
+# number of blocks written behind the last file mark.
+behind_catalog_end()
+{
+  if [[ ${volumes_on_tape:-} == yes ]]; then
+    [[ $1 -gt ${end_file} && $2 -gt 0 ]]
+  else
+    [[ $((($1 << 32) | $2)) -gt $(((end_file << 32) | end_block)) ]]
+  fi
+}
+
+# wait_for_uncheckpointed_writes <storage>: wait until the storage daemon
+# wrote behind the last checkpoint of ${jobid} on the volume it has mounted,
+# so that a kill leaves data the resumed job must not keep. Remembers the
+# position in written_file and written_block.
+wait_for_uncheckpointed_writes()
+{
+  local waited=0
+  written_file=""
+  written_block=""
+  while [[ ${waited} -lt 60 ]]; do
+    catalog_end
+    if [[ -n ${end_volume} ]]; then
+      read -r written_file written_block <<<"$(device_position "$1" "${end_volume}")" || :
+      if [[ -n ${written_file} ]] \
+        && behind_catalog_end "${written_file}" "${written_block}"; then
+        return 0
+      fi
+    fi
+    sleep 1
+    ((++waited))
+  done
+  echo "Storage daemon wrote nothing behind the last checkpoint" >&2
+  estat=1
+  return 1
+}
+
+# After the kill: the catalog must not know what was written at the position
+# that wait_for_uncheckpointed_writes saw, otherwise a checkpoint came between
+# and nothing is left behind the last one.
+expect_uncheckpointed_writes()
+{
+  catalog_end
+  if ! behind_catalog_end "${written_file}" "${written_block}"; then
+    echo "A checkpoint came before the kill, the test left no data behind it." >&2
+    estat=1
+  fi
+}

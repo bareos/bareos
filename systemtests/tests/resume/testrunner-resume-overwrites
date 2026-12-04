@@ -30,9 +30,8 @@ start_slow_backup "${backup_log}" pool=ResumeFull
 # a few checkpoints, timed or at file marks, put files into the catalog
 wait_for_message 'Insert of attributes batch table done' 3
 # let the job write some blocks behind the last checkpoint
-sleep 2
-pkill -KILL -f "${BAREOS_STORAGEDAEMON_BINARY}"
-sleep 3
+wait_for_uncheckpointed_writes File2
+kill_daemon "${BAREOS_STORAGEDAEMON_BINARY}"
 "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-sd start
 
 cat <<END_OF_DATA >"$tmp/bconcmds"
@@ -43,6 +42,7 @@ quit
 END_OF_DATA
 run_bconsole
 expect_job_status "${jobid}" E f
+expect_uncheckpointed_writes
 
 sql "SELECT 'volume=' || VolumeName FROM JobMedia JOIN Media USING (MediaId) WHERE JobId=${jobid} ORDER BY JobMediaId DESC LIMIT 1" \
   "${runner_tmp}/volume.out" >/dev/null

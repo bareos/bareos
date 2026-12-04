@@ -2,6 +2,7 @@
 #
 # Helpers for the tape testrunners, in addition to ../resume/functions.
 #
+volumes_on_tape=yes
 
 # Purge the tapes of earlier runners, so that every runner starts at the
 # beginning of a tape.
@@ -21,8 +22,7 @@ reset_tapes()
 # Kill the storage daemon in the middle of writing and start it again.
 kill_storage_daemon()
 {
-  pkill -KILL -f "${BAREOS_STORAGEDAEMON_BINARY}"
-  sleep 3
+  kill_daemon "${BAREOS_STORAGEDAEMON_BINARY}"
   "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-sd start
 }
 

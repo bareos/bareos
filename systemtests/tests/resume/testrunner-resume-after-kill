@@ -32,18 +32,15 @@ for daemon in fd sd dir; do
 
   case "${daemon}" in
     fd)
-      pkill -KILL -f "${BAREOS_FILEDAEMON_BINARY}"
-      sleep 3
+      kill_daemon "${BAREOS_FILEDAEMON_BINARY}"
       "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-fd start
       ;;
     sd)
-      pkill -KILL -f "${BAREOS_STORAGEDAEMON_BINARY}"
-      sleep 3
+      kill_daemon "${BAREOS_STORAGEDAEMON_BINARY}"
       "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-sd start
       ;;
     dir)
-      pkill -KILL -f "${BAREOS_DIRECTOR_BINARY}"
-      sleep 3
+      kill_daemon "${BAREOS_DIRECTOR_BINARY}"
       "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-dir start
       wait_for_idle_storage File
       ;;

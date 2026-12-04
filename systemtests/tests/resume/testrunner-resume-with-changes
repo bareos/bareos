@@ -47,6 +47,12 @@ if [[ -z ${first} ]]; then
   end_test
 fi
 
+# The resumed job numbers the files it saves behind every index in the
+# catalog, files up to it are kept from before the pause.
+sql "SELECT 'highest=' || max(FileIndex) FROM File WHERE JobId=${jobid}" \
+  "${runner_tmp}/highest.out"
+highest=$(sed -n -e 's/^| highest=\([0-9]*\) *|$/\1/p' "${runner_tmp}/highest.out")
+
 # Change every file, delete the first one and add a new one.
 for f in "${data}"/*; do echo "changed during the pause" >>"${f}"; done
 rm "${data:?}/${first:?}"
@@ -68,19 +74,48 @@ if ! cmp -s "${restored}/new-file" "${data}/new-file"; then
   echo "new-file was not restored" >&2
   estat=1
 fi
+
+# files_of_part <condition> <log>: names of the files the job saved in a part
+files_of_part()
+{
+  sql "SELECT 'name=' || Name FROM File JOIN Path USING (PathId) WHERE JobId=${jobid} AND Path='${data}/' AND Name<>'' AND $1" \
+    "$2"
+  sed -n -e 's/^| name=\([^ |]*\) *|$/\1/p' "$2" | sort
+}
+files_of_part "FileIndex<=${highest}" "${runner_tmp}/kept.out" >"${runner_tmp}/kept"
+files_of_part "FileIndex>${highest}" "${runner_tmp}/resumed.out" >"${runner_tmp}/resumed"
+
 as_saved=0
 as_changed=0
 for f in "${original}"/*; do
   name=$(basename "${f}")
-  if cmp -s "${restored}/${name}" "${original}/${name}"; then
-    ((++as_saved))
-  elif [[ -e "${data}/${name}" ]] && cmp -s "${restored}/${name}" "${data}/${name}"; then
-    ((++as_changed))
+  if grep -qxF -- "${name}" "${runner_tmp}/kept"; then
+    if cmp -s "${restored}/${name}" "${original}/${name}"; then
+      ((++as_saved))
+    else
+      echo "${name} was kept from before the pause but not restored as saved" >&2
+      estat=1
+    fi
+  elif grep -qxF -- "${name}" "${runner_tmp}/resumed"; then
+    if cmp -s "${restored}/${name}" "${data}/${name}"; then
+      ((++as_changed))
+    else
+      echo "${name} was saved after the pause but not restored as changed" >&2
+      estat=1
+    fi
   else
-    echo "${name} was restored neither as saved nor as changed" >&2
+    echo "${name} is not in the catalog of the job" >&2
     estat=1
   fi
 done
+if ! grep -qxF -- "${first}" "${runner_tmp}/kept"; then
+  echo "${first} was saved before the pause, but the job did not keep it" >&2
+  estat=1
+fi
+if ! grep -qxF -- "new-file" "${runner_tmp}/resumed"; then
+  echo "new-file was not saved by the resumed part of the job" >&2
+  estat=1
+fi
 if [[ ${as_changed} -eq 0 ]]; then
   echo "No file was saved by the resumed part of the job" >&2
   estat=1

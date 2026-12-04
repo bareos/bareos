@@ -52,8 +52,7 @@ done
 # let the director store the files of the last checkpoint
 sleep 2
 
-pkill -KILL -f "${BAREOS_DIRECTOR_BINARY}"
-sleep 3
+kill_daemon "${BAREOS_DIRECTOR_BINARY}"
 "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-dir start
 wait_for_idle_storage File2
 # the restarted director marks the job it lost as failed
