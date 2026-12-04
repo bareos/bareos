@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 namespace {
 
@@ -71,13 +72,16 @@ int main(int argc, char* argv[])
     ProxyConfig cfg;
     std::error_code fs_error;
     const bool explicit_config = config_option->count() > 0;
-    const bool has_default_config
-        = std::filesystem::exists(config_file, fs_error);
-    if (fs_error) {
+    const auto config_status
+        = std::filesystem::symlink_status(config_file, fs_error);
+    if (fs_error && fs_error != std::errc::no_such_file_or_directory) {
       throw ProxyConfigFileError("Proxy config: cannot check '" + config_file
-                                 + "'");
+                                 + "': " + fs_error.message());
     }
-    if (explicit_config || has_default_config) {
+    /* A dangling symlink is still an entry; send it to the loader to reject
+     * rather than treating it as absent and using built-in defaults. */
+    const bool config_file_exists = std::filesystem::exists(config_status);
+    if (explicit_config || config_file_exists) {
       cfg = LoadProxyConfigFile(config_file);
       PROXY_LOG_INFO("", "loaded proxy config from '%s'%s", config_file.c_str(),
                      explicit_config ? " (--config)" : " (default path)");

@@ -176,15 +176,16 @@ std::string NormalizeJsonTextImpl(std::string_view text)
 std::optional<std::string_view> JsonStringField(const json_t* object,
                                                 const char* key)
 {
-  const char* value = json_string_value(json_object_get(object, key));
-  return value ? std::optional<std::string_view>(value) : std::nullopt;
+  const auto* field = json_object_get(object, key);
+  if (!json_is_string(field)) { return std::nullopt; }
+  return std::string_view(json_string_value(field), json_string_length(field));
 }
 
 std::string_view RequireJsonStringField(const json_t* object, const char* key)
 {
   const auto value = JsonStringField(object, key);
   if (!value) {
-    throw std::invalid_argument("Auth message requires string field '"
+    throw std::invalid_argument("Login request requires string field '"
                                 + std::string(key) + "'");
   }
   return *value;
@@ -357,8 +358,14 @@ DirectorConfig BuildDirectorConfig(const ProxyConfig& config,
   const auto target = RequireDirectorTarget(config, selector);
 
   DirectorConfig cfg;
-  cfg.username = std::string(username);
-  cfg.password = std::string(password);
+  if (target.pam_console) {
+    cfg.pam_credentials.emplace(std::string(username), std::string(password));
+    cfg.username = target.pam_console->name;
+    cfg.password = target.pam_console->password;
+  } else {
+    cfg.username = std::string(username);
+    cfg.password = std::string(password);
+  }
   cfg.json_mode = json_mode;
   cfg.director_name = target.name;
   cfg.host = target.address;
@@ -371,18 +378,6 @@ bool RequestUsesHttps(const HttpRequest& request)
 {
   const auto forwarded_proto = request.HeaderValue("X-Forwarded-Proto");
   return forwarded_proto && *forwarded_proto == "https";
-}
-
-bool IsAuthenticationFailure(std::string_view message)
-{
-  std::string normalized(message);
-  std::transform(
-      normalized.begin(), normalized.end(), normalized.begin(),
-      [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-  return normalized.find("authentication failed") != std::string::npos
-         || normalized.find("authorization failed") != std::string::npos
-         || normalized.find("tls-psk handshake failed") != std::string::npos;
 }
 
 std::optional<ProxyAuthSessionRecord> LookupSessionFromRequest(
@@ -551,23 +546,23 @@ void SendEmptyResponseWithCookie(int fd,
   }
 }
 
-JsonPtr ParseJsonBody(const HttpRequest& request)
+JsonPtr ParseJsonBody(const HttpRequest& request, size_t flags = 0)
 {
   json_error_t error{};
-  JsonPtr body(json_loadb(request.body.data(), request.body.size(), 0, &error));
-  if (!body) { throw std::runtime_error("Expected JSON request body"); }
+  JsonPtr body(
+      json_loadb(request.body.data(), request.body.size(), flags, &error));
+  if (!body) { throw std::invalid_argument("Expected JSON request body"); }
   return body;
 }
 
-DirectorConfig ConnectSessionDirector(const ProxyConfig& config,
-                                      std::string_view selector,
-                                      std::string_view username,
-                                      std::string_view password)
+void ConnectSessionDirector(const ProxyConfig& config,
+                            std::string_view selector,
+                            std::string_view username,
+                            std::string_view password)
 {
   DirectorConfig cfg
       = BuildDirectorConfig(config, selector, username, password, true);
   DirectorConnection::Connect(cfg);
-  return cfg;
 }
 
 void SendSessionMissingResponse(int fd, const HttpRequest& request)
@@ -600,11 +595,17 @@ void HandleSessionLoginRequest(int fd,
 
   std::string requested_director = std::string(target_director);
   try {
-    JsonPtr body = ParseJsonBody(request);
+    JsonPtr body = ParseJsonBody(request, JSON_REJECT_DUPLICATES);
+    if (!json_is_object(body.get())) {
+      throw std::invalid_argument("Login request body must be a JSON object");
+    }
     const auto username = RequireJsonStringField(body.get(), "username");
     const auto password = RequireJsonStringField(body.get(), "password");
-    const DirectorConfig cfg = ConnectSessionDirector(
-        config, requested_director, username, password);
+    if (json_object_size(body.get()) > 2) {
+      throw std::invalid_argument(
+          "Login request contains extra fields beyond username and password");
+    }
+    ConnectSessionDirector(config, requested_director, username, password);
 
     const auto existing_session_id = LookupSessionIdFromRequest(request);
     bool new_session = !existing_session_id.has_value();
@@ -628,25 +629,23 @@ void HandleSessionLoginRequest(int fd,
                       : std::nullopt;
 
     PROXY_LOG_INFO(peer, "stored session login for user=%s director=%s",
-                   cfg.username.c_str(), requested_director.c_str());
+                   std::string(username).c_str(), requested_director.c_str());
     SendJsonResponseWithCookie(
         fd, "HTTP/1.1 200 OK", JsonSessionInfo(*session),
         cookie ? std::optional<std::string_view>(*cookie) : std::nullopt);
-  } catch (const std::exception& ex) {
-    const std::string_view message = ex.what();
-    const bool authentication_failed = IsAuthenticationFailure(message);
-    const std::string_view status
-        = authentication_failed ? std::string_view("HTTP/1.1 401 Unauthorized")
-                                : std::string_view("HTTP/1.1 502 Bad Gateway");
-    const std::string response_message
-        = authentication_failed ? "Authentication failed"
-          : requested_director.empty()
-              ? "Connection error: " + std::string(message)
-              : "Connection to director '" + requested_director
-                    + "' failed: " + std::string(message);
+  } catch (const std::invalid_argument& ex) {
+    PROXY_LOG_WARN(peer, "invalid session login: %s", ex.what());
+    SendJsonResponseWithCookie(fd, "HTTP/1.1 400 Bad Request",
+                               JsonObject({{"message", "Invalid argument"}}));
+  } catch (const DirectorAuthenticationError& ex) {
     PROXY_LOG_WARN(peer, "session login failed: %s", ex.what());
-    SendJsonResponseWithCookie(fd, status,
-                               JsonObject({{"message", response_message}}));
+    SendJsonResponseWithCookie(
+        fd, "HTTP/1.1 401 Unauthorized",
+        JsonObject({{"message", "Authentication failed"}}));
+  } catch (const std::exception& ex) {
+    PROXY_LOG_WARN(peer, "session login failed: %s", ex.what());
+    SendJsonResponseWithCookie(fd, "HTTP/1.1 502 Bad Gateway",
+                               JsonObject({{"message", "Connection error"}}));
   }
 }
 
@@ -722,8 +721,9 @@ void HandleReuseCredentialsRequest(int fd,
     json_t* entry = nullptr;
     json_array_foreach(directors, index, entry)
     {
+      if (!json_is_string(entry)) { continue; }
       const char* director_value = json_string_value(entry);
-      if (!director_value || *director_value == '\0') { continue; }
+      if (*director_value == '\0') { continue; }
 
       const std::string selector(director_value);
       JsonPtr result = MakeJsonObject();
@@ -742,11 +742,10 @@ void HandleReuseCredentialsRequest(int fd,
             *session_id, selector, source_credentials->username,
             source_credentials->password);
         SetJsonString(result.get(), "status", "authenticated");
-      } catch (const std::exception& ex) {
-        SetJsonString(result.get(), "status",
-                      IsAuthenticationFailure(ex.what())
-                          ? "authentication_failed"
-                          : "connection_error");
+      } catch (const DirectorAuthenticationError&) {
+        SetJsonString(result.get(), "status", "authentication_failed");
+      } catch (const std::exception&) {
+        SetJsonString(result.get(), "status", "connection_error");
       }
 
       json_array_append_new(results.get(), result.release());
@@ -915,13 +914,17 @@ void RunProxySession(int fd, const std::string& peer, const ProxyConfig& config)
     }
     cfg = BuildDirectorConfig(config, director, credentials->username,
                               credentials->password, json_mode);
+    const auto& login_name
+        = cfg.pam_credentials ? cfg.pam_credentials->username() : cfg.username;
 
-    PROXY_LOG_INFO(peer, "session: user=%s director=%s host=%s:%d mode=%s",
-                   cfg.username.c_str(), cfg.director_name.c_str(),
+    PROXY_LOG_INFO(peer, "session: login=%s director=%s host=%s:%d mode=%s",
+                   login_name.c_str(), cfg.director_name.c_str(),
                    cfg.host.c_str(), cfg.port, mode.c_str());
 
   } catch (const std::exception& ex) {
-    ws->SendText(JsonObject({{"type", "auth_error"}, {"message", ex.what()}}));
+    PROXY_LOG_WARN(peer, "invalid session setup: %s", ex.what());
+    ws->SendText(JsonObject(
+        {{"type", "auth_error"}, {"message", "Invalid session setup"}}));
     return;
   }
 
@@ -940,9 +943,11 @@ void RunProxySession(int fd, const std::string& peer, const ProxyConfig& config)
       return;  // Client disconnected right after authentication succeeded.
     }
 
-    PROXY_LOG_INFO(peer, "authenticated as %s on %s (mode=%s, transport=%s)",
-                   cfg.username.c_str(), cfg.director_name.c_str(),
-                   mode.c_str(), director_transport);
+    const auto& login_name
+        = cfg.pam_credentials ? cfg.pam_credentials->username() : cfg.username;
+    PROXY_LOG_INFO(peer, "authenticated login=%s on %s (mode=%s, transport=%s)",
+                   login_name.c_str(), cfg.director_name.c_str(), mode.c_str(),
+                   director_transport);
 
     // ── Step 3: command loop ─────────────────────────────────────────────────
     auto current_prompt = DirectorPrompt::Main;
@@ -1076,7 +1081,7 @@ void RunProxySession(int fd, const std::string& peer, const ProxyConfig& config)
         if (should_close_console_session) { break; }
         if (!cfg.json_mode) {
           try {
-            send_command_state("failed", nullptr, ex.what());
+            send_command_state("failed", nullptr, "Director command failed");
           } catch (const std::exception& send_ex) {
             PROXY_LOG_ERROR(peer, "failed to send command state: %s",
                             send_ex.what());
@@ -1087,23 +1092,27 @@ void RunProxySession(int fd, const std::string& peer, const ProxyConfig& config)
         }
         PROXY_LOG_ERROR(peer, "director error: %s", ex.what());
         try {
-          ws->SendText(JsonCommandError(req_id, command, ex.what()));
+          ws->SendText(
+              JsonCommandError(req_id, command, "Director command failed"));
         } catch (...) {
           break;  // Client disconnected — end session.
         }
       }
     }
-  } catch (const std::exception& ex) {
-    const std::string_view msg = ex.what();
+  } catch (const DirectorAuthenticationError& ex) {
     PROXY_LOG_WARN(peer, "auth failed: %s", ex.what());
     try {
-      if (IsAuthenticationFailure(msg)) {
-        ws->SendText(JsonObject(
-            {{"type", "auth_error"}, {"message", "Authentication failed"}}));
-      } else {
-        ws->SendText(JsonObject(
-            {{"type", "auth_error"}, {"message", "Connection error"}}));
-      }
+      ws->SendText(JsonObject(
+          {{"type", "auth_error"}, {"message", "Authentication failed"}}));
+    } catch (...) {
+      // Client disconnected before we could report the failure.
+    }
+    return;
+  } catch (const std::exception& ex) {
+    PROXY_LOG_WARN(peer, "auth failed: %s", ex.what());
+    try {
+      ws->SendText(JsonObject(
+          {{"type", "auth_error"}, {"message", "Connection error"}}));
     } catch (...) {
       // Client disconnected before we could report the failure.
     }

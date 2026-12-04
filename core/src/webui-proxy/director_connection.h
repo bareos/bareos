@@ -41,11 +41,15 @@
  *  8. Send:  auth cram-md5 <our_chal> ssl=0\n    (our challenge)
  *  9. Recv:  <director response>
  * 10. Verify director response; send 1000 OK auth\n (or 1999 failed)
- * 11. Recv:  1000 OK: <name> Version: ...         (welcome)
+ * 11. Recv:  1000<RS>OK: <name> Version: ...     (welcome)
  * 12. (json mode) Send .api json\n
  */
 #ifndef BAREOS_WEBUI_PROXY_DIRECTOR_CONNECTION_H_
 #define BAREOS_WEBUI_PROXY_DIRECTOR_CONNECTION_H_
+
+#include "pam_credentials.h"
+#include <optional>
+#include <stdexcept>
 
 #include <cstddef>
 #include <cstdint>
@@ -77,8 +81,19 @@ struct DirectorConfig {
   std::string director_name;
   std::string username;
   std::string password;  // plaintext
+  std::optional<PamCredentials> pam_credentials;
   bool json_mode{true};
   bool tls_psk_disable{false};
+};
+
+class DirectorAuthenticationError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+class PamAuthenticationError : public DirectorAuthenticationError {
+ public:
+  using DirectorAuthenticationError::DirectorAuthenticationError;
 };
 
 std::string GetTlsPskIdentityForDirector(const std::string& console_name);
@@ -155,6 +170,10 @@ class DirectorConnection {
   std::string RecvResponse();
 
   void Authenticate(const DirectorConfig& cfg);
+  void AuthenticateViaPam(const PamCredentials& credentials);
+  void FinishAuthenticationWithoutPam(const DirectorConfig& cfg);
+  void FinishPamAuthentication(const DirectorConfig& cfg);
+  void FinishAuthenticationResponse(const DirectorConfig& cfg);
 };
 
 #endif  // BAREOS_WEBUI_PROXY_DIRECTOR_CONNECTION_H_

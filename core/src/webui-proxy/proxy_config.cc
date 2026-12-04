@@ -22,16 +22,130 @@
 
 #include "proxy_log.h"
 #include "lib/bsys.h"
+#include "lib/raii_fd.h"
 
 #include <algorithm>
-#include <fstream>
+#include <cerrno>
+#include <filesystem>
+#include <iomanip>
 #include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
+
+struct stat ConfigMetadata(int fd, const std::string& path)
+{
+  struct stat metadata {};
+  if (fstat(fd, &metadata) != 0) {
+    throw ProxyConfigFileError(
+        "Proxy config: cannot inspect permissions of '" + path
+        + "': " + std::error_code(errno, std::generic_category()).message());
+  }
+  return metadata;
+}
+
+std::ostringstream ConfigPermissionError(const char* type,
+                                         const std::string& path,
+                                         const struct stat& metadata)
+{
+  std::ostringstream error;
+  error << "Proxy config: unsafe configuration " << type << " '" << path
+        << "' (mode " << std::oct << std::setw(4) << std::setfill('0')
+        << (metadata.st_mode & 07777) << std::dec << ", uid=" << metadata.st_uid
+        << ", gid=" << metadata.st_gid << "): ";
+  return error;
+}
+
+void CheckConfigDirectory(int fd, const std::string& path)
+{
+  const auto metadata = ConfigMetadata(fd, path);
+  const bool safe_owner = metadata.st_uid == 0 || metadata.st_uid == geteuid();
+  const mode_t forbidden = S_IWGRP | S_IWOTH | S_ISUID | S_ISGID | S_ISVTX;
+  if (!S_ISDIR(metadata.st_mode) || !safe_owner
+      || (metadata.st_mode & forbidden)) {
+    auto error = ConfigPermissionError("directory", path, metadata);
+    if (!S_ISDIR(metadata.st_mode)) {
+      error << "expected a directory";
+    } else if (!safe_owner) {
+      error << "owner must be root (uid 0) or service uid " << geteuid();
+    } else {
+      error << "group/other write and special mode bits are forbidden";
+    }
+    error << "; use mode 0755 or stricter (chmod 0755), root or service uid "
+          << geteuid() << " as owner";
+    throw ProxyConfigFileError(error.str());
+  }
+}
+
+void CheckConfigFile(int fd, const std::string& path)
+{
+  const auto metadata = ConfigMetadata(fd, path);
+  const bool safe_owner = metadata.st_uid == 0 || metadata.st_uid == geteuid();
+  const bool safe_group
+      = !(metadata.st_mode & S_IRWXG) || metadata.st_gid == getegid();
+  const mode_t forbidden
+      = S_IWGRP | S_IRWXO | S_IXUSR | S_IXGRP | S_ISUID | S_ISGID | S_ISVTX;
+  if (!S_ISREG(metadata.st_mode) || !safe_owner || !safe_group
+      || (metadata.st_mode & forbidden)) {
+    auto error = ConfigPermissionError("file", path, metadata);
+    if (!S_ISREG(metadata.st_mode)) {
+      error << "expected a regular file";
+    } else if (!safe_owner) {
+      error << "owner must be root (uid 0) or service uid " << geteuid();
+    } else if (!safe_group) {
+      error << "group access requires service gid " << getegid();
+    } else {
+      error << "other-user access, group write, file execute permissions, "
+               "and special mode bits are forbidden";
+    }
+    error << "; use mode 0640 or stricter (chmod 0640), root or service uid "
+          << geteuid() << " as owner, and service gid " << getegid()
+          << " when group access is enabled";
+    throw ProxyConfigFileError(error.str());
+  }
+}
+
+class ConfigDirectory {
+ public:
+  explicit ConfigDirectory(const std::filesystem::path& path)
+      : directory_(
+            open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW))
+  {
+    if (!directory_) {
+      throw ProxyConfigFileError(
+          "Proxy config: cannot open configuration directory '" + path.string()
+          + "': " + std::error_code(errno, std::generic_category()).message()
+          + "; check service directory read/search permissions; the immediate "
+            "directory must not be a symbolic link");
+    }
+    CheckConfigDirectory(directory_.fileno(), path.string());
+  }
+
+  raii_fd OpenFile(const std::filesystem::path& path) const
+  {
+    raii_fd input{openat(directory_.fileno(), path.filename().c_str(),
+                         O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)};
+    if (!input) {
+      throw ProxyConfigFileError(
+          "Proxy config: cannot load '" + path.string() + "': "
+          + std::error_code(errno, std::generic_category()).message()
+          + "; check service file read permissions; symbolic links are not allowed");
+    }
+    CheckConfigFile(input.fileno(), path.string());
+    return input;
+  }
+
+ private:
+  raii_fd directory_;
+};
 
 std::string Trim(std::string value)
 {
@@ -41,6 +155,24 @@ std::string Trim(std::string value)
   value.erase(std::find_if_not(value.rbegin(), value.rend(), is_space).base(),
               value.end());
   return value;
+}
+
+std::string_view StripComment(std::string_view line)
+{
+  bool quoted = false;
+  for (size_t i = 0; i < line.size(); ++i) {
+    // Escape sequences are only supported inside quoted values.
+    if (quoted && line[i] == '\\') {
+      ++i;
+      continue;
+    }
+    if (line[i] == '"') {
+      quoted = !quoted;
+    } else if (!quoted && (line[i] == '#' || line[i] == ';')) {
+      return line.substr(0, i);
+    }
+  }
+  return line;
 }
 
 std::string FormatConfigError(size_t line_number, const std::string& message)
@@ -60,23 +192,29 @@ std::string FormatUnknownKeyError(std::string_view section,
 std::string ParseValue(std::string value, size_t line_number)
 {
   value = Trim(std::move(value));
-  const bool starts_quoted = !value.empty() && value.front() == '"';
-  const bool ends_quoted = !value.empty() && value.back() == '"';
-  if (starts_quoted != ends_quoted) {
-    throw ProxyConfigQuotedValueError(FormatConfigError(
-        line_number, "quoted value must use matching quotes"));
+  if (value.empty() || value.front() != '"') {
+    if (value.find('"') != std::string::npos) {
+      throw ProxyConfigQuotedValueError(FormatConfigError(
+          line_number, "unquoted value must not contain double quotes"));
+    }
+    return value;
   }
-  if (!starts_quoted) { return value; }
 
   std::string parsed;
-  parsed.reserve(value.size() - 2);
-  for (size_t i = 1; i + 1 < value.size(); ++i) {
-    if (value[i] != '\\') {
+  for (size_t i = 1; i < value.size(); ++i) {
+    if (value[i] == '"') {
+      const auto rest = Trim(value.substr(i + 1));
+      if (!rest.empty() && rest.front() != '#' && rest.front() != ';') {
+        throw ProxyConfigQuotedValueError(FormatConfigError(
+            line_number, "unexpected text after quoted value"));
+      }
+      return parsed;
+    } else if (value[i] != '\\') {
       parsed.push_back(value[i]);
       continue;
     }
     ++i;
-    if (i + 1 >= value.size()) {
+    if (i >= value.size()) {
       throw ProxyConfigQuotedValueError(FormatConfigError(
           line_number, "quoted value ends with an incomplete escape"));
     }
@@ -90,7 +228,8 @@ std::string ParseValue(std::string value, size_t line_number)
             line_number, "quoted value contains an invalid escape"));
     }
   }
-  return parsed;
+  throw ProxyConfigQuotedValueError(
+      FormatConfigError(line_number, "quoted value must use matching quotes"));
 }
 
 void EnsurePrintableAscii(std::string_view value,
@@ -170,6 +309,13 @@ void ApplyDirectorSetting(DirectorTargetConfig& cfg,
     cfg.name = value;
   } else if (key == "tls_psk_disable") {
     cfg.tls_psk_disable = ParseBool(value, key, line_number);
+  } else if (key == "pam_console_name" || key == "pam_console_password") {
+    if (!cfg.pam_console) { cfg.pam_console.emplace(); }
+    if (key == "pam_console_name") {
+      cfg.pam_console->name = value;
+    } else {
+      cfg.pam_console->password = value;
+    }
   } else {
     throw ProxyConfigUnknownKeyError(
         FormatUnknownKeyError(section_name, key, line_number));
@@ -198,14 +344,14 @@ ProxyConfig ParseProxyConfig(const std::string& ini)
 
   while (std::getline(input, line)) {
     ++line_number;
-    const auto comment_pos = line.find_first_of("#;");
-    if (comment_pos != std::string::npos) {
-      line = line.substr(0, comment_pos);
-    }
-    line = Trim(std::move(line));
+    line = Trim(std::string(StripComment(line)));
     if (line.empty()) { continue; }
 
-    if (line.front() == '[' && line.back() == ']') {
+    if (line.front() == '[') {
+      if (line.back() != ']' || line.find('"') != std::string::npos) {
+        throw ProxyConfigParseError(
+            FormatConfigError(line_number, "invalid line"));
+      }
       current_section = Trim(line.substr(1, line.size() - 2));
       EnsurePrintableAscii(current_section, "section name", line_number);
       if (current_section.empty()) {
@@ -269,6 +415,19 @@ ProxyConfig ParseProxyConfig(const std::string& ini)
         "Proxy config: at least one director section is required");
   }
 
+  for (const auto& [selector, director] : parsed_directors) {
+    if (!director.pam_console) { continue; }
+    if (director.pam_console->name.empty()
+        || director.pam_console->password.empty()) {
+      throw ProxyConfigParseError(
+          "Proxy config [" + selector
+          + "]: PAM requires nonempty pam_console_name and pam_console_password");
+    }
+    if (director.tls_psk_disable) {
+      throw ProxyConfigParseError("Proxy config [" + selector
+                                  + "]: PAM requires TLS-PSK");
+    }
+  }
   cfg.configured_directors = std::move(parsed_directors);
   return cfg;
 }
@@ -277,13 +436,26 @@ ProxyConfig ParseProxyConfig(const std::string& ini)
 
 ProxyConfig LoadProxyConfigFile(const std::string& path)
 {
-  std::ifstream input(path);
-  if (!input) {
-    throw ProxyConfigFileError("Proxy config: cannot load '" + path + "'");
+  const std::filesystem::path config_path(path);
+  const auto parent = config_path.has_parent_path()
+                          ? config_path.parent_path()
+                          : std::filesystem::path(".");
+  ConfigDirectory directory{parent};
+  raii_fd input = directory.OpenFile(config_path);
+  std::string contents;
+  char buffer[4096];
+  while (true) {
+    const auto count = read(input.fileno(), buffer, sizeof(buffer));
+    if (count < 0 && errno == EINTR) { continue; }
+    if (count < 0) {
+      throw ProxyConfigFileError(
+          "Proxy config: cannot read '" + path
+          + "': " + std::error_code(errno, std::generic_category()).message());
+    }
+    if (count == 0) { break; }
+    contents.append(buffer, static_cast<size_t>(count));
   }
-  std::ostringstream contents;
-  contents << input.rdbuf();
-  return ParseProxyConfig(contents.str());
+  return ParseProxyConfig(contents);
 }
 
 ProxyConfig LoadProxyConfigFromString(const std::string& ini)
