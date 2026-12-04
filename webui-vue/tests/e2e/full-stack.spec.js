@@ -124,8 +124,13 @@ test('keeps the preview through login and restores menus when it expires', async
   await expect(page.getByTestId('drawer-offering-evaluation')).toBeVisible()
   await expect(page.getByTestId('drawer-offering-support-center')).toHaveCount(0)
   await expect(page.getByTestId('unsupported-build-ribbon')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await page.locator('.q-drawer__backdrop').click({
+    position: { x: 380, y: 100 },
+  })
+  await expect(page.locator('.q-drawer')).toBeHidden()
+  await expect(page.locator('.q-drawer__backdrop')).toBeHidden()
   await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(page.locator('.q-drawer__backdrop')).toBeHidden()
   await page.getByTestId('account-menu').click()
   await expect(page.getByTestId('menu-offering-evaluation')).toBeVisible()
   await expect(page.getByTestId('menu-offering-support-center')).toHaveCount(0)
@@ -320,8 +325,13 @@ for (const [description, binaryInfo, promoted] of [
         .toHaveAttribute('href', url)
     }
     if (subscriptionPackage) await expectSupportTooltip('drawer')
-    await page.keyboard.press('Escape')
+    await page.locator('.q-drawer__backdrop').click({
+      position: { x: 380, y: 100 },
+    })
+    await expect(drawer).toBeHidden()
+    await expect(page.locator('.q-drawer__backdrop')).toBeHidden()
     await page.setViewportSize({ width: 1280, height: 720 })
+    await expect(page.locator('.q-drawer__backdrop')).toBeHidden()
 
     const ribbon = page.getByTestId('unsupported-build-ribbon')
     const statusbar = page.getByTestId('statusbar-commercial-offering')
@@ -675,7 +685,7 @@ test('restores a real file from a backup', async ({ page }) => {
 
   await waitForQSelectReady(page, 'restore-source-client')
   await selectFirstQOption(page, 'restore-source-client', {
-    hasText: /^bareos-fd$/,
+    hasText: /(?:^|\/ )bareos-fd$/,
     selected: () => waitForQSelectReady(page, 'restore-backup-job'),
   })
   await waitForQSelectReady(page, 'restore-backup-job')

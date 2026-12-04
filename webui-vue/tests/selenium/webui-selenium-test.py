@@ -189,8 +189,22 @@ class SeleniumVueTest(unittest.TestCase):
         self.login()
         self.by_testid("nav-restore").click()
         self.wait_for_url("#/restore")
-        self.wait_for(
-            By.CSS_SELECTOR, '[data-testid="restore-source-client"]', timeout=20
+        selector = '[data-testid="restore-source-client"]'
+        WebDriverWait(self.driver, 20).until(
+            lambda driver: driver.execute_script(
+                """
+                const target = document.querySelector(arguments[0]);
+                const field = target?.closest('.q-field');
+                const control = field?.querySelector('.q-field__control');
+                if (!control) return false;
+                const rect = control.getBoundingClientRect();
+                const style = getComputedStyle(control);
+                return rect.width > 0 && rect.height > 0
+                  && style.display !== 'none'
+                  && style.visibility === 'visible';
+                """,
+                selector,
+            )
         )
 
 
