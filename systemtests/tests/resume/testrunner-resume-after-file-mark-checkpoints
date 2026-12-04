@@ -1,0 +1,78 @@
+#!/bin/bash
+set -e
+set -o pipefail
+set -u
+#
+# With checkpoints at file marks, the storage daemon puts the files in front
+# of each file mark into the catalog. Kill the director, which leaves only the
+# checkpoints, and resume the job after the restart.
+#
+TestName="$(basename "$(pwd)")"
+export TestName
+
+#shellcheck source=../../environment.in
+. ./environment
+
+#shellcheck source=../../scripts/functions
+. "${BAREOS_SCRIPTS_DIR}"/functions
+#shellcheck source=functions
+. functions
+
+start_test
+
+backup_log=${runner_tmp}/backup.out
+resume_log=${runner_tmp}/resume.out
+restore_log=${runner_tmp}/restore.out
+restore_directory=${runner_tmp}/restore
+trace=working/bareos-sd.trace
+
+cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out ${backup_log}
+setdebug level=100 trace=1 storage=File2
+quit
+END_OF_DATA
+run_bconsole
+trace_mark=$(wc -l <"${trace}" 2>/dev/null || echo 0)
+
+setup_runner_data
+start_slow_backup "${backup_log}" pool=ResumeFull
+
+# The first file mark may cut the first file, so wait for a few.
+waited=0
+until [[ $(tail -n +"$((trace_mark + 1))" "${trace}" 2>/dev/null \
+  | grep -c 'File mark written, doing checkpoint' || :) -ge 3 ]]; do
+  if [[ ${waited} -ge 60 ]]; then
+    echo "Not enough checkpoints at file marks" >&2
+    estat=1
+    break
+  fi
+  sleep 1
+  ((++waited))
+done
+# let the director store the files of the last checkpoint
+sleep 2
+
+pkill -KILL -f "${BAREOS_DIRECTOR_BINARY}"
+sleep 3
+"${BAREOS_SCRIPTS_DIR}"/bareos-ctl-dir start
+wait_for_idle_storage File2
+# the restarted director marks the job it lost as failed
+expect_job_status "${jobid}" f
+
+cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out ${backup_log}
+setdebug level=0 trace=0 storage=File2
+quit
+END_OF_DATA
+run_bconsole
+
+resume_job "${jobid}" "${resume_log}"
+check_resumed_job "${jobid}" "${resume_log}"
+expect_not_grep "Keeping 0 files" "${resume_log}" \
+  "Resumed job kept nothing although checkpoints were done."
+
+restore_current "${restore_log}" "${restore_directory}"
+check_restore_diff "${data}" "${restore_directory}"
+
+check_for_zombie_jobs storage=File2
+end_test

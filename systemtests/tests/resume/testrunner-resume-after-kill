@@ -1,0 +1,69 @@
+#!/bin/bash
+set -e
+set -o pipefail
+set -u
+#
+# Kill each daemon while a full backup runs, then resume the backup and check
+# that the most recent version of every file restores.
+#
+TestName="$(basename "$(pwd)")"
+export TestName
+
+#shellcheck source=../../environment.in
+. ./environment
+
+#shellcheck source=../../scripts/functions
+. "${BAREOS_SCRIPTS_DIR}"/functions
+#shellcheck source=functions
+. functions
+
+start_test
+
+for daemon in fd sd dir; do
+  backup_log=${runner_tmp}/kill-${daemon}-backup.out
+  resume_log=${runner_tmp}/kill-${daemon}-resume.out
+  restore_log=${runner_tmp}/kill-${daemon}-restore.out
+  restore_directory=${runner_tmp}/kill-${daemon}-restore
+
+  rm -rf "${data}"
+  setup_runner_data
+  start_slow_backup "${backup_log}"
+  wait_for_checkpoints
+
+  case "${daemon}" in
+    fd)
+      pkill -KILL -f "${BAREOS_FILEDAEMON_BINARY}"
+      sleep 3
+      "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-fd start
+      ;;
+    sd)
+      pkill -KILL -f "${BAREOS_STORAGEDAEMON_BINARY}"
+      sleep 3
+      "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-sd start
+      ;;
+    dir)
+      pkill -KILL -f "${BAREOS_DIRECTOR_BINARY}"
+      sleep 3
+      "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-dir start
+      wait_for_idle_storage File
+      ;;
+  esac
+
+  cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out ${backup_log}
+wait
+messages
+quit
+END_OF_DATA
+  run_bconsole
+  expect_job_status "${jobid}" E f
+
+  resume_job "${jobid}" "${resume_log}"
+  check_resumed_job "${jobid}" "${resume_log}"
+
+  restore_current "${restore_log}" "${restore_directory}"
+  check_restore_diff "${data}" "${restore_directory}"
+done
+
+check_for_zombie_jobs storage=File
+end_test
