@@ -139,6 +139,47 @@ int BareosDb::DeleteNullJobmediaRecords(JobControlRecord* jcr,
 }
 
 /**
+ * Prepare an interrupted job for being resumed: drop the JobMedia records
+ * written after LastKeptJobMediaId and all file information from
+ * FirstDroppedFileIndex on. The data behind the kept part is not safe on the
+ * volume, the resumed job saves those files again.
+ *
+ * Returns: false on failure
+ *          true  on success
+ */
+bool BareosDb::TrimJobForResume(JobControlRecord* jcr,
+                                JobId_t JobId,
+                                DBId_t LastKeptJobMediaId,
+                                uint32_t FirstDroppedFileIndex)
+{
+  char ed1[50], ed2[50];
+
+  DbLocker _{this};
+  edit_int64(JobId, ed1);
+
+  Mmsg(cmd, "DELETE FROM JobMedia WHERE JobId=%s AND JobMediaId>%s", ed1,
+       edit_int64(LastKeptJobMediaId, ed2));
+  if (DeleteDb(jcr, cmd) < 0) { return false; }
+
+  Mmsg(cmd, "DELETE FROM File WHERE JobId=%s AND FileIndex>=%u", ed1,
+       FirstDroppedFileIndex);
+  if (DeleteDb(jcr, cmd) < 0) { return false; }
+
+  Mmsg(cmd, "DELETE FROM RestoreObject WHERE JobId=%s AND FileIndex>=%u", ed1,
+       FirstDroppedFileIndex);
+  if (DeleteDb(jcr, cmd) < 0) { return false; }
+
+  // The bvfs cache of the job no longer matches its files.
+  Mmsg(cmd, "DELETE FROM PathVisibility WHERE JobId=%s", ed1);
+  if (DeleteDb(jcr, cmd) < 0) { return false; }
+
+  Mmsg(cmd, "UPDATE Job SET HasCache=0 WHERE JobId=%s", ed1);
+  if (UpdateDb(jcr, cmd) < 0) { return false; }
+
+  return true;
+}
+
+/**
  * This routine will purge (delete) all records
  * associated with a particular Volume. It will
  * not delete the media record itself.
