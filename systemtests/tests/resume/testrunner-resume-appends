@@ -1,0 +1,69 @@
+#!/bin/bash
+set -e
+set -o pipefail
+set -u
+#
+# If another job wrote to the volume after the canceled one, the resumed job
+# must not overwrite it and appends instead.
+#
+TestName="$(basename "$(pwd)")"
+export TestName
+
+#shellcheck source=../../environment.in
+. ./environment
+
+#shellcheck source=../../scripts/functions
+. "${BAREOS_SCRIPTS_DIR}"/functions
+#shellcheck source=functions
+. functions
+
+start_test
+
+backup_log=${runner_tmp}/backup.out
+other_log=${runner_tmp}/other.out
+resume_log=${runner_tmp}/resume.out
+restore_log=${runner_tmp}/restore.out
+restore_directory=${runner_tmp}/restore
+other_restore_log=${runner_tmp}/other-restore.out
+other_restore_directory=${runner_tmp}/other-restore
+
+setup_runner_data
+start_slow_backup "${backup_log}" pool=ResumeFull
+wait_for_message 'Insert of attributes batch table done' 3
+cancel_job "${jobid}" "${backup_log}"
+
+cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out ${other_log}
+run job=backup-bareos-fd fileset=SelfTest level=Full pool=ResumeFull yes
+wait
+messages
+quit
+END_OF_DATA
+run_bconsole
+other_jobid=$(grep 'Job queued. JobId=' "${other_log}" | sed -n -e 's/^.*JobId=//p')
+expect_grep "Termination:.*Backup OK" "${other_log}" "Other backup failed."
+
+resume_job "${jobid}" "${resume_log}"
+check_resumed_job "${jobid}" "${resume_log}"
+expect_grep "continuing on the next volume with space" "${resume_log}" \
+  "Resumed job wanted to continue behind the safe part."
+expect_not_grep "Resuming on volume" "${resume_log}" \
+  "Resumed job overwrote the volume."
+
+restore_current "${restore_log}" "${restore_directory}"
+check_restore_diff "${data}" "${restore_directory}"
+
+cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out ${other_restore_log}
+restore jobid=${other_jobid} where=${other_restore_directory} all done yes
+wait
+messages
+quit
+END_OF_DATA
+run_bconsole
+expect_grep "Termination:.*Restore OK" "${other_restore_log}" \
+  "Restore of the other job failed."
+check_restore_diff "${BackupDirectory}" "${other_restore_directory}"
+
+check_for_zombie_jobs storage=File
+end_test

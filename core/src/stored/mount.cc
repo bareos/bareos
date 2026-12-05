@@ -33,6 +33,7 @@
 #include "stored/device_control_record.h"
 #include "stored/stored_jcr_impl.h"
 #include "stored/label.h"
+#include "stored/reserve.h"
 #include "lib/edit.h"
 #include "include/jcr.h"
 #include "lib/bsock.h"
@@ -306,26 +307,29 @@ read_volume:
   } else {
     /* OK, at this point, we have a valid Bareos label, but
      * we need to position to the end of the volume, since we are
-     * just now putting it into append mode. */
-    Dmsg1(100,
-          "Device previously written, moving to end of data. Expect %" PRIu64
-          " bytes\n",
-          dev->VolCatInfo.VolCatBytes);
-    Jmsg(jcr, M_INFO, 0, "Moving to end of data on volume \"%s\"\n",
-         VolumeName);
+     * just now putting it into append mode. A resumed job may instead
+     * continue where its interrupted run became unsafe. */
+    if (!PositionForResume()) {
+      Dmsg1(100,
+            "Device previously written, moving to end of data. Expect %" PRIu64
+            " bytes\n",
+            dev->VolCatInfo.VolCatBytes);
+      Jmsg(jcr, M_INFO, 0, "Moving to end of data on volume \"%s\"\n",
+           VolumeName);
 
-    if (!dev->eod(dcr)) {
-      Dmsg2(050, "Unable to position to end of data on device %s: ERR=%s\n",
-            dev->print_name(), dev->bstrerror());
-      Jmsg(jcr, M_ERROR, 0,
-           "Unable to position to end of data on device %s: ERR=%s\n",
-           dev->print_name(), dev->bstrerror());
-      MarkVolumeInError();
-      goto mount_next_vol;
-    }
-    if (!is_eod_valid()) {
-      Dmsg0(100, "goto mount_next_vol\n");
-      goto mount_next_vol;
+      if (!dev->eod(dcr)) {
+        Dmsg2(050, "Unable to position to end of data on device %s: ERR=%s\n",
+              dev->print_name(), dev->bstrerror());
+        Jmsg(jcr, M_ERROR, 0,
+             "Unable to position to end of data on device %s: ERR=%s\n",
+             dev->print_name(), dev->bstrerror());
+        MarkVolumeInError();
+        goto mount_next_vol;
+      }
+      if (!is_eod_valid()) {
+        Dmsg0(100, "goto mount_next_vol\n");
+        goto mount_next_vol;
+      }
     }
 
     dev->VolCatInfo.VolCatMounts++; /* Update mounts */
@@ -606,6 +610,138 @@ void DeviceControlRecord::DoSwapping(bool)
   } else {
     Dmsg0(100, "No swap_dev set\n");
   }
+}
+
+/**
+ * A resumed job continues writing where the director said, behind the safe
+ * part of its interrupted run or where that run started on the volume, and
+ * overwrites what follows. This is done only on the volume the director
+ * named, only if no other job writes to it at the same time and only if what
+ * follows the position was written in the session of this job.
+ *
+ * Returns: true  if positioned, the volume now ends here
+ *          false if the job has to append at the end of the volume
+ */
+bool DeviceControlRecord::PositionForResume()
+{
+  auto* impl = jcr->sd_impl;
+
+  Dmsg3(100,
+        "PositionForResume: resume MediaId=%" PRId64 " volume MediaId=%" PRId64
+        " kind announced=%d\n",
+        impl->resume_media_id, static_cast<int64_t>(dev->VolCatInfo.VolMediaId),
+        impl->resume_seek_mode.has_value());
+  if (impl->resume_seek_mode) {
+    const bool same_kind = *impl->resume_seek_mode == dev->GetSeekMode();
+    impl->resume_seek_mode.reset(); /* only on first mount */
+    if (!same_kind) {
+      Jmsg(jcr, M_FATAL, 0,
+           "Device %s is of another kind than announced to the director "
+           "for resuming the job.\n",
+           dev->print_name());
+      impl->resume_media_id = 0;
+      return false;
+    }
+  }
+
+  if (!impl->resume_media_id
+      || impl->resume_media_id != dev->VolCatInfo.VolMediaId) {
+    return false;
+  }
+  impl->resume_media_id = 0; /* only on first mount */
+
+  const uint32_t rfile = impl->resume_file;
+  const uint32_t rblock = impl->resume_block;
+
+  /* Another job may have written behind the position since the director
+   * checked the catalog. A job releasing the device records its JobMedia and
+   * stops counting as writer under the volume lock, so under that lock either
+   * it still counts as writer or the catalog knows what it wrote. */
+  bool in_use = false;
+  bool asked = false;
+  bool other_data = true;
+  with_volume_lock([&] {
+    if (dev->num_writers > 0) {
+      in_use = true;
+      return;
+    }
+    asked = DirOtherJobsWroteFrom(rfile, rblock, other_data);
+  });
+  if (in_use) {
+    Jmsg(jcr, M_INFO, 0,
+         "Volume \"%s\" is in use by another job, cannot resume behind "
+         "the safe data.\n",
+         VolumeName);
+    return false;
+  }
+  if (!asked) {
+    Jmsg(jcr, M_WARNING, 0,
+         "Cannot ask the director about volume \"%s\", appending at its end "
+         "instead: %s",
+         VolumeName, jcr->errmsg);
+    return false;
+  }
+  if (other_data) {
+    Jmsg(jcr, M_INFO, 0,
+         "Another job wrote to volume \"%s\" behind %u:%u, appending at its "
+         "end instead.\n",
+         VolumeName, rfile, rblock);
+    return false;
+  }
+  if (!dev->Reposition(this, rfile, rblock)) {
+    Jmsg(jcr, M_WARNING, 0,
+         "Cannot position volume \"%s\" to %u:%u for resume: ERR=%s\n",
+         VolumeName, rfile, rblock, dev->bstrerror());
+    return false;
+  }
+
+  bool own_data = false;
+  switch (ReadBlockFromDevice(NO_BLOCK_NUMBER_CHECK)) {
+    case Ok:
+      own_data = block->VolSessionId == jcr->VolSessionId
+                 && block->VolSessionTime == jcr->VolSessionTime;
+      break;
+    case EndOfFile:
+    case EndOfTape:
+      own_data = true; /* nothing follows */
+      break;
+    case Error:
+      break;
+  }
+  EmptyBlock(block);
+  dev->ClearEof();
+  dev->ClearEot();
+  if (!own_data) {
+    Jmsg(jcr, M_WARNING, 0,
+         "Volume \"%s\" holds data of another session at %u:%u, "
+         "appending at its end instead.\n",
+         VolumeName, rfile, rblock);
+    return false;
+  }
+
+  if (!dev->Reposition(this, rfile, rblock)) {
+    Jmsg(jcr, M_WARNING, 0,
+         "Cannot position volume \"%s\" to %u:%u for resume: ERR=%s\n",
+         VolumeName, rfile, rblock, dev->bstrerror());
+    return false;
+  }
+  if (dev->GetSeekMode() == SeekMode::BYTES) {
+    boffset_t pos = (static_cast<boffset_t>(rfile) << 32) | rblock;
+    if (!dev->TruncateAt(this, pos)) {
+      Jmsg(jcr, M_INFO, 0,
+           "Device %s cannot cut off volume \"%s\", appending at its "
+           "end instead.\n",
+           dev->print_name(), VolumeName);
+      return false;
+    }
+    dev->VolCatInfo.VolCatBytes = pos;
+  }
+  dev->VolCatInfo.VolCatFiles = dev->GetFile();
+
+  Jmsg(jcr, M_INFO, 0,
+       "Resuming on volume \"%s\" at %u:%u, overwriting what follows.\n",
+       VolumeName, rfile, rblock);
+  return true;
 }
 
 /**

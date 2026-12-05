@@ -1,0 +1,73 @@
+#!/bin/bash
+set -e
+set -o pipefail
+set -u
+#
+# Fill a small tape to its physical end, interrupt the job on the next tape
+# and resume it. Needs tapes of a few MB, as mhvtl can simulate; set
+# RESUME_TAPE_CAPACITY_MB to their capacity, the runner is skipped otherwise.
+#
+TestName="$(basename "$(pwd)")"
+export TestName
+
+#shellcheck source=../../environment.in
+. ./environment
+
+#shellcheck source=../../scripts/functions
+. "${BAREOS_SCRIPTS_DIR}"/functions
+#shellcheck source=../resume/functions
+. functions
+#shellcheck source=tape-functions
+. tape-functions
+
+# skip before start_test, its exit trap would turn 77 into a failure
+if [[ -n ${SINGLE_TAPE_DEVICE} ]]; then
+  echo "${TestName}: skipped, a single drive without changer holds one tape."
+  exit 77
+fi
+if [[ -z ${TAPE_CAPACITY_MB} ]]; then
+  echo "${TestName}: skipped, RESUME_TAPE_CAPACITY_MB is not set."
+  exit 77
+fi
+
+start_test
+
+backup_log=${runner_tmp}/backup.out
+resume_log=${runner_tmp}/resume.out
+restore_log=${runner_tmp}/restore.out
+restore_directory=${runner_tmp}/restore
+
+reset_tapes
+slowjob="fast-backup-bareos-fd"
+setup_runner_data
+for i in $(seq $((TAPE_CAPACITY_MB - 5))); do
+  "${BAREOS_GENTESTDATA_BINARY}" --size=1048576 >"${data}/filler${i}.bin"
+done
+start_slow_backup "${backup_log}"
+wait_for_message 'End of medium on Volume' 1 120
+wait_for_message 'Volume changed, doing checkpoint'
+# a checkpoint at a file mark on the second tape and blocks behind it
+wait_for_uncheckpointed_writes Tape-0
+kill_storage_daemon
+
+cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out ${backup_log}
+wait
+messages
+quit
+END_OF_DATA
+run_bconsole
+expect_job_status "${jobid}" E f
+expect_uncheckpointed_writes
+volume=$(last_volume "${jobid}")
+
+resume_job "${jobid}" "${resume_log}"
+check_resumed_job "${jobid}" "${resume_log}"
+
+expect_resume_at_file_mark "${volume}" "${resume_log}"
+
+restore_current "${restore_log}" "${restore_directory}"
+check_restore_diff "${data}" "${restore_directory}"
+
+check_for_zombie_jobs storage=Tape-0
+end_test

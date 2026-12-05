@@ -427,6 +427,8 @@ static struct ua_cmdstruct commands[] = {
     {NT_("resolve"), ResolveCmd, T_("Resolve a hostname"),
      NT_("client=<client-name> | storage=<storage-name> <host-name>"), false,
      true},
+    {NT_("resume"), ResumeCmd, T_("Resume an interrupted full backup"),
+     NT_("jobid=<jobid> [yes]"), false, true},
     {NT_("run"), RunCmd, T_("Run a job"),
      NT_("job=<job-name> client=<client-name> fileset=<fileset-name> "
          "level=<level> "

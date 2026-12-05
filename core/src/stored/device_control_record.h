@@ -3,7 +3,7 @@
 
    Copyright (C) 2000-2012 Free Software Foundation Europe e.V.
    Copyright (C) 2011-2012 Planets Communications B.V.
-   Copyright (C) 2013-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2013-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -93,6 +93,7 @@ class DeviceControlRecord {
   bool NewVol{};             /**< Set if new Volume mounted */
   bool WroteVol{};           /**< Set if Volume written */
   bool NewFile{};            /**< Set when EOF written */
+  bool FileMarkWritten{};    /**< Set when EOF written, for checkpoints */
   bool reserved_volume{};    /**< Set if we reserved a volume */
   bool any_volume{};         /**< Any OK for dir_find_next... */
   bool attached_to_dev{};    /**< Set when attached to dev */
@@ -161,6 +162,13 @@ class DeviceControlRecord {
   virtual bool DirGetVolumeInfo(enum get_vol_info_rw writing);
   virtual bool DirAskToUpdateFileList() { return true;}
   virtual bool DirAskToUpdateJobRecord() { return true;}
+  /* Without a director, assume that another job wrote behind the position, so
+   * that nothing is overwritten. */
+  virtual bool DirOtherJobsWroteFrom(uint32_t, uint32_t, bool& found)
+  {
+    found = true;
+    return true;
+  }
 
   // Methods in lock.c
   void dblock(int why);
@@ -187,6 +195,7 @@ class DeviceControlRecord {
   int TryAutolabel(bool opened);
   bool find_a_volume();
   bool is_eod_valid();
+  bool PositionForResume();
   int CheckVolumeLabel(bool& ask, bool& autochanger);
   void ReleaseVolume();
   void DoSwapping(bool IsWriting);

@@ -314,6 +314,11 @@ if(NOT client-only)
   )
 
   bareos_add_test(
+    resume_point LINK_LIBRARIES Bareos::Dir Bareos::Findlib Bareos::SQL
+                                GTest::gtest_main
+  )
+
+  bareos_add_test(
     run_on_incoming_connect_interval
     LINK_LIBRARIES Bareos::Dir Bareos::Lib Bareos::Findlib Bareos::SQL
                    GTest::gtest_main
@@ -333,6 +338,7 @@ if(NOT client-only)
                    GTest::gtest_main
   )
   bareos_add_test(sd_backend LINK_LIBRARIES ${LINK_LIBRARIES})
+  bareos_add_test(sd_resume LINK_LIBRARIES ${LINK_LIBRARIES})
   if(${CMAKE_SYSTEM_NAME} MATCHES "SunOS") # disable on solaris
     set(disable "DISABLE")
   else()

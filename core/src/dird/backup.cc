@@ -43,6 +43,7 @@
 #include "dird/job.h"
 #include "dird/msgchan.h"
 #include "dird/quota.h"
+#include "dird/resume.h"
 #include "dird/sd_cmds.h"
 #include "ndmp/smc.h"
 #include "dird/storage.h"
@@ -283,9 +284,12 @@ bool SendAccurateCurrentFiles(JobControlRecord* jcr)
   // In base level, no previous job is used and no restart incomplete jobs
   if (jcr->IsJobCanceled() || jcr->is_JobLevel(L_BASE)) { return true; }
 
-  if (!jcr->accurate) { return true; }
+  if (!jcr->accurate && !jcr->rerunning) { return true; }
 
-  if (jcr->is_JobLevel(L_FULL)) {
+  if (jcr->rerunning) {
+    // A resumed job skips what its interrupted part saved already.
+    jobids.add(jcr->JobId);
+  } else if (jcr->is_JobLevel(L_FULL)) {
     // On Full mode no accurate things
     return true;
   } else {
@@ -453,8 +457,13 @@ static bool ConfigureMessageThread(JobControlRecord* jcr)
  */
 bool DoNativeBackup(JobControlRecord* jcr)
 {
-  Jmsg(jcr, M_INFO, 0, T_("Start Backup JobId %" PRIu32 ", Job=%s\n"),
-       jcr->JobId, jcr->Job);
+  if (jcr->rerunning) {
+    Jmsg(jcr, M_INFO, 0, T_("Resume Backup JobId %" PRIu32 ", Job=%s\n"),
+         jcr->JobId, jcr->Job);
+  } else {
+    Jmsg(jcr, M_INFO, 0, T_("Start Backup JobId %" PRIu32 ", Job=%s\n"),
+         jcr->JobId, jcr->Job);
+  }
 
   jcr->setJobStatusWithPriorityCheck(JS_Running);
   Dmsg2(100, "JobId=%" PRIu32 " JobLevel=%c\n", jcr->dir_impl->jr.JobId,
@@ -562,10 +571,25 @@ bool DoNativeBackup(JobControlRecord* jcr)
    * in the next job run because in that case, their date
    * is after the start of this run. */
   jcr->start_time = time(nullptr);
-  jcr->dir_impl->jr.StartTime = jcr->start_time;
+  if (!jcr->rerunning) {
+    // A resumed job keeps the start time of its interrupted part.
+    jcr->dir_impl->jr.StartTime = jcr->start_time;
+  }
   if (DbLocker _{jcr->db};
       !jcr->db->UpdateJobStartRecord(jcr, &jcr->dir_impl->jr)) {
     Jmsg(jcr, M_FATAL, 0, "%s", jcr->db->strerror());
+  }
+
+  /* A resumed job needs to know the reserved device before it can decide
+   * which files of its interrupted part are safe. */
+  if (jcr->rerunning) {
+    if (!ReserveWriteDevice(jcr, jcr->dir_impl->res.write_storage_list)) {
+      return false;
+    }
+    if (!PrepareResumedJob(jcr)) {
+      TerminateBackupWithError(jcr);
+      return false;
+    }
   }
 
   /* If backup is in accurate mode, we send the list of
@@ -575,7 +599,8 @@ bool DoNativeBackup(JobControlRecord* jcr)
     return false;  // error
   }
 
-  if (!ReserveWriteDevice(jcr, jcr->dir_impl->res.write_storage_list)) {
+  if (!jcr->rerunning
+      && !ReserveWriteDevice(jcr, jcr->dir_impl->res.write_storage_list)) {
     return false;
   }
 
@@ -718,6 +743,8 @@ void NativeBackupCleanup(JobControlRecord* jcr, int TermCode)
   ClientDbRecord cr;
 
   Dmsg2(100, "Enter backup_cleanup %d %c\n", TermCode, TermCode);
+
+  if (jcr->rerunning) { FinishResumedJob(jcr); }
 
   if (jcr->is_JobStatus(JS_Terminated)
       && (jcr->JobErrors || jcr->dir_impl->SDErrors || jcr->JobWarnings)) {

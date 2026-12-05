@@ -30,6 +30,7 @@
 #include "dird/director_jcr_impl.h"
 #include "dird/job.h"
 #include "dird/migration.h"
+#include "dird/resume.h"
 #include "dird/storage.h"
 #include "dird/ua_db.h"
 #include "dird/ua_input.h"
@@ -359,6 +360,73 @@ bool reRunCmd(UaContext* ua, const char*)
 }
 
 /**
+ * Resume an interrupted full backup under its own JobId.
+ *
+ *    resume jobid=<jobid> [yes]
+ *
+ * Returns: false on error
+ *          true  if OK
+ */
+bool ResumeCmd(UaContext* ua, const char*)
+{
+  JobDbRecord jr;
+  PoolMem cmdline(PM_MESSAGE);
+
+  if (!OpenClientDb(ua)) { return false; }
+
+  int i = FindArgWithValue(ua, NT_("jobid"));
+  if (i < 0 || !Is_a_number(ua->argv[i])) {
+    ua->ErrorMsg(T_("Please specify the job to resume with jobid=<jobid>.\n"));
+    return false;
+  }
+  jr.JobId = str_to_uint64(ua->argv[i]);
+  bool yes = FindArg(ua, NT_("yes")) > 0;
+
+  if (DbLocker _{ua->db}; !ua->db->GetJobRecord(ua->jcr, &jr)) {
+    ua->ErrorMsg(T_("JobId %u not found: %s"), jr.JobId, ua->db->strerror());
+    return false;
+  }
+  std::string reason = WhyJobCannotBeResumed(jr);
+  if (!reason.empty()) {
+    ua->ErrorMsg(T_("Cannot resume JobId %u: %s.\n"), jr.JobId, reason.c_str());
+    return false;
+  }
+  if (JobControlRecord* running = get_jcr_by_id(jr.JobId)) {
+    FreeJcr(running);
+    ua->ErrorMsg(T_("Cannot resume JobId %u: it is still running.\n"),
+                 jr.JobId);
+    return false;
+  }
+
+  ClientDbRecord cr;
+  cr.ClientId = jr.ClientId;
+  PoolDbRecord pr;
+  pr.PoolId = jr.PoolId;
+  FileSetDbRecord fs;
+  fs.FileSetId = jr.FileSetId;
+  {
+    DbLocker _{ua->db};
+    if (!ua->db->GetClientRecord(ua->jcr, &cr)
+        || !ua->db->GetPoolRecord(ua->jcr, &pr)
+        || !ua->db->GetFilesetRecord(ua->jcr, &fs)) {
+      ua->ErrorMsg(T_("Cannot resume JobId %u: %s"), jr.JobId,
+                   ua->db->strerror());
+      return false;
+    }
+  }
+
+  Mmsg(cmdline,
+       "run job=\"%s\" level=Full client=\"%s\" fileset=\"%s\" "
+       "pool=\"%s\"%s",
+       jr.Name, cr.Name, fs.FileSet, pr.Name, yes ? " yes" : "");
+  PmStrcpy(ua->cmd, cmdline);
+  Dmsg1(100, "resume cmdline=%s\n", ua->cmd);
+  ParseUaArgs(ua);
+
+  return DoRunCmd(ua, ua->cmd, jr.JobId) != 0;
+}
+
+/**
  * For Backup and Verify Jobs
  *     run [job=]<job-name> level=<level-name>
  *
@@ -369,7 +437,7 @@ bool reRunCmd(UaContext* ua, const char*)
  *          JobId if OK
  *
  */
-int DoRunCmd(UaContext* ua, const char*)
+int DoRunCmd(UaContext* ua, const char*, JobId_t resume_jobid)
 {
   RunContext rc;
   int status, length;
@@ -386,6 +454,7 @@ int DoRunCmd(UaContext* ua, const char*)
    * before returning. */
   auto* jcr = NewDirectorJcr(used_config);
   SetJcrDefaults(jcr, rc.job);
+  jcr->dir_impl->resume_jobid = resume_jobid;
   jcr->dir_impl->unlink_bsr
       = ua->jcr->dir_impl->unlink_bsr; /* copy unlink flag from caller */
   ua->jcr->dir_impl->unlink_bsr = false;
@@ -1236,6 +1305,9 @@ static bool DisplayJobParameters(UaContext* ua,
   char dt[MAX_TIME_LENGTH];
 
   Dmsg1(800, "JobType=%c\n", jcr->getJobType());
+  if (jcr->dir_impl->resume_jobid) {
+    ua->SendMsg(T_("Resume JobId: %u\n"), jcr->dir_impl->resume_jobid);
+  }
   switch (jcr->getJobType()) {
     case JT_ADMIN:
       if (ua->api) {
