@@ -92,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - stored: improves message search and readability [PR #2960]
 - webui-proxy: add PAM authentication [PR #2920]
 - webui-vue: advertise subscription offerings [PR #2961]
+- plugins: add bareos-proxmox-qmp-plugin [PR #2905]
 
 ### Removed
 - dird: deprecate Pool->FileRetention, Pool->JobRetention, WriteVerifyList [PR #2567]
@@ -2465,6 +2466,7 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2891]: https://github.com/bareos/bareos/pull/2891
 [PR #2892]: https://github.com/bareos/bareos/pull/2892
 [PR #2894]: https://github.com/bareos/bareos/pull/2894
+[PR #2905]: https://github.com/bareos/bareos/pull/2905
 [PR #2906]: https://github.com/bareos/bareos/pull/2906
 [PR #2913]: https://github.com/bareos/bareos/pull/2913
 [PR #2918]: https://github.com/bareos/bareos/pull/2918
