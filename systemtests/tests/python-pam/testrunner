@@ -62,6 +62,17 @@ if is_debug; then
 else
   LD_PRELOAD="${preload_libs}" "${BAREOS_DIRECTOR_BINARY}" -c "${BAREOS_CONFIG_DIR}" -f >$output 2>&1 &
 fi
+director_pid=$!
+trap '
+  EXITCODE=$?
+  echo "exit($EXITCODE) is called. Set test to failure and end test."
+  if jobs -pr | grep -Fxq "$director_pid"; then
+    kill "$director_pid"
+    wait "$director_pid" || :
+  fi
+  estat=998
+  end_test
+' EXIT
 
 # make sure that the director is up and running.
 print_debug "$(bin/bconsole <<<"status dir")"
@@ -71,11 +82,13 @@ print_debug "$(bin/bconsole <<<"status dir")"
 #
 run_python_unittests "pamlogintest"
 
-if ! ${BAREOS_SCRIPTS_DIR}/bareos-ctl-dir status >/dev/null; then
+if ! kill -0 "$director_pid" 2>/dev/null; then
   set_error "Director does not run anymore. This should not happen."
   exit 1
 fi
 
+kill "$director_pid"
+wait "$director_pid" || :
 stop_bareos >$output 2>&1
 
 end_test

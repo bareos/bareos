@@ -170,7 +170,7 @@ class Restore implements InputFilterAwareInterface
                         'options' => array(
                             'encoding' => 'UTF-8',
                             'min' => 1,
-                            'max' => 128
+                            'max' => 4096
                         )
                     )
                 )
