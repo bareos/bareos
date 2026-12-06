@@ -211,13 +211,14 @@ TEST_F(ResumePosition, AppendsWhenAnotherSessionWroteBehindThePosition)
 }
 
 // The catalog knows of data the volume does not hold anymore.
-TEST_F(ResumePosition, AppendsWhenTheVolumeEndsBeforeThePosition)
+TEST_F(ResumePosition, FailsWhenTheVolumeEndsBeforeThePosition)
 {
   std::vector<char> content(100, 'x');
   Open(content, 200);
 
   EXPECT_FALSE(dcr->PositionForResume());
   EXPECT_EQ(VolumeSize(), content.size());
+  EXPECT_TRUE(jcr->IsJobCanceled());
 }
 
 TEST_F(ResumePosition, AppendsWhenNoBlockFollowsThePosition)

@@ -57,6 +57,7 @@ The director keeps what is safe of the interrupted run: on tape the data a file 
 The rest is dropped from the catalog and saved again.
 If the interrupted run was the last to write to its volume, the job continues there and overwrites the unsafe rest, so no space is wasted; otherwise it appends.
 At most the file that was being written at the last file mark is left on the volume in part and saved again.
+If a disk volume ends before the data the catalog knows of, that data is lost; the resumed job then fails, and a new full backup is needed.
 
 Without checkpoints, the catalog only knows what the interrupted run saved if the director ended the job itself (cancel, error).
 If the director itself was stopped, only the checkpoints tell what was saved; use :config:option:`sd/storage/CheckpointAtFileMark` for tape.

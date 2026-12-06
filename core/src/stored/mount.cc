@@ -311,6 +311,7 @@ read_volume:
      * just now putting it into append mode. A resumed job may instead
      * continue where its interrupted run became unsafe. */
     if (!PositionForResume()) {
+      if (jcr->IsJobCanceled()) { goto bail_out; }
       Dmsg1(100,
             "Device previously written, moving to end of data. Expect %" PRIu64
             " bytes\n",
@@ -705,15 +706,17 @@ bool DeviceControlRecord::PositionForResume()
     return false;
   }
   /* A file volume that ends before the position lost data the catalog knows
-   * of. Cutting it there would extend it, the end of data check flags it. */
+   * of and the job keeps. Neither cutting it off nor appending would bring
+   * that data back, so the job fails. */
   if (dev->GetSeekMode() == SeekMode::BYTES) {
     const boffset_t pos = (static_cast<boffset_t>(rfile) << 32) | rblock;
     const boffset_t end = dev->d_lseek(this, 0, SEEK_END);
     if (end < pos) {
       char ed1[50];
-      Jmsg(jcr, M_WARNING, 0,
+      Jmsg(jcr, M_FATAL, 0,
            "Volume \"%s\" ends at %s, before the position %u:%u to resume "
-           "at.\n",
+           "at. Data of the interrupted run is lost, the job cannot be "
+           "resumed. Run a new full backup.\n",
            VolumeName, edit_uint64(end, ed1), rfile, rblock);
       return false;
     }
