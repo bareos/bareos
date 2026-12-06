@@ -490,7 +490,10 @@ bool BareosDb::GetResumeJobMedia(JobControlRecord* jcr,
   Mmsg(cmd,
        "SELECT JobMediaId,JobMedia.MediaId,FirstIndex,LastIndex,"
        "StartFile,JobMedia.EndFile,StartBlock,JobMedia.EndBlock,"
-       "VolumeName,VolStatus,VolFiles"
+       "VolumeName,VolStatus,VolFiles,"
+       "EXISTS (SELECT 1 FROM JobMedia o WHERE o.MediaId=JobMedia.MediaId"
+       " AND o.JobId<>JobMedia.JobId AND o.JobMediaId>JobMedia.JobMediaId"
+       " AND o.StartFile<=JobMedia.EndFile)"
        " FROM JobMedia JOIN Media ON JobMedia.MediaId=Media.MediaId"
        " WHERE JobMedia.JobId=%s AND NOT (FirstIndex=0 AND LastIndex=0)"
        " ORDER BY JobMediaId",
@@ -513,6 +516,7 @@ bool BareosDb::GetResumeJobMedia(JobControlRecord* jcr,
     bstrncpy(rec.VolumeName, row[8], sizeof(rec.VolumeName));
     bstrncpy(rec.VolStatus, row[9], sizeof(rec.VolStatus));
     rec.VolFiles = str_to_uint64(row[10]);
+    rec.OthersWroteIntoEndFile = row[11][0] == 't' || row[11][0] == '1';
     records.push_back(rec);
   }
   SqlFreeResult();

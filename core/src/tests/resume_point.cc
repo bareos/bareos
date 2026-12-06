@@ -46,6 +46,7 @@ struct Rec {
   uint32_t start_block, end_block;
   const char* status;
   uint32_t vol_files;
+  bool others_wrote_into_end_file = false;
 };
 
 std::vector<ResumeJobMediaRecord> Records(std::initializer_list<Rec> recs)
@@ -65,6 +66,7 @@ std::vector<ResumeJobMediaRecord> Records(std::initializer_list<Rec> recs)
               static_cast<int>(r.media));
     bstrncpy(rec.VolStatus, r.status, sizeof(rec.VolStatus));
     rec.VolFiles = r.vol_files;
+    rec.OthersWroteIntoEndFile = r.others_wrote_into_end_file;
     records.push_back(rec);
   }
   return records;
@@ -167,6 +169,26 @@ TEST(FindResumePoint, TapeKeepsNothingButContinuesWhereJobStarted)
   EXPECT_EQ(rp.media_id, 1);
   EXPECT_EQ(rp.file, 2u);
   EXPECT_EQ(rp.block, 0u);
+}
+
+TEST(FindResumePoint, TapeDoesNotTrustTheVolumeStatus)
+{
+  // "Used" comes from the director, it says nothing about a file mark.
+  ResumePoint rp
+      = FindResumePoint(Records({{11, 1, 1, 10, 1, 9, 0, 500, "Used", 9}}),
+                        ResumeDeviceKind::kTape);
+  EXPECT_EQ(rp.last_kept_jobmedia_id, 0);
+  EXPECT_EQ(rp.first_dropped_file_index, 1u);
+}
+
+TEST(FindResumePoint, TapeDoesNotTrustAFileMarkOfAnotherJob)
+{
+  /* Another job appended to the file the record ends in and closed it, the
+   * data of the record may have been lost before. */
+  ResumePoint rp = FindResumePoint(
+      Records({{11, 1, 1, 10, 1, 9, 0, 500, "Append", 10, true}}),
+      ResumeDeviceKind::kTape);
+  EXPECT_EQ(rp.last_kept_jobmedia_id, 0);
 }
 
 TEST(FindResumePoint, TapeDoesNotContinueOnFullVolume)

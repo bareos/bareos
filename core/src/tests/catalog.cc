@@ -301,6 +301,26 @@ TEST_F(CatalogTest, GetResumeJobMediaListsRecordsInWrittenOrder)
   EXPECT_GT(records[1].jm.JobMediaId, records[0].jm.JobMediaId);
 }
 
+TEST_F(CatalogTest, GetResumeJobMediaSeesOtherJobsInTheEndFile)
+{
+  AddJob(db, 111);
+  AddJob(db, 112);
+  AddMedia(db, 111, "Append", 4);
+  // before the job, does not count
+  AddJobMedia(db, 112, 111, 1, 3, 0, 0, 0, 10, 1);
+  AddJobMedia(db, 111, 111, 1, 5, 0, 1, 11, 20, 1);
+  AddJobMedia(db, 111, 111, 5, 9, 2, 3, 0, 30, 2);
+  // appended to file 3 after the job
+  AddJobMedia(db, 112, 111, 3, 4, 3, 3, 31, 40, 2);
+
+  std::vector<ResumeJobMediaRecord> records;
+  ASSERT_TRUE(db->GetResumeJobMedia(jcr, 111, records));
+
+  ASSERT_EQ(records.size(), 2u);
+  EXPECT_FALSE(records[0].OthersWroteIntoEndFile);
+  EXPECT_TRUE(records[1].OthersWroteIntoEndFile);
+}
+
 TEST_F(CatalogTest, GetResumeJobMediaOfJobWithoutRecordsIsEmpty)
 {
   std::vector<ResumeJobMediaRecord> records(1);

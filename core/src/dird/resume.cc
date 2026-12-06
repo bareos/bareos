@@ -61,21 +61,20 @@ std::string WhyJobCannotBeResumed(const JobDbRecord& jr)
   return {};
 }
 
-static bool IsVolumeClosed(const ResumeJobMediaRecord& rec)
-{
-  return bstrcmp(rec.VolStatus, "Full") || bstrcmp(rec.VolStatus, "Used");
-}
-
-/* On tape, data is safe once a file mark follows it: the storage daemon wrote
- * a file mark when the volume got full, when it left the volume or when the
- * catalog counts more files on the volume than the record ends in. */
+/* On tape, data is safe once a file mark follows it: the job went on in a
+ * later file or on another volume, or the catalog counts more files on the
+ * volume than the record ends in. The storage daemon counts a file only
+ * behind a file mark, also when the volume gets full. That count also grows
+ * when another job appends to the same file and closes it, which says nothing
+ * about data that may have been lost before, so then it is not trusted. */
 static bool IsSafeOnTape(const std::vector<ResumeJobMediaRecord>& records,
                          size_t i)
 {
   const auto& rec = records[i];
 
-  if (IsVolumeClosed(rec)) { return true; }
-  if (rec.jm.EndFile < rec.VolFiles) { return true; }
+  if (rec.jm.EndFile < rec.VolFiles && !rec.OthersWroteIntoEndFile) {
+    return true;
+  }
   for (size_t j = i + 1; j < records.size(); ++j) {
     if (records[j].jm.MediaId != rec.jm.MediaId) { return true; }
     if (records[j].jm.StartFile > rec.jm.EndFile) { return true; }
