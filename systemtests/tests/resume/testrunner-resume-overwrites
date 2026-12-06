@@ -48,6 +48,10 @@ sql "SELECT 'volume=' || VolumeName FROM JobMedia JOIN Media USING (MediaId) WHE
   "${runner_tmp}/volume.out" >/dev/null
 volume=$(sed -n -e 's/^| volume=\([^ ]*\) *|$/\1/p' "${runner_tmp}/volume.out")
 size_before=$(stat -c %s "storage/${volume}")
+# Another job that mounts the volume without writing corrects its size in the
+# catalog to the end of data, the unsafe rest included.
+sql "UPDATE Media SET VolBytes=${size_before} WHERE VolumeName='${volume}'" \
+  "${runner_tmp}/volbytes-update.out" >/dev/null
 
 resume_job "${jobid}" "${resume_log}"
 check_resumed_job "${jobid}" "${resume_log}"
@@ -63,6 +67,8 @@ if [[ ${offset} -ge ${size_before} ]]; then
   echo "Nothing was overwritten: resumed at ${offset} of ${size_before} bytes" >&2
   estat=1
 fi
+expect_not_grep "Ignoring Volume" "${resume_log}" \
+  "The catalog kept the size of the volume from before it was cut off."
 check_volume_size "${volume}"
 
 restore_current "${restore_log}" "${restore_directory}"
