@@ -53,6 +53,8 @@ Resuming interrupted backups
 
 A full backup that was canceled, failed or left incomplete can be continued with the :ref:`resume <bcommandResume>` command.
 The job keeps its JobId, its volume session and its start time.
+So the next incremental backup takes everything that changed since the interrupted run started, also in files that run saved already.
+The run time in the job report includes the pause.
 The director keeps what is safe of the interrupted run: on tape the data a file mark follows, on disk everything written.
 The rest is dropped from the catalog and saved again.
 If the interrupted run was the last to write to its volume, the job continues there and overwrites the unsafe rest, so no space is wasted; otherwise it appends.

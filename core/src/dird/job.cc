@@ -430,7 +430,9 @@ static void* job_thread(void* arg)
   jcr->setJobStatusWithPriorityCheck(
       JS_Running);              /* this will be set only if no error */
   jcr->start_time = time(NULL); /* set the real start time */
-  jcr->dir_impl->jr.StartTime = jcr->start_time;
+  /* A resumed job keeps the start time of its interrupted run in the catalog,
+   * the next incremental backup takes everything changed since from there. */
+  if (!jcr->rerunning) { jcr->dir_impl->jr.StartTime = jcr->start_time; }
 
   // Let the statistics subsystem know a new Job was started.
   stats_job_started();
@@ -475,7 +477,7 @@ static void* job_thread(void* arg)
    * Without this, they will be backed up in this job and in the next job run
    * because in that case, their date is after the start of this run. */
   jcr->start_time = time(NULL);
-  jcr->dir_impl->jr.StartTime = jcr->start_time;
+  if (!jcr->rerunning) { jcr->dir_impl->jr.StartTime = jcr->start_time; }
   if (DbLocker _{jcr->db};
       !jcr->db->UpdateJobStartRecord(jcr, &jcr->dir_impl->jr)) {
     Jmsg(jcr, M_FATAL, 0, "%s", jcr->db->strerror());

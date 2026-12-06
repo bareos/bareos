@@ -58,8 +58,25 @@ for f in "${data}"/*; do echo "changed during the pause" >>"${f}"; done
 rm "${data:?}/${first:?}"
 echo "new during the pause" >"${data}/new-file"
 
+# job_start_time <file>: the start time of the job in the catalog
+job_start_time()
+{
+  sql "SELECT 'start=' || StartTime FROM Job WHERE JobId=${jobid}" \
+    "$1" >/dev/null
+  sed -n -e 's/^| \(start=.*[0-9]\) *|$/\1/p' "$1"
+}
+start_before=$(job_start_time "${runner_tmp}/start-before.out")
+
 resume_job "${jobid}" "${resume_log}"
 check_resumed_job "${jobid}" "${resume_log}"
+
+# The job keeps its start time, so that an incremental backup without
+# accurate mode also picks up what changed during the pause.
+start_after=$(job_start_time "${runner_tmp}/start-after.out")
+if [[ -z ${start_before} || ${start_after} != "${start_before}" ]]; then
+  echo "Start time changed from \"${start_before}\" to \"${start_after}\"" >&2
+  estat=1
+fi
 
 restore_current "${restore_log}" "${restore_directory}"
 restored="${restore_directory}${data}"
