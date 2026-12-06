@@ -39,6 +39,8 @@
 #include "include/jcr.h"
 #include "lib/bsock.h"
 
+#include <optional>
+
 namespace storagedaemon {
 
 static pthread_mutex_t mount_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -664,10 +666,21 @@ bool DeviceControlRecord::PositionForResume()
   bool unpublished = false;
   bool asked = false;
   bool other_data = true;
+  const boffset_t pos = (static_cast<boffset_t>(rfile) << 32) | rblock;
+  std::optional<boffset_t> end;
   with_volume_lock([&] {
     if (dev->num_writers > 0) {
       in_use = true;
       return;
+    }
+    /* Without writers, seeking cannot move anybody's write position. */
+    if (dev->GetSeekMode() == SeekMode::BYTES) {
+      end = dev->d_lseek(this, 0, SEEK_END);
+      if (*end < 0) {
+        end.reset(); /* unknown, positioning will tell */
+      } else if (*end < pos) {
+        return;
+      }
     }
     if (OtherSessionHasUnpublishedWrites(dev->VolCatInfo.VolMediaId,
                                          jcr->VolSessionId,
@@ -682,6 +695,18 @@ bool DeviceControlRecord::PositionForResume()
          "Volume \"%s\" is in use by another job, cannot resume behind "
          "the safe data.\n",
          VolumeName);
+    return false;
+  }
+  /* A file volume that ends before the position lost data the catalog knows
+   * of and the job keeps. Neither cutting it off nor appending would bring
+   * that data back, so the job fails. */
+  if (end && *end < pos) {
+    char ed1[50];
+    Jmsg(jcr, M_FATAL, 0,
+         "Volume \"%s\" ends at %s, before the position %u:%u to resume "
+         "at. Data of the interrupted run is lost, the job cannot be "
+         "resumed. Run a new full backup.\n",
+         VolumeName, edit_uint64(*end, ed1), rfile, rblock);
     return false;
   }
   if (unpublished) {
@@ -705,23 +730,6 @@ bool DeviceControlRecord::PositionForResume()
          VolumeName, rfile, rblock);
     return false;
   }
-  /* A file volume that ends before the position lost data the catalog knows
-   * of and the job keeps. Neither cutting it off nor appending would bring
-   * that data back, so the job fails. */
-  if (dev->GetSeekMode() == SeekMode::BYTES) {
-    const boffset_t pos = (static_cast<boffset_t>(rfile) << 32) | rblock;
-    const boffset_t end = dev->d_lseek(this, 0, SEEK_END);
-    if (end < pos) {
-      char ed1[50];
-      Jmsg(jcr, M_FATAL, 0,
-           "Volume \"%s\" ends at %s, before the position %u:%u to resume "
-           "at. Data of the interrupted run is lost, the job cannot be "
-           "resumed. Run a new full backup.\n",
-           VolumeName, edit_uint64(end, ed1), rfile, rblock);
-      return false;
-    }
-  }
-
   if (!dev->Reposition(this, rfile, rblock)) {
     Jmsg(jcr, M_WARNING, 0,
          "Cannot position volume \"%s\" to %u:%u for resume: ERR=%s\n",
@@ -760,7 +768,6 @@ bool DeviceControlRecord::PositionForResume()
     return false;
   }
   if (dev->GetSeekMode() == SeekMode::BYTES) {
-    boffset_t pos = (static_cast<boffset_t>(rfile) << 32) | rblock;
     if (!dev->TruncateAt(this, pos)) {
       Jmsg(jcr, M_INFO, 0,
            "Device %s cannot cut off volume \"%s\", appending at its "

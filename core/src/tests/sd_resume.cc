@@ -221,6 +221,42 @@ TEST_F(ResumePosition, FailsWhenTheVolumeEndsBeforeThePosition)
   EXPECT_TRUE(jcr->IsJobCanceled());
 }
 
+TEST_F(ResumePosition, FailsOnAShortVolumeWithoutAskingTheDirector)
+{
+  std::vector<char> content(100, 'x');
+  Open(content, 200);
+  dcr->director_answers = false;
+
+  EXPECT_FALSE(dcr->PositionForResume());
+  EXPECT_FALSE(dcr->asked);
+  EXPECT_TRUE(jcr->IsJobCanceled());
+}
+
+TEST_F(ResumePosition, FailsOnAShortVolumeWithUnpublishedWrites)
+{
+  std::vector<char> content(100, 'x');
+  Open(content, 200);
+  dev->VolCatInfo.VolMediaId = kMediaId + 300;
+  jcr->sd_impl->resume_media_id = kMediaId + 300;
+  NoteUnpublishedWrites(kMediaId + 300, jcr->VolSessionId + 1,
+                        jcr->VolSessionTime);
+
+  EXPECT_FALSE(dcr->PositionForResume());
+  EXPECT_TRUE(jcr->IsJobCanceled());
+}
+
+// Another job appends, so the volume is not looked at.
+TEST_F(ResumePosition, LeavesAVolumeAloneThatAnotherJobWrites)
+{
+  std::vector<char> content(100, 'x');
+  Open(content, 200);
+  dev->num_writers = 1;
+
+  EXPECT_FALSE(dcr->PositionForResume());
+  EXPECT_FALSE(jcr->IsJobCanceled());
+  dev->num_writers = 0;
+}
+
 TEST_F(ResumePosition, AppendsWhenNoBlockFollowsThePosition)
 {
   std::vector<char> content(2000, 'x');
