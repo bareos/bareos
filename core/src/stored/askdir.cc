@@ -48,11 +48,40 @@
 #include "lib/bsock.h"
 #include "lib/serial.h"
 #include <cinttypes>
+#include <mutex>
+#include <set>
+#include <tuple>
 
 namespace storagedaemon {
 
 static const int debuglevel = 50;
 static pthread_mutex_t vol_info_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static std::mutex unpublished_mutex;
+// MediaId, VolSessionId, VolSessionTime
+static std::set<std::tuple<int64_t, uint32_t, uint32_t>> unpublished_writes;
+
+void NoteUnpublishedWrites(int64_t media_id,
+                           uint32_t session_id,
+                           uint32_t session_time)
+{
+  std::lock_guard l(unpublished_mutex);
+  unpublished_writes.emplace(media_id, session_id, session_time);
+}
+
+bool OtherSessionHasUnpublishedWrites(int64_t media_id,
+                                      uint32_t session_id,
+                                      uint32_t session_time)
+{
+  std::lock_guard l(unpublished_mutex);
+  for (auto it = unpublished_writes.lower_bound({media_id, 0, 0});
+       it != unpublished_writes.end() && std::get<0>(*it) == media_id; ++it) {
+    if (std::get<1>(*it) != session_id || std::get<2>(*it) != session_time) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /* Requests sent to the Director */
 inline constexpr const char Find_media[]
@@ -443,6 +472,7 @@ bool StorageDaemonDeviceControlRecord::DirCreateJobmediaRecord(bool zero)
     Dmsg0(debuglevel, "create_jobmedia error BnetRecv\n");
     Jmsg(jcr, M_FATAL, 0, T_("Error creating JobMedia record: ERR=%s\n"),
          dir->bstrerror());
+    NoteUnpublishedWrites(VolMediaId, jcr->VolSessionId, jcr->VolSessionTime);
     return false;
   }
   Dmsg1(debuglevel, "<dird %s", dir->msg);
@@ -450,6 +480,7 @@ bool StorageDaemonDeviceControlRecord::DirCreateJobmediaRecord(bool zero)
   if (!bstrcmp(dir->msg, OK_create)) {
     Dmsg1(debuglevel, "Bad response from Dir: %s\n", dir->msg);
     Jmsg(jcr, M_FATAL, 0, T_("Error creating JobMedia record: %s\n"), dir->msg);
+    NoteUnpublishedWrites(VolMediaId, jcr->VolSessionId, jcr->VolSessionTime);
     return false;
   }
 

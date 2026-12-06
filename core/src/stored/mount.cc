@@ -29,6 +29,7 @@
 #include "include/bareos.h" /* pull in global headers */
 #include "stored/stored.h"  /* pull in Storage Daemon headers */
 #include "stored/acquire.h"
+#include "stored/askdir.h"
 #include "stored/autochanger.h"
 #include "stored/device_control_record.h"
 #include "stored/stored_jcr_impl.h"
@@ -656,13 +657,21 @@ bool DeviceControlRecord::PositionForResume()
   /* Another job may have written behind the position since the director
    * checked the catalog. A job releasing the device records its JobMedia and
    * stops counting as writer under the volume lock, so under that lock either
-   * it still counts as writer or the catalog knows what it wrote. */
+   * it still counts as writer, or the catalog knows what it wrote, or its
+   * record did not reach the catalog and the volume is noted for that. */
   bool in_use = false;
+  bool unpublished = false;
   bool asked = false;
   bool other_data = true;
   with_volume_lock([&] {
     if (dev->num_writers > 0) {
       in_use = true;
+      return;
+    }
+    if (OtherSessionHasUnpublishedWrites(dev->VolCatInfo.VolMediaId,
+                                         jcr->VolSessionId,
+                                         jcr->VolSessionTime)) {
+      unpublished = true;
       return;
     }
     asked = DirOtherJobsWroteFrom(rfile, rblock, other_data);
@@ -671,6 +680,13 @@ bool DeviceControlRecord::PositionForResume()
     Jmsg(jcr, M_INFO, 0,
          "Volume \"%s\" is in use by another job, cannot resume behind "
          "the safe data.\n",
+         VolumeName);
+    return false;
+  }
+  if (unpublished) {
+    Jmsg(jcr, M_INFO, 0,
+         "Volume \"%s\" holds data that is missing in the catalog, appending "
+         "at its end instead.\n",
          VolumeName);
     return false;
   }

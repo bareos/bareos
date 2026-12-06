@@ -38,6 +38,7 @@
 #include "lib/parse_conf.h"
 #include "lib/serial.h"
 #include "stored/acquire.h"
+#include "stored/askdir.h"
 #include "stored/block.h"
 #include "stored/butil.h"
 #include "stored/crc32/crc32.h"
@@ -252,24 +253,64 @@ TEST_F(ResumePosition, AppendsWhileAnotherJobWritesToTheVolume)
   dev->num_writers = 0;
 }
 
+// Behind the position follows a block of the job, so only the answer of the
+// director keeps the volume as it is.
 TEST_F(ResumePosition, AppendsWhenAnotherJobWroteBehindThePosition)
 {
   std::vector<char> content(100, 'x');
-  Open(content, 40);
+  auto own = Block(jcr->VolSessionId, jcr->VolSessionTime);
+  content.insert(content.end(), own.begin(), own.end());
+  Open(content, 100);
   dcr->other_jobs_wrote = true;
 
   EXPECT_FALSE(dcr->PositionForResume());
+  EXPECT_TRUE(dcr->asked);
   EXPECT_EQ(VolumeSize(), content.size());
 }
 
 TEST_F(ResumePosition, AppendsWhenTheDirectorCannotTell)
 {
   std::vector<char> content(100, 'x');
-  Open(content, 40);
+  auto own = Block(jcr->VolSessionId, jcr->VolSessionTime);
+  content.insert(content.end(), own.begin(), own.end());
+  Open(content, 100);
   dcr->director_answers = false;
 
   EXPECT_FALSE(dcr->PositionForResume());
+  EXPECT_TRUE(dcr->asked);
   EXPECT_EQ(VolumeSize(), content.size());
+}
+
+TEST_F(ResumePosition, AppendsWhenWritesAreMissingInTheCatalog)
+{
+  std::vector<char> content(100, 'x');
+  auto own = Block(jcr->VolSessionId, jcr->VolSessionTime);
+  content.insert(content.end(), own.begin(), own.end());
+  Open(content, 100);
+  // a volume of its own, the noted volumes are kept for the whole process
+  dev->VolCatInfo.VolMediaId = kMediaId + 100;
+  jcr->sd_impl->resume_media_id = kMediaId + 100;
+  NoteUnpublishedWrites(kMediaId + 100, jcr->VolSessionId + 1,
+                        jcr->VolSessionTime);
+
+  EXPECT_FALSE(dcr->PositionForResume());
+  EXPECT_FALSE(dcr->asked);
+  EXPECT_EQ(VolumeSize(), content.size());
+}
+
+// The interrupted run of the job itself could not record its last writes.
+TEST_F(ResumePosition, CutsOffWhatTheJobCouldNotRecord)
+{
+  std::vector<char> content(100, 'x');
+  auto own = Block(jcr->VolSessionId, jcr->VolSessionTime);
+  content.insert(content.end(), own.begin(), own.end());
+  Open(content, 100);
+  dev->VolCatInfo.VolMediaId = kMediaId + 200;
+  jcr->sd_impl->resume_media_id = kMediaId + 200;
+  NoteUnpublishedWrites(kMediaId + 200, jcr->VolSessionId, jcr->VolSessionTime);
+
+  EXPECT_TRUE(dcr->PositionForResume());
+  EXPECT_EQ(VolumeSize(), 100u);
 }
 
 TEST_F(ResumePosition, RefusesADeviceOfAnotherKind)
