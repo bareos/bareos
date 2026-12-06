@@ -518,6 +518,16 @@ bool DoNativeBackup(JobControlRecord* jcr)
     return false;
   }
 
+  // Older clients cannot skip the files the interrupted run saved already.
+  if (jcr->rerunning && jcr->dir_impl->FDVersion < FD_VERSION_55) {
+    Jmsg(jcr, M_FATAL, 0,
+         T_("Client \"%s\" cannot resume a backup, please upgrade it.\n"),
+         jcr->dir_impl->res.client->resource_name_);
+    CloseFdConnection(jcr);
+    TerminateBackupWithError(jcr);
+    return false;
+  }
+
   jcr->setJobStatusWithPriorityCheck(JS_Running);
 
   if (!SendLevelCommand(jcr)) {

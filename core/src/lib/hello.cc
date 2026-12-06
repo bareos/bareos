@@ -92,7 +92,7 @@ std::string hello_formatter<Type::Client, Type::Director>::format(
 {
   auto& version = kBareosVersion;
   return fmt::format(
-      "Hello Client {} FdProtocolVersion=54 calling Version=\"{}.{}.{}\"\n",
+      "Hello Client {} FdProtocolVersion=55 calling Version=\"{}.{}.{}\"\n",
       bashed_printer{name}, version.Major, version.Minor, version.Patch);
 }
 
