@@ -321,6 +321,45 @@ TEST_F(CatalogTest, GetResumeJobMediaSeesOtherJobsInTheEndFile)
   EXPECT_TRUE(records[1].OthersWroteIntoEndFile);
 }
 
+TEST_F(CatalogTest, GetResumeJobMediaIgnoresALateRecordOfAnEarlierFile)
+{
+  AddJob(db, 113);
+  AddJob(db, 114);
+  AddMedia(db, 113, "Append", 6);
+  AddJobMedia(db, 113, 113, 1, 5, 3, 4, 0, 30, 1);
+  // written in front of the job's end file, but recorded afterwards
+  AddJobMedia(db, 114, 113, 1, 3, 2, 3, 0, 20, 2);
+
+  std::vector<ResumeJobMediaRecord> records;
+  ASSERT_TRUE(db->GetResumeJobMedia(jcr, 113, records));
+
+  ASSERT_EQ(records.size(), 1u);
+  EXPECT_FALSE(records[0].OthersWroteIntoEndFile);
+}
+
+TEST_F(CatalogTest, GetResumeJobMediaLocatesPlaceholdersByTheirJob)
+{
+  AddJob(db, 115);
+  AddJob(db, 116);
+  AddJob(db, 117);
+  AddMedia(db, 115, "Append", 6);
+  AddJobMedia(db, 115, 115, 1, 5, 0, 3, 0, 30, 1);
+  // started behind the job's end file
+  AddJobMedia(db, 116, 115, 0, 0, 0, 0, 0, 0, 2);
+  AddJobMedia(db, 116, 115, 1, 2, 4, 5, 0, 10, 3);
+
+  std::vector<ResumeJobMediaRecord> records;
+  ASSERT_TRUE(db->GetResumeJobMedia(jcr, 115, records));
+  ASSERT_EQ(records.size(), 1u);
+  EXPECT_FALSE(records[0].OthersWroteIntoEndFile);
+
+  // nothing but a placeholder, the job may have written anywhere
+  AddJobMedia(db, 117, 115, 0, 0, 0, 0, 0, 0, 4);
+  ASSERT_TRUE(db->GetResumeJobMedia(jcr, 115, records));
+  ASSERT_EQ(records.size(), 1u);
+  EXPECT_TRUE(records[0].OthersWroteIntoEndFile);
+}
+
 TEST_F(CatalogTest, GetResumeJobMediaOfJobWithoutRecordsIsEmpty)
 {
   std::vector<ResumeJobMediaRecord> records(1);

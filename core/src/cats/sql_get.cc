@@ -474,6 +474,11 @@ int BareosDb::GetJobVolumeParameters(JobControlRecord* jcr,
  * were written, together with the status of their volumes. Placeholder records
  * (FirstIndex and LastIndex 0) are left out.
  *
+ * Each record also tells whether another job wrote into its end file
+ * afterwards: a later record of another job covers that file, or another job
+ * started writing to the volume afterwards and has no other record on it, so
+ * its placeholder is all that tells where it wrote.
+ *
  * Returns: false on failure
  *          true  on success
  */
@@ -493,7 +498,11 @@ bool BareosDb::GetResumeJobMedia(JobControlRecord* jcr,
        "VolumeName,VolStatus,VolFiles,"
        "EXISTS (SELECT 1 FROM JobMedia o WHERE o.MediaId=JobMedia.MediaId"
        " AND o.JobId<>JobMedia.JobId AND o.JobMediaId>JobMedia.JobMediaId"
-       " AND o.StartFile<=JobMedia.EndFile)"
+       " AND (NOT (o.FirstIndex=0 AND o.LastIndex=0)"
+       " AND o.StartFile<=JobMedia.EndFile AND o.EndFile>=JobMedia.EndFile"
+       " OR o.FirstIndex=0 AND o.LastIndex=0"
+       " AND NOT EXISTS (SELECT 1 FROM JobMedia p WHERE p.JobId=o.JobId"
+       " AND p.MediaId=o.MediaId AND NOT (p.FirstIndex=0 AND p.LastIndex=0))))"
        " FROM JobMedia JOIN Media ON JobMedia.MediaId=Media.MediaId"
        " WHERE JobMedia.JobId=%s AND NOT (FirstIndex=0 AND LastIndex=0)"
        " ORDER BY JobMediaId",
