@@ -386,6 +386,10 @@ bool ResumeCmd(UaContext* ua, const char*)
     ua->ErrorMsg(T_("JobId %u not found: %s"), jr.JobId, ua->db->strerror());
     return false;
   }
+  if (!ua->AclAccessOk(Job_ACL, jr.Name, true)) {
+    ua->ErrorMsg(T_("No authorization for job \"%s\".\n"), jr.Name);
+    return false;
+  }
   std::string reason = WhyJobCannotBeResumed(jr);
   if (!reason.empty()) {
     ua->ErrorMsg(T_("Cannot resume JobId %u: %s.\n"), jr.JobId, reason.c_str());
@@ -413,6 +417,17 @@ bool ResumeCmd(UaContext* ua, const char*)
                    ua->db->strerror());
       return false;
     }
+  }
+  /* The job must resume with what it ran with. Without access to it, the run
+   * command would ask for something else, which the job then refuses. */
+  if (!ua->AclAccessOk(Client_ACL, cr.Name, true)
+      || !ua->AclAccessOk(FileSet_ACL, fs.FileSet, true)
+      || !ua->AclAccessOk(Pool_ACL, pr.Name, true)) {
+    ua->ErrorMsg(
+        T_("Cannot resume JobId %u: no authorization for its client, fileset "
+           "or pool.\n"),
+        jr.JobId);
+    return false;
   }
 
   Mmsg(cmdline,

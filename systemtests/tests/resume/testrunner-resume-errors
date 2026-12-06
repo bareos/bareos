@@ -89,7 +89,17 @@ expect_grep "Cannot resume JobId ${jobid}: the FileSet changed since it ran" \
   "${refused_log}" "Changed fileset was not refused."
 expect_job_status "${jobid}" A E f
 
-# The refused attempt did not spoil the job.
+# Not by a console that may not use the pool of the job.
+echo "resume jobid=${jobid} yes" \
+  | "${BAREOS_BCONSOLE_BINARY}" -c etc/bareos/bconsole-resume-restricted.conf \
+    >"${runner_tmp}/restricted.out"
+expect_grep "Cannot resume JobId ${jobid}: no authorization for its client, fileset or pool" \
+  "${runner_tmp}/restricted.out" "Resume without access to the pool was not refused."
+expect_not_grep "Job queued" "${runner_tmp}/restricted.out" \
+  "Resume without access to the pool was started."
+expect_job_status "${jobid}" A E f
+
+# The refused attempts did not spoil the job.
 resume_job "${jobid}" "${resume_log}"
 check_resumed_job "${jobid}" "${resume_log}"
 restore_current "${restore_log}" "${restore_directory}"

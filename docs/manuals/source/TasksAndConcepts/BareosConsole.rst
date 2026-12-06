@@ -1337,14 +1337,13 @@ resume
       resume jobid=<jobid> [yes]
 
    Only full backups with the status canceled (A), error (E), fatal error (f) or incomplete (I)
-   can be resumed, and only with the job, client and fileset they ran with. Files the interrupted
+   can be resumed, and only with the job, client, fileset and pool they ran with. Files the interrupted
    run saved are skipped without looking at them again, also if they changed in the meantime; the
    next incremental backup picks up such changes. A resumed job that is interrupted again can be
    resumed again.
 
-   A console restricted by :config:option:`dir/console/CommandACL` needs ``resume`` in it. The job
-   then starts like a :bcommand:`run` of it, so the Job, Client, FileSet and Pool ACLs of the
-   console apply as well.
+   A console restricted by :config:option:`dir/console/CommandACL` needs ``resume`` in it, and its
+   Job, Client, FileSet and Pool ACLs must allow those of the interrupted job.
 
    For more details, see :ref:`resume-chapter`.
 

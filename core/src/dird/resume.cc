@@ -206,6 +206,19 @@ bool SetupResumedJob(JobControlRecord* jcr)
          jr.JobId);
     return false;
   }
+  PoolDbRecord pr;
+  pr.PoolId = jr.PoolId;
+  if (DbLocker _{jcr->db}; !jcr->db->GetPoolRecord(jcr, &pr)) {
+    Jmsg(jcr, M_FATAL, 0, T_("Cannot resume JobId %u: %s"), jr.JobId,
+         jcr->db->strerror());
+    return false;
+  }
+  if (!bstrcmp(pr.Name, jcr->dir_impl->res.pool->resource_name_)) {
+    Jmsg(jcr, M_FATAL, 0,
+         T_("Cannot resume JobId %u: it was run in pool \"%s\", not \"%s\".\n"),
+         jr.JobId, pr.Name, jcr->dir_impl->res.pool->resource_name_);
+    return false;
+  }
   if (!jcr->is_JobLevel(L_FULL)) {
     Jmsg(jcr, M_FATAL, 0,
          T_("Cannot resume JobId %u at level %s, only at level Full.\n"),
