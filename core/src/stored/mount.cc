@@ -704,6 +704,21 @@ bool DeviceControlRecord::PositionForResume()
          VolumeName, rfile, rblock);
     return false;
   }
+  /* A file volume that ends before the position lost data the catalog knows
+   * of. Cutting it there would extend it, the end of data check flags it. */
+  if (dev->GetSeekMode() == SeekMode::BYTES) {
+    const boffset_t pos = (static_cast<boffset_t>(rfile) << 32) | rblock;
+    const boffset_t end = dev->d_lseek(this, 0, SEEK_END);
+    if (end < pos) {
+      char ed1[50];
+      Jmsg(jcr, M_WARNING, 0,
+           "Volume \"%s\" ends at %s, before the position %u:%u to resume "
+           "at.\n",
+           VolumeName, edit_uint64(end, ed1), rfile, rblock);
+      return false;
+    }
+  }
+
   if (!dev->Reposition(this, rfile, rblock)) {
     Jmsg(jcr, M_WARNING, 0,
          "Cannot position volume \"%s\" to %u:%u for resume: ERR=%s\n",

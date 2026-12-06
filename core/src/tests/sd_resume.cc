@@ -210,6 +210,16 @@ TEST_F(ResumePosition, AppendsWhenAnotherSessionWroteBehindThePosition)
   EXPECT_EQ(VolumeSize(), content.size());
 }
 
+// The catalog knows of data the volume does not hold anymore.
+TEST_F(ResumePosition, AppendsWhenTheVolumeEndsBeforeThePosition)
+{
+  std::vector<char> content(100, 'x');
+  Open(content, 200);
+
+  EXPECT_FALSE(dcr->PositionForResume());
+  EXPECT_EQ(VolumeSize(), content.size());
+}
+
 TEST_F(ResumePosition, AppendsWhenNoBlockFollowsThePosition)
 {
   std::vector<char> content(2000, 'x');
