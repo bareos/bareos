@@ -360,8 +360,8 @@ bool PrepareResumedJob(JobControlRecord* jcr)
 
   if (positioned) {
     Jmsg(jcr, M_INFO, 0,
-         T_("Keeping %u files of JobId %u, continuing on Volume \"%s\" "
-            "where the interrupted run left it.\n"),
+         T_("Keeping %u files of JobId %u, trying to continue on Volume "
+            "\"%s\" where the interrupted run left it.\n"),
          kept_files, jcr->JobId, rp.volume_name.c_str());
   } else {
     Jmsg(jcr, M_INFO, 0,

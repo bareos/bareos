@@ -14,6 +14,16 @@ mkdir -p "${runner_tmp}"
 slowjob="slow-backup-bareos-fd"
 data="${runner_tmp}/data"
 
+# file_size <file>: size in bytes
+file_size()
+{
+  if [ "$(uname)" = FreeBSD ]; then
+    stat -f %z "$@"
+  else
+    stat -c %s "$@"
+  fi
+}
+
 # Copy the test data and let the fileset back up the copy.
 setup_runner_data()
 {
@@ -204,7 +214,7 @@ check_volume_size()
 {
   local volume="$1"
   local physical
-  physical=$(stat -c %s "storage/${volume}")
+  physical=$(file_size "storage/${volume}")
   sql "SELECT 'volbytes=' || VolBytes FROM Media WHERE VolumeName='${volume}'" \
     "${runner_tmp}/volbytes.out"
   expect_grep "^| volbytes=${physical} " "${runner_tmp}/volbytes.out" \

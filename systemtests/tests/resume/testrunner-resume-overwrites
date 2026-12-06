@@ -47,7 +47,7 @@ expect_uncheckpointed_writes
 sql "SELECT 'volume=' || VolumeName FROM JobMedia JOIN Media USING (MediaId) WHERE JobId=${jobid} ORDER BY JobMediaId DESC LIMIT 1" \
   "${runner_tmp}/volume.out" >/dev/null
 volume=$(sed -n -e 's/^| volume=\([^ ]*\) *|$/\1/p' "${runner_tmp}/volume.out")
-size_before=$(stat -c %s "storage/${volume}")
+size_before=$(file_size "storage/${volume}")
 # Another job that mounts the volume without writing corrects its size in the
 # catalog to the end of data, the unsafe rest included.
 sql "UPDATE Media SET VolBytes=${size_before} WHERE VolumeName='${volume}'" \
