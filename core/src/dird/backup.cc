@@ -309,10 +309,16 @@ bool SendAccurateCurrentFiles(JobControlRecord* jcr)
   timer accurate_timer;
 
   // To be able to allocate the right size for htable
-  Mmsg(buf, "SELECT sum(JobFiles) FROM Job WHERE JobId IN (%s)",
-       jobids.GetAsString().c_str());
-  jcr->db->SqlQuery(buf.c_str(), DbListHandler, &nb);
-  auto count_as_str = nb.GetAsString();
+  std::string count_as_str;
+  if (jcr->rerunning) {
+    // The job record still counts the files the interrupted part dropped.
+    count_as_str = std::to_string(jcr->dir_impl->resume_kept_files);
+  } else {
+    Mmsg(buf, "SELECT sum(JobFiles) FROM Job WHERE JobId IN (%s)",
+         jobids.GetAsString().c_str());
+    jcr->db->SqlQuery(buf.c_str(), DbListHandler, &nb);
+    count_as_str = nb.GetAsString();
+  }
   Dmsg2(200, "jobids=%s nb=%s\n", jobids.GetAsString().c_str(),
         count_as_str.c_str());
   if (jcr->JobId) { /* display the message only for real jobs */

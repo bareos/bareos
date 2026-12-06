@@ -354,6 +354,7 @@ bool PrepareResumedJob(JobControlRecord* jcr)
   /* New files are numbered behind every index the interrupted job may have
    * used, also behind those that are dropped but may still be on the volume. */
   jcr->JobFiles = std::max(highest_index, rp.first_dropped_file_index) + 1;
+  jcr->dir_impl->resume_kept_files = kept_files;
   jcr->dir_impl->resume_media_id = positioned ? rp.media_id : 0;
 
   if (positioned) {

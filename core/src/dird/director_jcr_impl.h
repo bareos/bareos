@@ -175,6 +175,7 @@ struct DirectorJcrImpl {
   JobTrigger job_trigger{JobTrigger::kUndefined};
   JobId_t resume_jobid{};               /**< Interrupted job to resume under its JobId */
   uint64_t resume_prior_job_bytes{};    /**< Bytes of the interrupted job */
+  uint32_t resume_kept_files{};         /**< Files kept from the interrupted job */
   DBId_t resume_fileset_id{};           /**< FileSetId of the interrupted job */
   DBId_t resume_media_id{};             /**< Volume to continue writing on, 0: any */
 };
