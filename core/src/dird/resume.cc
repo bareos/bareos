@@ -356,6 +356,7 @@ bool PrepareResumedJob(JobControlRecord* jcr)
   jcr->JobFiles = std::max(highest_index, rp.first_dropped_file_index) + 1;
   jcr->dir_impl->resume_kept_files = kept_files;
   jcr->dir_impl->resume_media_id = positioned ? rp.media_id : 0;
+  jcr->dir_impl->resume_volume_may_shrink = positioned;
 
   if (positioned) {
     Jmsg(jcr, M_INFO, 0,
