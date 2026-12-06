@@ -156,27 +156,19 @@ bool BareosDb::TrimJobForResume(JobControlRecord* jcr,
 
   DbLocker _{this};
   edit_int64(JobId, ed1);
+  edit_int64(LastKeptJobMediaId, ed2);
 
-  Mmsg(cmd, "DELETE FROM JobMedia WHERE JobId=%s AND JobMediaId>%s", ed1,
-       edit_int64(LastKeptJobMediaId, ed2));
-  if (DeleteDb(jcr, cmd) < 0) { return false; }
-
-  Mmsg(cmd, "DELETE FROM File WHERE JobId=%s AND FileIndex>=%u", ed1,
-       FirstDroppedFileIndex);
-  if (DeleteDb(jcr, cmd) < 0) { return false; }
-
-  Mmsg(cmd, "DELETE FROM RestoreObject WHERE JobId=%s AND FileIndex>=%u", ed1,
-       FirstDroppedFileIndex);
-  if (DeleteDb(jcr, cmd) < 0) { return false; }
-
-  // The bvfs cache of the job no longer matches its files.
-  Mmsg(cmd, "DELETE FROM PathVisibility WHERE JobId=%s", ed1);
-  if (DeleteDb(jcr, cmd) < 0) { return false; }
-
-  Mmsg(cmd, "UPDATE Job SET HasCache=0 WHERE JobId=%s", ed1);
-  if (UpdateDb(jcr, cmd) < 0) { return false; }
-
-  return true;
+  /* One statement, so that the catalog never holds a half trimmed job. The
+   * bvfs cache of the job no longer matches its files, it goes too. */
+  Mmsg(cmd,
+       "WITH jm AS (DELETE FROM JobMedia WHERE JobId=%s AND JobMediaId>%s),"
+       " f AS (DELETE FROM File WHERE JobId=%s AND FileIndex>=%u),"
+       " ro AS (DELETE FROM RestoreObject WHERE JobId=%s AND FileIndex>=%u),"
+       " pv AS (DELETE FROM PathVisibility WHERE JobId=%s)"
+       " UPDATE Job SET HasCache=0 WHERE JobId=%s",
+       ed1, ed2, ed1, FirstDroppedFileIndex, ed1, FirstDroppedFileIndex, ed1,
+       ed1);
+  return UpdateDb(jcr, cmd) >= 0;
 }
 
 /**
