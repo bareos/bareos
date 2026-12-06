@@ -31,7 +31,7 @@ setup_runner_data
 start_slow_backup "${backup_log}" pool=ResumeFull
 wait_for_message 'Despooled data is closed by a file mark, doing checkpoint'
 # cancel while the second pass spools
-sleep 3
+wait_for_message 'Spooling data again'
 cancel_job "${jobid}" "${backup_log}"
 despoolings=$(count_messages 'Despooled data is closed by a file mark')
 if [[ ${despoolings} -ne 1 ]]; then

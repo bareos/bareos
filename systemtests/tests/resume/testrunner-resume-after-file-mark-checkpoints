@@ -49,8 +49,19 @@ until [[ $(tail -n +"$((trace_mark + 1))" "${trace}" 2>/dev/null \
   sleep 1
   ((++waited))
 done
-# let the director store the files of the last checkpoint
-sleep 2
+# let the director store the files of the checkpoints
+waited=0
+until sql "SELECT 'saved=' || count(*) FROM File WHERE JobId=${jobid}" \
+  "${runner_tmp}/saved.out" >/dev/null \
+  && grep -q '^| saved=[1-9]' "${runner_tmp}/saved.out"; do
+  if [[ ${waited} -ge 60 ]]; then
+    echo "The catalog knows no file of the checkpoints" >&2
+    estat=1
+    break
+  fi
+  sleep 1
+  ((++waited))
+done
 
 kill_daemon "${BAREOS_DIRECTOR_BINARY}"
 "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-dir start
