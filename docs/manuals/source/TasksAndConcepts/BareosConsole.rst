@@ -1342,6 +1342,10 @@ resume
    next incremental backup picks up such changes. A resumed job that is interrupted again can be
    resumed again.
 
+   A console restricted by :config:option:`dir/console/CommandACL` needs ``resume`` in it. The job
+   then starts like a :bcommand:`run` of it, so the Job, Client, FileSet and Pool ACLs of the
+   console apply as well.
+
    For more details, see :ref:`resume-chapter`.
 
 run
