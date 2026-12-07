@@ -173,6 +173,12 @@ if(BAREOS_SETUP_STATIC)
         "BAREOS_SETUP_STATIC requires static .a archives for OpenSSL and Jansson"
     )
   endif()
+  # Override the WebSocket library's transitive Crypto dependency only for this
+  # executable; other consumers must retain their normal OpenSSL target.
+  set_property(
+    TARGET bareos-setup PROPERTY BAREOS_WEBSOCKET_CRYPTO_LIBRARY
+                                 "${BAREOS_SETUP_STATIC_CRYPTO_LIBRARY}"
+  )
   target_link_options(bareos-setup PRIVATE -static -no-pie)
   set_target_properties(bareos-setup PROPERTIES POSITION_INDEPENDENT_CODE OFF)
 

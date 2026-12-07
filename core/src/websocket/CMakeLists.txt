@@ -25,10 +25,13 @@ target_include_directories(
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
   PRIVATE "${OPENSSL_INCLUDE_DIR}"
 )
+# Allow a static consumer to select an archive without affecting other WebSocket
+# consumers in the same build.
 target_link_libraries(
   bareos-websocket
   PUBLIC Bareos::HttpProtocol
-  PRIVATE OpenSSL::Crypto
+  PRIVATE
+    "$<IF:$<BOOL:$<TARGET_PROPERTY:BAREOS_WEBSOCKET_CRYPTO_LIBRARY>>,$<TARGET_PROPERTY:BAREOS_WEBSOCKET_CRYPTO_LIBRARY>,OpenSSL::Crypto>"
 )
 
 if(BUILD_TESTING AND GTest_FOUND)
