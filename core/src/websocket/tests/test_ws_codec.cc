@@ -28,6 +28,7 @@
 
 #include <array>
 #include <chrono>
+#include <future>
 #include <iterator>
 #include <stdexcept>
 #include <string>
@@ -250,12 +251,13 @@ TEST(WsCodec, WriteTimeoutDoesNotLimitIdleReads)
   auto codec = WsCodec::FromUpgradedConnection(sockets.local());
   codec.SetWriteTimeout(std::chrono::milliseconds(30));
   const auto frame = BuildMaskedFrame(0x1u, "delayed");
-  std::jthread peer([&] {
+  auto peer = std::async(std::launch::async, [&] {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     WriteAll(sockets.peer(), frame.data(), frame.size());
     shutdown(sockets.peer(), SHUT_WR);
   });
   EXPECT_EQ(codec.RecvMessage(), "delayed");
+  peer.get();
 }
 
 TEST(WsCodec, WriteDeadlineBoundsBlockingSocketSend)
@@ -275,7 +277,7 @@ TEST(WsCodec, WriteDeadlineBoundsBlockingSocketSend)
     if (override_write_timeout) {
       codec.SetWriteTimeout(std::chrono::milliseconds(50));
     }
-    std::jthread watchdog([&] {
+    auto watchdog = std::async(std::launch::async, [&] {
       std::this_thread::sleep_for(std::chrono::milliseconds(500));
       shutdown(sockets.peer(), SHUT_RDWR);
     });
@@ -285,6 +287,7 @@ TEST(WsCodec, WriteDeadlineBoundsBlockingSocketSend)
     } catch (const std::runtime_error& error) {
       EXPECT_NE(std::string(error.what()).find("timeout"), std::string::npos);
     }
+    watchdog.get();
   }
 }
 
