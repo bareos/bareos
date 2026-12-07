@@ -129,23 +129,6 @@ TEST(BareosSetupStepsShared, BuildsPackageListWithoutPostgresServer)
                 "bareos-webui-new", "bareos-webui-proxy", "policycoreutils"}));
 }
 
-TEST(BareosSetupStepsShared, BuildsPackageListWithoutTapeStorage)
-{
-  EXPECT_EQ(BuildPackageListWithoutTapeStorage(PackageManager::Zypper),
-            (std::vector<std::string>{
-                "bareos-filedaemon", "bareos-director", "bareos-storage",
-                "bareos-storage-dedupable", "bareos-database-tools",
-                "bareos-tools", "bareos-bconsole", "bareos-webui-new",
-                "bareos-webui-proxy", "policycoreutils", "postgresql-server"}));
-  EXPECT_EQ(
-      BuildPackageListWithoutTapeStorage(PackageManager::Dnf),
-      (std::vector<std::string>{
-          "bareos-filedaemon", "bareos-director", "bareos-storage",
-          "bareos-storage-dedupable", "bareos-database-tools", "bareos-tools",
-          "bareos-bconsole", "bareos-webui-new", "bareos-webui-proxy",
-          "policycoreutils", "mod_ssl", "postgresql-server"}));
-}
-
 TEST(BareosSetupStepsShared, BuildsCatalogInitScriptsOnlyWhenNeeded)
 {
   EXPECT_TRUE(BuildCatalogInitScripts(PackageManager::Apt).empty());
@@ -478,11 +461,6 @@ TEST(BareosSetupTape, SkipsPreparationWithoutTapeOrRepositoryConsent)
     os.pkg_mgr = manager;
     options = {false, false};
     EXPECT_EQ(PrepareTapeSupport(context, os, options, output), 0);
-    const auto packages = BuildPackageListWithoutTapeStorage(manager);
-    EXPECT_EQ(
-        std::count(packages.begin(), packages.end(), "bareos-storage-tape"), 0);
-    EXPECT_EQ(std::count(packages.begin(), packages.end(), "bareos-storage"),
-              1);
   }
   EXPECT_TRUE(tools.LoggedCommands().empty());
 }

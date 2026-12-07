@@ -90,10 +90,6 @@ std::string RewriteSetupRepositoryScript(const std::string& script,
 /** Build the fixed package list used by the setup wizard. */
 std::vector<std::string> BuildDefaultPackageList(PackageManager pkg_mgr);
 
-/** Build the package list without tape support packages. */
-std::vector<std::string> BuildPackageListWithoutTapeStorage(
-    PackageManager pkg_mgr);
-
 /** Build the Bareos package list without the local PostgreSQL server package.
  */
 std::vector<std::string> BuildPackageListWithoutPostgresServer(

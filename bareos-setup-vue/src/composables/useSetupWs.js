@@ -85,8 +85,5 @@ export function useSetupWs() {
     const sendNow = () => current.send(JSON.stringify(payload))
     current.readyState === WebSocket.OPEN ? sendNow() : current.addEventListener('open', sendNow, { once: true })
   }
-  function clearMessages() {
-    messages.value = []
-  }
-  return { connected, connectionError, messages, clearMessages, send }
+  return { connected, connectionError, messages, send }
 }

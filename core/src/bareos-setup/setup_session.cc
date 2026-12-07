@@ -45,13 +45,9 @@ namespace {
 struct SetupProgress {
   std::mutex mutex;
   std::set<std::string> completed;
-  std::string failed_step;
   bool finished = false;
   std::string admin_password;
   bool admin_config_created = false;
-  // Repository OS path resolved by the repository step; may be a manual
-  // choice on distributions the wizard does not recognise.
-  std::string repo_os_path;
   std::optional<TapeSupportOptions> tape;
 };
 
@@ -419,10 +415,6 @@ int InstallRepository(WsCodec& ws,
   const int result = Run(Bash({script.string()}), ws, context, secrets);
   context.setup.Remove(script);
   if (result != 0) return result;
-  {
-    std::lock_guard lock(Progress().mutex);
-    Progress().repo_os_path = repo_os_path;
-  }
   const auto update_cmd = BuildPackageCacheUpdateCmd(os.pkg_mgr);
   if (update_cmd) {
     Output(ws, "Refreshing package metadata.");
@@ -766,7 +758,6 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
     std::lock_guard lock(Progress().mutex);
     if (!context.setup.dry_run()) {
       Progress().completed.clear();
-      Progress().failed_step.clear();
       Progress().finished = false;
       Progress().admin_password.clear();
       Progress().admin_config_created = false;
@@ -823,9 +814,6 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
     Progress().completed.insert(step);
     if (step == "packages") Progress().tape = TapeOptions(message);
     if (step == "smoke_test") Progress().finished = true;
-  } else if (result != 0 && !context.setup.dry_run()) {
-    std::lock_guard lock(Progress().mutex);
-    Progress().failed_step = step;
   }
   Send(ws, json_pack("{s:s,s:s,s:i}", "type", "done", "step", step.c_str(),
                      "exit_code", result));

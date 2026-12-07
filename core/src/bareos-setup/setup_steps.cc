@@ -198,16 +198,6 @@ std::vector<std::string> BuildDefaultPackageList(PackageManager pkg_mgr)
   return packages;
 }
 
-std::vector<std::string> BuildPackageListWithoutTapeStorage(
-    PackageManager pkg_mgr)
-{
-  auto packages = BuildDefaultPackageList(pkg_mgr);
-  packages.erase(
-      std::remove(packages.begin(), packages.end(), "bareos-storage-tape"),
-      packages.end());
-  return packages;
-}
-
 std::vector<std::string> BuildPackageListWithoutPostgresServer(
     PackageManager pkg_mgr)
 {
