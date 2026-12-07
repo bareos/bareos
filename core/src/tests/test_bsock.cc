@@ -30,6 +30,8 @@
 #include <filesystem>
 #include <iostream>
 #include <fstream>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -240,7 +242,8 @@ bool AddExtension(X509* cert,
   return true;
 }
 
-X509Ptr GenerateCertificate(EVP_PKEY* subject_key,
+X509Ptr GenerateCertificate(std::string* error,
+                            EVP_PKEY* subject_key,
                             std::string_view common_name,
                             long serial,
                             int valid_days,
@@ -248,7 +251,7 @@ X509Ptr GenerateCertificate(EVP_PKEY* subject_key,
                             X509* issuer_cert,
                             bool is_ca,
                             const char* extended_key_usage,
-                            std::string* error)
+                            const char* subject_alt_name = nullptr)
 {
   X509Ptr cert{X509_new()};
   if (!cert) {
@@ -303,6 +306,12 @@ X509Ptr GenerateCertificate(EVP_PKEY* subject_key,
                          extended_key_usage, error)) {
       return nullptr;
     }
+  }
+
+  if (subject_alt_name
+      && !AddExtension(cert.get(), issuer_cert, NID_subject_alt_name,
+                       subject_alt_name, error)) {
+    return nullptr;
   }
 
   if (X509_sign(cert.get(), issuer_key ? issuer_key : subject_key, EVP_sha256())
@@ -374,8 +383,10 @@ X509CrlPtr GenerateCrl(X509* ca_cert,
 }
 
 bool GenerateTlsArtifacts(GeneratedTlsArtifacts* artifacts,
+                          std::string* error,
                           std::string_view client_common_name,
-                          std::string* error)
+                          std::string_view server_common_name = "bareos-server",
+                          const char* server_subject_alt_name = nullptr)
 {
   char temp_directory[] = "/tmp/bsock-crl-XXXXXX";
   char* created_directory = mkdtemp(temp_directory);
@@ -395,25 +406,24 @@ bool GenerateTlsArtifacts(GeneratedTlsArtifacts* artifacts,
   auto ca_key = GenerateRsaKey(error);
   if (!ca_key) { return false; }
 
-  auto ca_cert
-      = GenerateCertificate(ca_key.get(), "Bareos Test CA", 1, 30, ca_key.get(),
-                            nullptr, true, nullptr, error);
+  auto ca_cert = GenerateCertificate(error, ca_key.get(), "Bareos Test CA", 1,
+                                     30, ca_key.get(), nullptr, true, nullptr);
   if (!ca_cert) { return false; }
 
   auto server_key = GenerateRsaKey(error);
   if (!server_key) { return false; }
 
-  auto server_cert = GenerateCertificate(server_key.get(), "bareos-server", 2,
-                                         30, ca_key.get(), ca_cert.get(), false,
-                                         "serverAuth", error);
+  auto server_cert = GenerateCertificate(
+      error, server_key.get(), server_common_name, 2, 30, ca_key.get(),
+      ca_cert.get(), false, "serverAuth", server_subject_alt_name);
   if (!server_cert) { return false; }
 
   auto client_key = GenerateRsaKey(error);
   if (!client_key) { return false; }
 
-  auto client_cert = GenerateCertificate(client_key.get(), client_common_name,
-                                         3, 30, ca_key.get(), ca_cert.get(),
-                                         false, "clientAuth", error);
+  auto client_cert
+      = GenerateCertificate(error, client_key.get(), client_common_name, 3, 30,
+                            ca_key.get(), ca_cert.get(), false, "clientAuth");
   if (!client_cert) { return false; }
 
   auto crl = GenerateCrl(ca_cert.get(), ca_key.get(), 3, error);
@@ -450,6 +460,63 @@ void ConfigureTlsForPeerVerification(
   dir_cons_config->tls_cert_.allowed_certificate_common_names_
       = allowed_client_common_names;
 }
+
+void ConfigureTlsForHostVerification(const GeneratedTlsArtifacts& artifacts,
+                                     bool use_default_ca_paths)
+{
+  cons_dir_config->tls_enable_ = true;
+  cons_dir_config->tls_cert_.verify_peer_ = VerifyPeerSetting::Required;
+  cons_dir_config->tls_cert_.ca_certfile_
+      = use_default_ca_paths ? "" : artifacts.ca_cert.string();
+  cons_dir_config->tls_cert_.ca_certdir_.clear();
+  cons_dir_config->tls_cert_.certfile_ = artifacts.client_cert.string();
+  cons_dir_config->tls_cert_.keyfile_ = artifacts.client_key.string();
+  cons_dir_config->tls_cert_.allowed_certificate_common_names_.clear();
+
+  dir_cons_config->tls_enable_ = true;
+  dir_cons_config->tls_cert_.verify_peer_ = VerifyPeerSetting::Disabled;
+  dir_cons_config->tls_cert_.ca_certfile_.clear();
+  dir_cons_config->tls_cert_.ca_certdir_.clear();
+  dir_cons_config->tls_cert_.certfile_ = artifacts.server_cert.string();
+  dir_cons_config->tls_cert_.keyfile_ = artifacts.server_key.string();
+  dir_cons_config->tls_cert_.crlfile_.clear();
+  dir_cons_config->tls_cert_.allowed_certificate_common_names_.clear();
+}
+
+class ScopedEnvironmentVariable {
+ public:
+  explicit ScopedEnvironmentVariable(std::string name) : name_{std::move(name)}
+  {
+    const char* value = getenv(name_.c_str());
+    if (value) {
+      original_value_ = value;
+      had_original_value_ = true;
+    }
+  }
+
+  ScopedEnvironmentVariable(const ScopedEnvironmentVariable&) = delete;
+  ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&)
+      = delete;
+
+  ~ScopedEnvironmentVariable()
+  {
+    if (had_original_value_) {
+      setenv(name_.c_str(), original_value_.c_str(), 1);
+    } else {
+      unsetenv(name_.c_str());
+    }
+  }
+
+  bool Set(const std::string& value) const
+  {
+    return setenv(name_.c_str(), value.c_str(), 1) == 0;
+  }
+
+ private:
+  std::string name_;
+  std::string original_value_;
+  bool had_original_value_{};
+};
 }  // namespace
 
 static void InitSignalHandler()
@@ -528,6 +595,60 @@ struct dummy_auth : ::TlsConfigProvider {
 
   TlsResource res{};
 };
+
+static void start_tls_handshake_server(std::promise<bool>* promise,
+                                       const listening_socket& ls)
+{
+  int newsockfd = accept_socket(ls);
+  if (newsockfd < 0) {
+    promise->set_value(false);
+    return;
+  }
+
+  std::unique_ptr<BareosSocket> bs(create_new_bareos_socket(newsockfd));
+  TlsResource server_res = *dir_cons_config;
+  dummy_auth auth{"tls-server", "secret"};
+  auto tls = Tls::CreateServerContext(Tls::ImplementationType::kOpenSsl,
+                                      &server_res, &auth);
+  bool success = tls && tls->TlsBsockAccept(bs.get());
+  bs->close();
+  promise->set_value(success);
+}
+
+static bool connect_tls_client(const TlsResource& resource,
+                               const std::string& server_address,
+                               int server_port,
+                               const std::string& tls_server_name)
+{
+  utime_t heart_beat = 0;
+  JobControlRecord jcr;
+  BareosSocketTCP socket;
+
+  if (!socket.connect(NULL, 1, 15, heart_beat, "Director daemon",
+                      (char*)server_address.c_str(), NULL, server_port,
+                      false)) {
+    return false;
+  }
+
+  char* host = strdup(tls_server_name.c_str());
+  if (!host) {
+    socket.close();
+    return false;
+  }
+  free(socket.host());
+  socket.SetHost(host);
+
+  auto tls = Tls::CreateClientContext(Tls::ImplementationType::kOpenSsl,
+                                      &resource, nullptr);
+  if (!tls) {
+    socket.close();
+    return false;
+  }
+
+  bool success = tls->TlsBsockConnect(&jcr, &socket);
+  socket.close();
+  return success;
+}
 
 static void start_bareos_server(std::promise<bool>* promise,
                                 std::string console_name,
@@ -826,6 +947,149 @@ TEST(bsock, auth_works_with_tls_cert)
   EXPECT_TRUE(future.get());
 }
 
+TEST(bsock, tls_client_accepts_wildcard_san)
+{
+  std::promise<bool> promise;
+  std::future<bool> future = promise.get_future();
+
+  InitForTest();
+
+  GeneratedTlsArtifacts artifacts;
+  std::string error;
+  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, &error, "bareos-client",
+                                   "bareos-server", "DNS:*.example.test"))
+      << error;
+  ConfigureTlsForHostVerification(artifacts, false);
+
+  auto ls = create_listening_socket();
+  ASSERT_NE(ls, std::nullopt);
+
+  std::thread server_thread(start_tls_handshake_server, &promise,
+                            std::ref(*ls));
+
+  TlsResource client_res = *cons_dir_config;
+  EXPECT_TRUE(
+      connect_tls_client(client_res, HOST, ls->port, "backup.example.test"));
+
+  server_thread.join();
+  EXPECT_TRUE(future.get());
+}
+
+TEST(bsock, tls_client_rejects_nonmatching_wildcard_san)
+{
+  std::promise<bool> promise;
+  std::future<bool> future = promise.get_future();
+
+  InitForTest();
+
+  GeneratedTlsArtifacts artifacts;
+  std::string error;
+  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, &error, "bareos-client",
+                                   "bareos-server", "DNS:*.example.test"))
+      << error;
+  ConfigureTlsForHostVerification(artifacts, false);
+
+  auto ls = create_listening_socket();
+  ASSERT_NE(ls, std::nullopt);
+
+  std::thread server_thread(start_tls_handshake_server, &promise,
+                            std::ref(*ls));
+
+  TlsResource client_res = *cons_dir_config;
+  EXPECT_FALSE(
+      connect_tls_client(client_res, HOST, ls->port, "backup.other.test"));
+
+  server_thread.join();
+  EXPECT_TRUE(future.get());
+}
+
+TEST(bsock, tls_client_accepts_wildcard_common_name)
+{
+  std::promise<bool> promise;
+  std::future<bool> future = promise.get_future();
+
+  InitForTest();
+
+  GeneratedTlsArtifacts artifacts;
+  std::string error;
+  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, &error, "bareos-client",
+                                   "*.example.test"))
+      << error;
+  ConfigureTlsForHostVerification(artifacts, false);
+
+  auto ls = create_listening_socket();
+  ASSERT_NE(ls, std::nullopt);
+
+  std::thread server_thread(start_tls_handshake_server, &promise,
+                            std::ref(*ls));
+
+  TlsResource client_res = *cons_dir_config;
+  EXPECT_TRUE(
+      connect_tls_client(client_res, HOST, ls->port, "backup.example.test"));
+
+  server_thread.join();
+  EXPECT_TRUE(future.get());
+}
+
+TEST(bsock, tls_client_rejects_partial_wildcard_common_name)
+{
+  std::promise<bool> promise;
+  std::future<bool> future = promise.get_future();
+
+  InitForTest();
+
+  GeneratedTlsArtifacts artifacts;
+  std::string error;
+  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, &error, "bareos-client",
+                                   "back*.example.test"))
+      << error;
+  ConfigureTlsForHostVerification(artifacts, false);
+
+  auto ls = create_listening_socket();
+  ASSERT_NE(ls, std::nullopt);
+
+  std::thread server_thread(start_tls_handshake_server, &promise,
+                            std::ref(*ls));
+
+  TlsResource client_res = *cons_dir_config;
+  EXPECT_FALSE(
+      connect_tls_client(client_res, HOST, ls->port, "backup.example.test"));
+
+  server_thread.join();
+  EXPECT_TRUE(future.get());
+}
+
+TEST(bsock, tls_client_uses_default_ca_paths)
+{
+  std::promise<bool> promise;
+  std::future<bool> future = promise.get_future();
+
+  InitForTest();
+
+  GeneratedTlsArtifacts artifacts;
+  std::string error;
+  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, &error, "bareos-client",
+                                   "bareos-server", "DNS:backup.example.test"))
+      << error;
+  ConfigureTlsForHostVerification(artifacts, true);
+
+  ScopedEnvironmentVariable ssl_cert_file{"SSL_CERT_FILE"};
+  ASSERT_TRUE(ssl_cert_file.Set(artifacts.ca_cert.string()));
+
+  auto ls = create_listening_socket();
+  ASSERT_NE(ls, std::nullopt);
+
+  std::thread server_thread(start_tls_handshake_server, &promise,
+                            std::ref(*ls));
+
+  TlsResource client_res = *cons_dir_config;
+  EXPECT_TRUE(
+      connect_tls_client(client_res, HOST, ls->port, "backup.example.test"));
+
+  server_thread.join();
+  EXPECT_TRUE(future.get());
+}
+
 TEST(bsock, auth_works_with_old_style_tls)
 {
   std::promise<bool> promise;
@@ -876,7 +1140,7 @@ TEST(bsock, auth_fails_with_revoked_tls_cert)
 
   GeneratedTlsArtifacts artifacts;
   std::string error;
-  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, "bareos-client", &error))
+  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, &error, "bareos-client"))
       << error;
 
   cipher_server.clear();
@@ -920,7 +1184,7 @@ TEST(bsock, auth_works_with_utf8_tls_common_name)
       reinterpret_cast<const char*>(client_common_name_utf8.data()),
       client_common_name_utf8.size()};
 
-  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, client_common_name, &error))
+  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, &error, client_common_name))
       << error;
 
   ConfigureTlsForPeerVerification(artifacts, {}, {client_common_name});
@@ -953,7 +1217,7 @@ TEST(bsock, auth_fails_with_missing_tls_common_name)
 
   GeneratedTlsArtifacts artifacts;
   std::string error;
-  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, "", &error)) << error;
+  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, &error, "")) << error;
 
   ConfigureTlsForPeerVerification(artifacts, {}, {"bareos-client"});
 
@@ -987,7 +1251,7 @@ TEST(bsock, auth_fails_with_embedded_nul_tls_common_name)
 
   GeneratedTlsArtifacts artifacts;
   std::string error;
-  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, client_common_name, &error))
+  ASSERT_TRUE(GenerateTlsArtifacts(&artifacts, &error, client_common_name))
       << error;
 
   ConfigureTlsForPeerVerification(artifacts, {}, {"bareos"});
