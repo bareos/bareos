@@ -2,7 +2,7 @@
 
 #   BAREOS® - Backup Archiving REcovery Open Sourced
 #
-#   Copyright (C) 2024-2024 Bareos GmbH & Co. KG
+#   Copyright (C) 2024-2026 Bareos GmbH & Co. KG
 #
 #   This program is Free Software; you can redistribute it and/or
 #   modify it under the terms of version three of the GNU Affero General Public
@@ -32,6 +32,7 @@ from glob import glob
 from struct import unpack, calcsize
 from dataclasses import dataclass
 from datetime import datetime
+import sys
 
 HEADER_FMT = "".join(
     (
@@ -134,34 +135,36 @@ def parse_statefile(buffer):
     return results
 
 
-def find_statefile():
-    files = glob("/var/lib/bareos/bareos-fd.*.state")
-    if len(files) == 1:
-        return files[0]
-    if len(files) == 0:
-        return None
-    raise LookupError("multiple statefiles found")
+def find_statefiles():
+    return glob("/var/lib/bareos/bareos-*.*.state")
 
 
 if __name__ == "__main__":
-    path = find_statefile()
-    if path is not None:
-        with open(path, "rb") as fp:
-            print(
-                "   JobId  Level       Files     Bytes    Status  Finished             Name"
-            )
-            print("=" * 120)
-            for r in parse_statefile(fp.read()):
+    paths = []
+    if len(sys.argv) > 1 and sys.argv[1]:
+        paths = [sys.argv[1]]
+    else:
+        paths = find_statefiles()
+
+    for path in paths:
+        if path is not None:
+            print(f"== {path} ==")
+            with open(path, "rb") as fp:
                 print(
-                    "  ".join(
-                        (
-                            f"{r.id:8d}",
-                            f"{r.level:5s}",
-                            f"{r.files:10d}",
-                            f"{r.bytes/1000000000:8.3f} G",
-                            f"{r.status:6s}",
-                            f"{r.end_time:19s}",
-                            f"{r.name}",
+                    "   JobId  Level       Files     Bytes    Status  Finished             Name"
+                )
+                print("=" * 120)
+                for r in parse_statefile(fp.read()):
+                    print(
+                        "  ".join(
+                            (
+                                f"{r.id:8d}",
+                                f"{r.level:5s}",
+                                f"{r.files:10d}",
+                                f"{r.bytes/1000000000:8.3f} G",
+                                f"{r.status:6s}",
+                                f"{r.end_time:19s}",
+                                f"{r.name}",
+                            )
                         )
                     )
-                )
