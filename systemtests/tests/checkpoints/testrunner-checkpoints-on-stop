@@ -38,26 +38,64 @@ END_OF_DATA
 run_bconsole
 
 timeout=0
-timed_checkpoint=""
 volume_checkpoint=""
+checkpoint_times=""
+checkpoint_pairs=0
 
-while [[ ${timeout} -lt 30 ]] && [[ -z $timed_checkpoint || -z $volume_checkpoint ]]; do
-  timed_checkpoint=$(grep -m 1 'Doing timed backup checkpoint. Next checkpoint in 3 seconds' "$messagesfile" || :)
+timestamp_to_epoch()
+{
+  local timestamp=$1
+  if on_freebsd_host || on_darwin_host; then
+    date -j -f "%Y-%m-%d %H:%M:%S" "${timestamp}" "+%s"
+  else
+    date +%s --date="${timestamp}"
+  fi
+}
+
+# Verify timed checkpoints wait a full interval after volume-change checkpoints.
+while [[ ${timeout} -lt 45 ]] && [[ $checkpoint_pairs -lt 2 ]]; do
   volume_checkpoint=$(grep -m 1 'Volume changed, doing checkpoint:' "$messagesfile" || :)
+  checkpoint_times=$(awk '
+    /Doing timed backup checkpoint. Next checkpoint in 3 seconds/ {
+      if (volume_checkpoint_time != "") {
+        print volume_checkpoint_time
+        print substr($0, 1, 19)
+        volume_checkpoint_time = ""
+        if (++checkpoint_pairs == 2) { exit }
+      }
+      timed_checkpoint_seen = 1
+    }
+    /Volume changed, doing checkpoint:/ && timed_checkpoint_seen {
+      volume_checkpoint_time = substr($0, 1, 19)
+    }
+  ' "$messagesfile" || :)
+  if [[ -n $checkpoint_times ]]; then
+    checkpoint_pairs=$(printf '%s\n' "$checkpoint_times" | awk 'END { print int(NR / 2) }')
+  fi
   sleep 1
   ((++timeout))
 done
-
-# Check that a timed checkpoint was triggered
-if [[ -z $timed_checkpoint ]]; then
-  echo "Timed checkpoint was not triggered!"
-  estat=1
-fi
 
 # Check that a checkpoint happened on a volume change
 if [[ -z $volume_checkpoint ]]; then
   echo "Checkpoint was not triggered on volume changes!"
   estat=2
+fi
+
+if [[ $checkpoint_pairs -lt 2 ]]; then
+  echo "Two timed checkpoints did not follow volume-change checkpoints!"
+  estat=1
+else
+  while IFS= read -r volume_checkpoint_time; do
+    IFS= read -r timed_checkpoint_time || break
+    volume_checkpoint_epoch=$(timestamp_to_epoch "$volume_checkpoint_time")
+    timed_checkpoint_epoch=$(timestamp_to_epoch "$timed_checkpoint_time")
+    checkpoint_delay=$((timed_checkpoint_epoch - volume_checkpoint_epoch))
+    if [[ $checkpoint_delay -lt 3 ]]; then
+      echo "Timed checkpoint followed the volume-change checkpoint after only ${checkpoint_delay}s; expected at least 3s."
+      estat=1
+    fi
+  done <<<"$checkpoint_times"
 fi
 
 bin/bareos stop
