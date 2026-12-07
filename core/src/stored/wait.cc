@@ -49,8 +49,14 @@ namespace storagedaemon {
 
 const int debuglevel = 400;
 
-// WaitForDevice() shares this mutex/condition-variable pair across jobs;
-// releasing a device wakes the waiters.
+/*
+ * All jobs share this condition variable, and ReleaseDeviceCond() broadcasts
+ * to every waiter. The mutex only fulfills the condition-variable wait
+ * protocol; it does not protect device availability. This coarse hint avoids
+ * race-prone per-device waiter registration. Unrelated or spurious wakes
+ * cause harmless rescans, while a release racing with the start of a wait can
+ * be missed until its bounded timeout.
+ */
 static std::mutex device_release_mutex;
 static std::condition_variable wait_device_release;
 constexpr std::chrono::milliseconds kMinTimedOutWaitCharge{1000};
@@ -211,13 +217,11 @@ int WaitForSysop(DeviceControlRecord* dcr)
 }
 
 
-/**
- * Wait for any device to be released, then we return, so
- * higher level code can rescan possible devices.
- *
- * Releasing a device wakes the waiting jobs, so the wait normally ends as
- * soon as there is something to rescan. It still ends after max_wait at the
- * latest, in case such a wakeup was ever missed.
+/*
+ * Wait for a device-release notification or the wait timeout, then return so
+ * higher-level code can rescan possible devices. The notification is
+ * advisory, not a condition that a particular device is available: any
+ * notification or spurious wake causes a rescan.
  *
  * Every wait is charged against the total time the job may spend waiting for
  * a device, so a job that never gets one eventually gives up instead of
@@ -236,7 +240,7 @@ bool WaitForDevice(JobControlRecord* jcr,
 
   Dmsg0(debuglevel, "Enter WaitForDevice\n");
 
-  std::unique_lock lock(device_release_mutex);
+  std::unique_lock lock{device_release_mutex};
 
   if (++retries % 5 == 0) {
     // Print message every 5 waits
