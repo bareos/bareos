@@ -63,29 +63,29 @@ static std::string_view Trim(std::string_view value)
 static std::string Unquote(std::string_view value)
 {
   value = Trim(value);
+  char quote = '\0';
   if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'')
       && value.back() == value.front()) {
+    quote = value.front();
     value.remove_prefix(1);
     value.remove_suffix(1);
   }
+  if (quote == '\'') return std::string(value);
 
   std::string unescaped;
   unescaped.reserve(value.size());
-  bool escaping = false;
-  for (const char ch : value) {
-    if (escaping) {
-      unescaped.push_back(ch);
-      escaping = false;
-      continue;
+  for (size_t i = 0; i < value.size(); ++i) {
+    if (value[i] == '\\' && i + 1 < value.size()) {
+      const char next = value[i + 1];
+      if (quote != '"' || next == '$' || next == '`' || next == '"'
+          || next == '\\') {
+        unescaped.push_back(next);
+        ++i;
+        continue;
+      }
     }
-    if (ch == '\\') {
-      escaping = true;
-      continue;
-    }
-    unescaped.push_back(ch);
+    unescaped.push_back(value[i]);
   }
-  if (escaping) unescaped.push_back('\\');
-
   return unescaped;
 }
 
@@ -141,7 +141,7 @@ PackageManagerFamily GetPackageManagerFamily(std::string_view distro)
 
 }  // namespace
 
-PackageManager DetectPackageManager(const OsInfo& os)
+PackageManagerDetection DetectPackageManager(const OsInfo& os)
 {
   auto family = GetPackageManagerFamily(os.distro);
   if (family == PackageManagerFamily::Unknown) {
@@ -153,19 +153,42 @@ PackageManager DetectPackageManager(const OsInfo& os)
 
   switch (family) {
     case PackageManagerFamily::Apt:
-      return FindExecutableInPath("apt-get") ? PackageManager::Apt
-                                             : PackageManager::Unknown;
+      return {FindExecutableInPath("apt-get") ? PackageManager::Apt
+                                              : PackageManager::Unknown};
     case PackageManagerFamily::Rpm:
-      if (FindExecutableInPath("dnf")) return PackageManager::Dnf;
-      if (FindExecutableInPath("yum")) return PackageManager::Yum;
-      return PackageManager::Unknown;
+      if (FindExecutableInPath("dnf")) return {PackageManager::Dnf};
+      if (FindExecutableInPath("yum")) return {PackageManager::Yum};
+      return {};
     case PackageManagerFamily::Suse:
-      return FindExecutableInPath("zypper") ? PackageManager::Zypper
-                                            : PackageManager::Unknown;
-    case PackageManagerFamily::Unknown:
-      return PackageManager::Unknown;
+      return {FindExecutableInPath("zypper") ? PackageManager::Zypper
+                                             : PackageManager::Unknown};
+    case PackageManagerFamily::Unknown: {
+      const bool apt = FindExecutableInPath("apt-get").has_value();
+      const bool dnf = FindExecutableInPath("dnf").has_value();
+      const bool yum = FindExecutableInPath("yum").has_value();
+      const bool zypper = FindExecutableInPath("zypper").has_value();
+      const int families = static_cast<int>(apt) + static_cast<int>(dnf || yum)
+                           + static_cast<int>(zypper);
+      if (families > 1) return {PackageManager::Unknown, true};
+      if (apt) return {PackageManager::Apt};
+      if (dnf) return {PackageManager::Dnf};
+      if (yum) return {PackageManager::Yum};
+      if (zypper) return {PackageManager::Zypper};
+      return {};
+    }
   }
-  return PackageManager::Unknown;
+  return {};
+}
+
+const char* PackageManagerDetectionError(const OsInfo& os)
+{
+  if (os.package_manager_ambiguous) {
+    return "Multiple package manager families were found in PATH. Fix "
+           "/etc/os-release or make only the intended family available "
+           "on PATH.";
+  }
+  return "No supported package manager (apt-get, dnf, yum or zypper) "
+         "could be determined for this system.";
 }
 
 OsInfo ParseOsRelease(const std::string& content)
@@ -212,7 +235,9 @@ OsInfo DetectOs()
   struct utsname uts{};
   if (uname(&uts) == 0) info.arch = uts.machine;
 
-  info.pkg_mgr = DetectPackageManager(info);
+  const auto detection = DetectPackageManager(info);
+  info.pkg_mgr = detection.manager;
+  info.package_manager_ambiguous = detection.ambiguous;
 
   return info;
 }

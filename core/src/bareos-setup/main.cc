@@ -87,7 +87,7 @@ int main(int argc, char* argv[])
 
   int port = 19101;
   app.add_option("--port,-p", port, "TCP port to listen on")
-      ->default_val(19101)
+      ->capture_default_str()
       ->check(CLI::Range(1, 65535));
 
   std::string listen_address;
@@ -211,8 +211,7 @@ int main(int argc, char* argv[])
   if (!setup_context.dry_run()) {
     const auto os = DetectOs();
     if (!IsSupportedPackageManager(os.pkg_mgr)) {
-      std::cerr << "Fatal: no supported package manager (apt-get, dnf, yum, "
-                   "zypper) was found.\n";
+      std::cerr << "Fatal: " << PackageManagerDetectionError(os) << "\n";
       return 1;
     }
     const auto missing = setup_context.MissingRequiredTools(os.pkg_mgr);

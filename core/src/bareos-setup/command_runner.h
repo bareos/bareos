@@ -58,6 +58,7 @@ enum class SetupTool
   Zypper,
   Rm,
   PostgresqlSetup,
+  BareosDir,
   A2enmod,
   A2ensite,
   A2enflag,
@@ -73,6 +74,7 @@ enum class SetupTool
   Rpm,
   SubscriptionManager,
   SuseConnect,
+  Mkdir,
   Count
 };
 
@@ -111,6 +113,8 @@ class SetupContext {
           OutputCallback output,
           CommandLogCallback log_command = {},
           PreviewCallback preview = {}) const;
+  /** Live execution rejects input larger than PIPE_BUF with invalid_argument.
+   */
   int RunWithInput(const SetupCommand& command,
                    const std::string& input,
                    OutputCallback output,

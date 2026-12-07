@@ -57,4 +57,7 @@ void RunHttpServer(const std::string& bind_address,
  */
 void RequestHttpServerShutdown();
 
+/** Whether shutdown has been requested for the active setup server. */
+bool HttpServerShutdownRequested();
+
 #endif  // BAREOS_BAREOS_SETUP_HTTP_SERVER_H_

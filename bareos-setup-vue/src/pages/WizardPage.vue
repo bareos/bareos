@@ -40,7 +40,7 @@
       </div>
       <q-banner v-if="error" class="bg-negative text-white q-mb-md">
         <template #avatar><q-icon name="error" /></template>
-        {{ error }}<template #action><q-btn flat label="Retry" @click="retry" /></template>
+        {{ error }}<template #action><q-btn flat label="Retry" :disable="busy" @click="retry" /></template>
       </q-banner>
       <q-banner v-if="!connected" class="bg-warning q-mb-md">
         <template #avatar><q-icon name="sync_problem" /></template>
@@ -99,9 +99,7 @@
           <template #avatar><q-icon name="block" color="negative" /></template>
           <div class="text-weight-medium">This system cannot be set up automatically</div>
           <div class="text-caption">
-            No supported package manager (apt, dnf, yum or zypper) was found, so
-            bareos-setup cannot install the Bareos packages here. Follow the manual
-            installation instructions instead.
+            {{ store.state.package_manager_error }}
           </div>
         </q-banner>
         <div v-else-if="platformLoaded && !store.state.platform_supported" class="q-mt-md">
@@ -256,6 +254,10 @@
               @click="step = 'complete'" />
           </template>
         </q-banner>
+        <p v-if="failed" class="text-caption q-mt-md">
+          Rollback removes the wizard-created admin configuration and clears
+          setup progress. Installed packages and repository changes remain.
+        </p>
       </q-card-section></q-card>
       <q-card v-else flat bordered><q-card-section>
         <q-icon name="check_circle" color="positive" size="3em" />
@@ -314,6 +316,12 @@
         <q-banner v-else-if="store.state.dry_run" class="bg-info text-white q-mb-md" rounded>
           <template #avatar><q-icon name="visibility_off" /></template>
           Dry run only: no initial WebUI admin password was generated.
+        </q-banner>
+        <q-banner v-else class="bg-info text-white q-mb-md" rounded>
+          <template #avatar><q-icon name="vpn_key" /></template>
+          The initial WebUI admin password is not sent again after a reload.
+          Find it on the setup host in
+          <code>/etc/bareos/bareos-dir.d/console/admin.conf</code>.
         </q-banner>
         <p v-if="!store.state.dry_run"><q-icon name="open_in_browser" color="primary" class="q-mr-xs" />Log in to the Bareos WebUI at one of these URLs:</p>
         <q-markup-table v-if="!store.state.dry_run && webuiUrls.length" flat bordered dense class="q-mb-md">
@@ -375,7 +383,7 @@
           :icon-right="primaryActionIcon"
           :label="primaryActionLabel" @click="next" />
         <q-btn v-if="step === 'progress' && failed" flat color="negative"
-          icon="undo" label="Rollback" @click="rollback" />
+          icon="undo" label="Rollback" :disable="busy || !connected" @click="rollback" />
       </div>
     </q-page></q-page-container>
   </q-layout>
@@ -490,12 +498,14 @@ const canContinue = computed(() => {
 })
 const primaryActionLabel = computed(() => {
   if (step.value === 'progress') {
+    if (failed.value) return 'Retry'
     return installFinished.value ? 'Show setup summary' : 'Start installation'
   }
   return 'Continue'
 })
 const primaryActionIcon = computed(() => {
   if (step.value === 'progress') {
+    if (failed.value) return 'refresh'
     return installFinished.value ? 'check_circle' : 'play_arrow'
   }
   return 'arrow_forward'
@@ -622,6 +632,7 @@ function next() {
   else if (step.value === 'platform') step.value = 'repository'
   else if (step.value === 'repository') step.value = 'progress'
   else if (step.value === 'progress' && installFinished.value) step.value = 'complete'
+  else if (step.value === 'progress' && failed.value) retry()
   else if (step.value === 'progress') start()
 }
 function back() { step.value = ({ platform: 'welcome', repository: 'platform', progress: 'repository' })[step.value] || step.value }
@@ -650,8 +661,16 @@ function start(stepToRun = 'repository') {
   expandedSteps[stepToRun] = true
   send({ action: 'run', step: stepToRun, ...payload() })
 }
-function retry() { start(failedStep.value || 'repository') }
-function rollback() { send({ action: 'rollback' }); busy.value = false; failed.value = false; currentStepId.value = null }
+function retry() {
+  if (failedStep.value === 'rollback') rollback()
+  else start(failedStep.value || 'repository')
+}
+function rollback() {
+  busy.value = true
+  error.value = ''
+  currentStepId.value = null
+  send({ action: 'rollback' })
+}
 async function copyCredential(field) {
   const text = field === 'username'
     ? store.admin?.username
@@ -693,7 +712,16 @@ watch(messages, list => {
     busy.value = false
   }
   if (message.type === 'admin_credentials') store.admin = message
-  if (message.type === 'rollback_complete') store.state.completed = []
+  if (message.type === 'rollback_complete') {
+    store.state.completed = []
+    store.admin = null
+    installStarted.value = false
+    installFinished.value = false
+    busy.value = false
+    failed.value = false
+    failedStep.value = ''
+    currentStepId.value = null
+  }
   if (message.type === 'closed') {
     setupClosed.value = true
     store.admin = null

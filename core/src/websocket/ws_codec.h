@@ -72,6 +72,9 @@ class WsCodec {
       size_t max_frame_payload_size = 16 * 1024 * 1024,
       size_t max_message_size = 16 * 1024 * 1024);
 
+  /* Override the frame write deadline without changing the read deadline. */
+  void SetWriteTimeout(std::chrono::milliseconds timeout);
+
   /* Read one complete WebSocket message (text frame, possibly fragmented).
    * Transparently handles ping/pong and close frames.
    * Returns the text payload, or an empty string on clean close.
@@ -102,6 +105,7 @@ class WsCodec {
   int fd_;
   bool closed_ = false;
   std::chrono::milliseconds io_timeout_;
+  std::chrono::milliseconds write_timeout_;
   std::chrono::milliseconds handshake_timeout_;
   size_t max_frame_payload_size_;
   size_t max_message_size_;

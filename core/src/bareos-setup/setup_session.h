@@ -59,6 +59,8 @@ int RunSetupStepForTests(int fd,
                          const std::string& step,
                          const std::string& json_message,
                          bool peer_is_loopback = true,
-                         bool dry_run = false);
+                         bool dry_run = false,
+                         std::filesystem::path catalog_marker
+                         = "/var/lib/bareos/.catalog-initialized");
 
 #endif  // BAREOS_BAREOS_SETUP_SETUP_SESSION_H_

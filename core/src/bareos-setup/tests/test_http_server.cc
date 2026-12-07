@@ -35,10 +35,12 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <future>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include <gtest/gtest.h>
@@ -93,13 +95,19 @@ int ConnectToLoopback(uint16_t port)
 
 class RunningHttpServer {
  public:
-  RunningHttpServer()
-      : port_(ReserveLoopbackPort()), thread_([this] {
+  explicit RunningHttpServer(WsHandler handler = {})
+      : port_(ReserveLoopbackPort())
+      , thread_([this, handler = std::move(handler)] {
         try {
-          RunHttpServer("127.0.0.1", port_, "expected-token",
-                        [this](int, bool, std::string, std::string) {
-                          handler_called_ = true;
-                        });
+          RunHttpServer(
+              "127.0.0.1", port_, "expected-token",
+              [this, &handler](int fd, bool loopback, std::string headers,
+                               std::string pending) {
+                handler_called_ = true;
+                if (handler) {
+                  handler(fd, loopback, std::move(headers), std::move(pending));
+                }
+              });
         } catch (...) {
           error_ = std::current_exception();
         }
@@ -246,6 +254,7 @@ TEST(BareosSetupCli, DryRunWebModeServesTheAdvertisedUrl)
   EXPECT_TRUE(index.starts_with("HTTP/1.1 200 OK\r\n"));
   EXPECT_NE(index.find("Content-Type: text/html; charset=utf-8\r\n"),
             std::string::npos);
+  EXPECT_NE(index.find("Content-Encoding: gzip\r\n"), std::string::npos);
   EXPECT_TRUE(request("/ws?token=" + token).starts_with("HTTP/1.1 200 OK\r\n"));
 }
 
@@ -280,12 +289,110 @@ TEST(BareosSetupHttpServer, RejectsWebSocketUpgradeWithInvalidToken)
   EXPECT_FALSE(server.handler_called());
 }
 
+TEST(BareosSetupHttpServer, WebSocketUpgradeRequiresMatchingOrigin)
+{
+  RunningHttpServer server([](int fd, bool, std::string, std::string) {
+    WriteAll(fd, "HTTP/1.1 200 OK\r\n\r\n");
+  });
+  const std::string port = std::to_string(server.port());
+  for (const auto& [host, origin, allowed] :
+       {std::tuple{std::string{"127.0.0.1:"} + port,
+                   std::string{"http://127.0.0.1:"} + port, true},
+        std::tuple{std::string{"localhost:"} + port,
+                   std::string{"http://localhost:"} + port, true},
+        std::tuple{std::string{"[::1]:"} + port,
+                   std::string{"http://[::1]:"} + port, true},
+        std::tuple{std::string{"192.168.1.5:"} + port,
+                   std::string{"http://192.168.1.5:"} + port, true},
+        std::tuple{std::string{"localhost:"} + port,
+                   std::string{"https://localhost:"} + port, false},
+        std::tuple{std::string{"localhost:"} + port,
+                   std::string{"http://localhost:"} + port + "0", false},
+        std::tuple{std::string{"localhost:"} + port, std::string{}, false},
+        std::tuple{std::string{}, std::string{"http://localhost:"} + port,
+                   false}}) {
+    const int client = server.Connect();
+    ASSERT_GE(client, 0);
+    WriteAll(client, "GET /ws?token=expected-token HTTP/1.1\r\nHost: " + host
+                         + "\r\nOrigin: " + origin
+                         + "\r\nUpgrade: websocket\r\n"
+                           "Connection: Upgrade\r\n"
+                           "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                           "Sec-WebSocket-Version: 13\r\n\r\n");
+    char response[512]{};
+    const auto received = recv(client, response, sizeof(response), 0);
+    close(client);
+    ASSERT_GT(received, 0);
+    EXPECT_TRUE(std::string_view(response, static_cast<size_t>(received))
+                    .starts_with(allowed ? "HTTP/1.1 200 OK"
+                                         : "HTTP/1.1 403 Forbidden"))
+        << "host=" << host << " origin=" << origin;
+  }
+  server.Stop();
+}
+
+TEST(BareosSetupHttpServer, ShutdownWakesAndJoinsConnectionWorkers)
+{
+  std::promise<void> idle_started;
+  std::promise<void> close_requested;
+  auto idle_ready = idle_started.get_future();
+  auto close_ready = close_requested.get_future();
+  std::atomic_int calls{0};
+  std::atomic_bool idle_finished{false};
+  std::atomic_bool shutdown_observed{false};
+  RunningHttpServer server([&](int fd, bool, std::string, std::string) {
+    if (calls.fetch_add(1) == 0) {
+      idle_started.set_value();
+      char byte;
+      recv(fd, &byte, 1, 0);
+      shutdown_observed = HttpServerShutdownRequested();
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      idle_finished = true;
+    } else {
+      RequestHttpServerShutdown();
+      close_requested.set_value();
+    }
+  });
+  const auto upgrade = [&](int fd) {
+    const auto host = "127.0.0.1:" + std::to_string(server.port());
+    WriteAll(fd, "GET /ws?token=expected-token HTTP/1.1\r\nHost: " + host
+                     + "\r\nOrigin: http://" + host
+                     + "\r\nUpgrade: websocket\r\n"
+                       "Connection: Upgrade\r\n"
+                       "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                       "Sec-WebSocket-Version: 13\r\n\r\n");
+  };
+  const int idle_client = server.Connect();
+  std::jthread watchdog([idle_client] {
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+    shutdown(idle_client, SHUT_RDWR);
+  });
+  upgrade(idle_client);
+  ASSERT_EQ(idle_ready.wait_for(std::chrono::seconds(1)),
+            std::future_status::ready);
+  EXPECT_FALSE(HttpServerShutdownRequested());
+  const int closing_client = server.Connect();
+  upgrade(closing_client);
+  ASSERT_EQ(close_ready.wait_for(std::chrono::seconds(1)),
+            std::future_status::ready);
+  server.Stop();
+  EXPECT_TRUE(idle_finished);
+  EXPECT_TRUE(shutdown_observed);
+  close(closing_client);
+  watchdog.join();
+  close(idle_client);
+}
+
 TEST(BareosSetupHttpServer, ReportsTokenValidityWithoutWebSocketUpgrade)
 {
   RunningHttpServer server;
   for (const auto& [query, status] :
        {std::pair{"", "403 Forbidden"},
         std::pair{"?token=wrong", "403 Forbidden"},
+        std::pair{"?not-token=expected-token", "403 Forbidden"},
+        std::pair{"?token=expected-token-extra", "403 Forbidden"},
+        std::pair{"?other=x&token=expected%2Dtoken&tail=y", "200 OK"},
+        std::pair{"?token=wrong&token=expected-token", "200 OK"},
         std::pair{"?token=expected-token", "200 OK"}}) {
     const int client = server.Connect();
     ASSERT_GE(client, 0);

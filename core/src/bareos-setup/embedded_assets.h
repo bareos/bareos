@@ -28,17 +28,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 struct EmbeddedFile {
   const char* path;     // URL path, e.g. "/index.html"
   const uint8_t* data;  // gzip-compressed content
   size_t size;          // byte length of data
   const char* mime;     // MIME type string
-  bool gzipped;         // true if data is gzip-compressed
 };
 
-// Defined in the auto-generated embedded_assets.cc
-extern const EmbeddedFile kEmbeddedFiles[];
-extern const size_t kEmbeddedFilesCount;
+std::span<const EmbeddedFile> EmbeddedFiles();
 
 #endif  // BAREOS_BAREOS_SETUP_EMBEDDED_ASSETS_H_

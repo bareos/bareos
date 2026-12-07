@@ -47,6 +47,7 @@ function connect() {
     try { listeners.forEach(listener => listener(JSON.parse(event.data))) } catch {}
   }
   socket.onclose = () => {
+    if (socket !== current) return
     listeners.forEach(listener => listener({ type: 'ws_closed' }))
     socket = undefined
   }

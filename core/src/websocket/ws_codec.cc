@@ -62,9 +62,15 @@ void WriteAll(int fd, const void* buf, size_t len, Clock::time_point deadline)
   const auto* p = static_cast<const uint8_t*>(buf);
   while (len > 0) {
     if (deadline != Clock::time_point::max()) {
+      if (Clock::now() >= deadline) {
+        throw std::runtime_error("WebSocket: timeout while writing to peer");
+      }
       WaitForSocket(fd, POLLOUT, deadline, "write to peer");
     }
-    const ssize_t n = ::send(fd, p, len, MSG_NOSIGNAL);
+    const int flags
+        = MSG_NOSIGNAL
+          | (deadline == Clock::time_point::max() ? 0 : MSG_DONTWAIT);
+    const ssize_t n = ::send(fd, p, len, flags);
     if (n < 0) {
       if (errno == EINTR) { continue; }
       if (errno == EAGAIN || errno == EWOULDBLOCK) { continue; }
@@ -281,6 +287,7 @@ WsCodec::WsCodec(int fd,
                  std::string pending_input)
     : fd_(fd)
     , io_timeout_(io_timeout)
+    , write_timeout_(io_timeout)
     , handshake_timeout_(handshake_timeout)
     , max_frame_payload_size_(max_frame_payload_size)
     , max_message_size_(max_message_size)
@@ -323,6 +330,11 @@ WsCodec WsCodec::FromUpgradedConnection(int fd,
   return WsCodec(fd, io_timeout, std::chrono::milliseconds::zero(),
                  max_frame_payload_size, max_message_size,
                  std::move(pending_input));
+}
+
+void WsCodec::SetWriteTimeout(std::chrono::milliseconds timeout)
+{
+  write_timeout_ = timeout;
 }
 
 std::optional<std::string_view> WsCodec::RequestHeader(
@@ -469,7 +481,7 @@ WsCodec::Frame WsCodec::RecvFrame()
 
 void WsCodec::SendFrame(uint8_t opcode, std::string_view payload, bool fin)
 {
-  const auto deadline = MakeDeadline(io_timeout_);
+  const auto deadline = MakeDeadline(write_timeout_);
   std::string frame;
   frame.reserve(10 + payload.size());
 

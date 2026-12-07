@@ -37,6 +37,11 @@ enum class PackageManager
   Zypper
 };
 
+struct PackageManagerDetection {
+  PackageManager manager{PackageManager::Unknown};
+  bool ambiguous{false};
+};
+
 const char* PackageManagerName(PackageManager package_manager);
 
 struct OsInfo {
@@ -50,6 +55,7 @@ struct OsInfo {
   // ID_LIKE from os-release, split on whitespace, e.g. {"rhel", "centos"}.
   // Derivatives use this to declare the family they are compatible with.
   std::vector<std::string> id_like;
+  bool package_manager_ambiguous{false};
 };
 
 /**
@@ -61,10 +67,13 @@ struct OsInfo {
 OsInfo ParseOsRelease(const std::string& content);
 
 /**
- * Select the package manager expected by the distribution and verify that it
- * is executable on PATH.
+ * Select the package manager expected by the distribution, or the only
+ * available family when the distribution is unknown.
  */
-PackageManager DetectPackageManager(const OsInfo& os);
+PackageManagerDetection DetectPackageManager(const OsInfo& os);
+
+/** Describe why package-manager detection could not select a manager. */
+const char* PackageManagerDetectionError(const OsInfo& os);
 
 /**
  * Detect the host OS.

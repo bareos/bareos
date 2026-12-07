@@ -20,6 +20,7 @@
 */
 #include "command_runner.h"
 
+#include "command_runner_internal.h"
 #include "executable_path.h"
 
 #include <algorithm>
@@ -27,17 +28,22 @@
 #include <cassert>
 #include <cctype>
 #include <cerrno>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 #include <utility>
 
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -95,6 +101,7 @@ constexpr std::array<ToolDefinition, static_cast<size_t>(SetupTool::Count)>
         {SetupTool::Rm, "rm", ToolRequirement::Startup},
         {SetupTool::PostgresqlSetup, "postgresql-setup",
          ToolRequirement::Optional},
+        {SetupTool::BareosDir, "bareos-dir", ToolRequirement::Optional},
         {SetupTool::A2enmod, "a2enmod", ToolRequirement::PostInstall,
          PackageManager::Unknown, kAptAndZypper},
         {SetupTool::A2ensite, "a2ensite", ToolRequirement::PostInstall,
@@ -118,6 +125,7 @@ constexpr std::array<ToolDefinition, static_cast<size_t>(SetupTool::Count)>
         {SetupTool::SubscriptionManager, "subscription-manager",
          ToolRequirement::Optional},
         {SetupTool::SuseConnect, "SUSEConnect", ToolRequirement::Optional},
+        {SetupTool::Mkdir, "mkdir", ToolRequirement::Optional},
     }};
 
 static_assert([] {
@@ -187,6 +195,65 @@ DEFINE_SETUP_TOOL_WRAPPER(SensibleBrowser, SensibleBrowser)
 
 bool IsRoot() { return geteuid() == 0; }
 
+int command_runner_internal::WriteInput(int fd, std::string_view input)
+{
+  sigset_t signals;
+  sigemptyset(&signals);
+  sigaddset(&signals, SIGPIPE);
+  sigset_t previous_mask;
+  int signal_error = pthread_sigmask(SIG_BLOCK, &signals, &previous_mask);
+  if (signal_error != 0) {
+    throw std::system_error(signal_error, std::generic_category(),
+                            "block SIGPIPE");
+  }
+
+  sigset_t pending;
+  int pending_error = 0;
+  if (sigpending(&pending) != 0) pending_error = errno;
+  const bool was_pending
+      = pending_error == 0 && sigismember(&pending, SIGPIPE) == 1;
+  int write_error = 0;
+  if (pending_error == 0) {
+    size_t written = 0;
+    while (written < input.size()) {
+      const ssize_t count
+          = write(fd, input.data() + written, input.size() - written);
+      if (count > 0) {
+        written += static_cast<size_t>(count);
+      } else if (count < 0 && errno == EINTR) {
+        continue;
+      } else {
+        write_error = count < 0 ? errno : EIO;
+        break;
+      }
+    }
+    if (write_error == EPIPE && !was_pending) {
+      /* Do not consume a SIGPIPE that was pending before this write. */
+      const timespec no_wait{};
+      int result;
+      do {
+        result = sigtimedwait(&signals, nullptr, &no_wait);
+      } while (result < 0 && errno == EINTR);
+      if (result < 0 && errno != EAGAIN) signal_error = errno;
+    }
+  }
+  const int restore_error
+      = pthread_sigmask(SIG_SETMASK, &previous_mask, nullptr);
+  if (restore_error != 0) {
+    throw std::system_error(restore_error, std::generic_category(),
+                            "restore signal mask");
+  }
+  if (pending_error != 0) {
+    throw std::system_error(pending_error, std::generic_category(),
+                            "inspect pending signals");
+  }
+  if (signal_error != 0) {
+    throw std::system_error(signal_error, std::generic_category(),
+                            "consume SIGPIPE");
+  }
+  return write_error;
+}
+
 [[noreturn]] static void ChildSetupFailure(int fd, const char* operation)
 {
   constexpr char prefix[] = "bareos-setup: failed to ";
@@ -235,6 +302,48 @@ static bool DrainFd(int fd,
   return open;
 }
 
+struct CommandProcess {
+  int out[2] = {-1, -1};
+  int err[2] = {-1, -1};
+  int in[2] = {-1, -1};
+  pid_t pid = -1;
+
+  static void Close(int& fd)
+  {
+    if (fd >= 0) close(fd);
+    fd = -1;
+  }
+
+  int Wait()
+  {
+    int status = 0;
+    pid_t result;
+    do {
+      result = waitpid(pid, &status, 0);
+    } while (result < 0 && errno == EINTR);
+    pid = -1;
+    if (result < 0) {
+      throw std::runtime_error(std::string("waitpid: ") + strerror(errno));
+    }
+    return status;
+  }
+
+  ~CommandProcess()
+  {
+    for (auto* pipe : {out, err, in}) {
+      Close(pipe[0]);
+      Close(pipe[1]);
+    }
+    if (pid > 0) {
+      try {
+        Wait();
+      } catch (const std::exception& error) {
+        std::fprintf(stderr, "bareos-setup: %s\n", error.what());
+      }
+    }
+  }
+};
+
 static int RunCommandImpl(
     const SetupCommand& command,
     const std::string* input,
@@ -281,7 +390,10 @@ static int RunCommandImpl(
   }
 
   // Create stdout, stderr, and (when requested) stdin pipes.
-  int pipe_out[2], pipe_err[2], pipe_in[2] = {-1, -1};
+  CommandProcess process;
+  auto& pipe_out = process.out;
+  auto& pipe_err = process.err;
+  auto& pipe_in = process.in;
   // Input is written before output is drained; larger data could deadlock
   // if the child fills stdout or stderr before reading stdin.
   if (input != nullptr && input->size() > PIPE_BUF) {
@@ -291,11 +403,11 @@ static int RunCommandImpl(
       || (input != nullptr && pipe(pipe_in) != 0))
     throw std::runtime_error(std::string("pipe: ") + strerror(errno));
 
-  pid_t pid = fork();
-  if (pid < 0)
+  process.pid = fork();
+  if (process.pid < 0)
     throw std::runtime_error(std::string("fork: ") + strerror(errno));
 
-  if (pid == 0) {
+  if (process.pid == 0) {
     // Child
     close(pipe_out[0]);
     close(pipe_err[0]);
@@ -335,23 +447,13 @@ static int RunCommandImpl(
   }
 
   // Parent
-  close(pipe_out[1]);
-  close(pipe_err[1]);
+  process.Close(pipe_out[1]);
+  process.Close(pipe_err[1]);
+  int write_error = 0;
   if (input != nullptr) {
-    close(pipe_in[0]);
-    size_t written = 0;
-    while (written < input->size()) {
-      const ssize_t n
-          = write(pipe_in[1], input->data() + written, input->size() - written);
-      if (n > 0) {
-        written += static_cast<size_t>(n);
-        continue;
-      }
-      if (n < 0 && errno == EINTR) continue;
-      close(pipe_in[1]);
-      throw std::runtime_error(std::string("write stdin: ") + strerror(errno));
-    }
-    close(pipe_in[1]);
+    process.Close(pipe_in[0]);
+    write_error = command_runner_internal::WriteInput(pipe_in[1], *input);
+    process.Close(pipe_in[1]);
   }
 
   // Make pipes non-blocking for poll loop
@@ -361,6 +463,15 @@ static int RunCommandImpl(
   std::string buf_out, buf_err;
   bool out_open = true, err_open = true;
   int output_error = 0;
+  std::exception_ptr callback_error;
+  OutputCallback deliver = [&](std::string_view line, std::string_view stream) {
+    if (callback_error) return;
+    try {
+      cb(line, stream);
+    } catch (...) {
+      callback_error = std::current_exception();
+    }
+  };
 
   while (out_open || err_open) {
     struct pollfd fds[2] = {
@@ -374,40 +485,55 @@ static int RunCommandImpl(
       break;
     }
     if (out_open && (fds[0].revents & (POLLIN | POLLHUP))) {
-      if (!DrainFd(pipe_out[0], buf_out, "stdout", cb, output_error)) {
-        close(pipe_out[0]);
+      if (!DrainFd(pipe_out[0], buf_out, "stdout", deliver, output_error)) {
+        process.Close(pipe_out[0]);
         out_open = false;
       }
     }
     if (err_open && (fds[1].revents & (POLLIN | POLLHUP))) {
-      if (!DrainFd(pipe_err[0], buf_err, "stderr", cb, output_error)) {
-        close(pipe_err[0]);
+      if (!DrainFd(pipe_err[0], buf_err, "stderr", deliver, output_error)) {
+        process.Close(pipe_err[0]);
         err_open = false;
       }
     }
     if (out_open && (fds[0].revents & (POLLERR | POLLNVAL))) {
       if (output_error == 0)
         output_error = (fds[0].revents & POLLNVAL) ? EBADF : EIO;
-      close(pipe_out[0]);
+      process.Close(pipe_out[0]);
       out_open = false;
     }
     if (err_open && (fds[1].revents & (POLLERR | POLLNVAL))) {
       if (output_error == 0)
         output_error = (fds[1].revents & POLLNVAL) ? EBADF : EIO;
-      close(pipe_err[0]);
+      process.Close(pipe_err[0]);
       err_open = false;
     }
   }
 
   // Flush any remaining partial lines
-  if (!buf_out.empty()) cb(buf_out, "stdout");
-  if (!buf_err.empty()) cb(buf_err, "stderr");
+  if (!buf_out.empty()) deliver(buf_out, "stdout");
+  if (!buf_err.empty()) deliver(buf_err, "stderr");
 
-  if (out_open) close(pipe_out[0]);
-  if (err_open) close(pipe_err[0]);
+  if (out_open) process.Close(pipe_out[0]);
+  if (err_open) process.Close(pipe_err[0]);
 
-  int status = 0;
-  waitpid(pid, &status, 0);
+  const int status = process.Wait();
+  if (callback_error) std::rethrow_exception(callback_error);
+  if (write_error != 0) {
+    std::string message = std::string("write stdin: ") + strerror(write_error);
+    if (WIFEXITED(status)) {
+      message += " (command exit status " + std::to_string(WEXITSTATUS(status))
+                 + ")";
+    } else if (WIFSIGNALED(status)) {
+      message += " (command terminated by signal "
+                 + std::to_string(WTERMSIG(status)) + ")";
+    }
+    if (output_error != 0) {
+      message += "; failed to read command output: "
+                 + std::string(strerror(output_error));
+    }
+    throw std::runtime_error(message);
+  }
   if (output_error != 0) {
     throw std::runtime_error("Failed to read command output: "
                              + std::string(strerror(output_error)));

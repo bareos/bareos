@@ -22,6 +22,8 @@
 
 #include <algorithm>
 #include <array>
+#include <barrier>
+#include <cerrno>
 #include <chrono>
 #include <climits>
 #include <cstdlib>
@@ -29,14 +31,18 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iostream>
+#include <jansson.h>
 #include <optional>
+#include <signal.h>
 #include <sstream>
 #include <stdexcept>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 
 #include "command_runner.h"
+#include "command_runner_internal.h"
 #include "browser_launcher.h"
 #include "executable_path.h"
 #include "os_detector.h"
@@ -216,6 +222,8 @@ class FakeToolPath {
     return lines;
   }
 
+  const std::filesystem::path& directory() const { return dir_; }
+
  private:
   std::filesystem::path dir_;
   std::filesystem::path log_path_;
@@ -319,6 +327,31 @@ TEST(BareosSetupUnattended, UsesCommunityRepositoryWithoutOverrideOrPrompts)
             std::string::npos);
 }
 
+TEST(BareosSetupUnattended, ReportsRepositoryDownloadFailure)
+{
+  const auto os = DetectOs();
+  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
+    GTEST_SKIP() << "No automatically supported repository on this platform";
+  }
+  FakeToolPath tools({"curl", "bash"});
+  tools.SetToolScript("curl", "echo \"curl $*\" >> '"
+                                  + (tools.directory() / "log.txt").string()
+                                  + "'\nexit 1\n");
+  SetupContext context;
+  UnattendedSetupOptions options;
+  testing::internal::CaptureStderr();
+  const int result = RunUnattendedSetup(context, options);
+  const auto error = testing::internal::GetCapturedStderr();
+  EXPECT_NE(result, 0);
+  EXPECT_NE(error.find(BuildRepoOsPath(os.distro, os.version)),
+            std::string::npos);
+  EXPECT_NE(error.find("network connectivity"), std::string::npos);
+  const auto commands = tools.LoggedCommands();
+  ASSERT_EQ(commands.size(), 1);
+  EXPECT_NE(commands[0].find("add_bareos_repositories.sh"), std::string::npos);
+  EXPECT_EQ(commands[0].find("--head"), std::string::npos);
+}
+
 TEST(BareosSetupUnattended, RunsUnmodifiedHelperWithoutUrlAssignment)
 {
   const auto os = DetectOs();
@@ -366,6 +399,7 @@ TEST(BareosSetupUnattended, DryRunInstallsFullServerWithoutPrompts)
   const auto output = testing::internal::GetCapturedStdout();
   EXPECT_EQ(result, 0);
   EXPECT_NE(output.find("--proto-redir =https"), std::string::npos);
+  EXPECT_NE(output.find("--max-time 60"), std::string::npos);
   EXPECT_NE(output.find("bareos-storage-droplet"), std::string::npos);
   EXPECT_NE(output.find("bareos-webui-proxy"), std::string::npos);
   EXPECT_NE(output.find("is-active"), std::string::npos);
@@ -526,6 +560,18 @@ TEST(BareosSetupTape, RetainsSuseFallbackOnlyWithoutRepositoryConsent)
   TapeSupportOptions options;
   EXPECT_EQ(PrepareTapeSupport(context, os, options, output), 0);
   EXPECT_FALSE(options.enabled);
+  tools.SetToolScript("zypper", "exit 7\n");
+  options = {};
+  std::string error;
+  EXPECT_NE(
+      PrepareTapeSupport(context, os, options,
+                         [&](std::string_view line, std::string_view stream) {
+                           if (stream == "stderr") error += line;
+                         }),
+      0);
+  EXPECT_TRUE(options.enabled);
+  EXPECT_NE(error.find("Cannot query tape dependencies"), std::string::npos);
+  tools.SetToolScript("zypper", "exit 104\n");
   options = {true, true};
   // Refresh failure is not a dependency-absence fallback.
   EXPECT_EQ(PrepareTapeSupport(context, os, options, output), 1);
@@ -562,7 +608,40 @@ TEST(BareosSetupTape, PreviewsRepositoryChangesWithoutExecution)
                                  output += std::string(line) + "\n";
                                }),
             0);
+  EXPECT_NE(output.find("availability was not checked"), std::string::npos);
+  EXPECT_NE(output.find("[preview, if dependencies remain unavailable]"),
+            std::string::npos);
   EXPECT_NE(output.find("subscription-manager repos"), std::string::npos);
+  EXPECT_TRUE(tools.LoggedCommands().empty());
+}
+
+TEST(BareosSetupTape, DryRunDoesNotAssumeDependenciesAreMissing)
+{
+  FakeToolPath tools({"dnf", "rpm", "zypper"});
+  SetupContext context(true);
+  OsInfo os;
+  os.distro = "fedora";
+  os.version = "44";
+  os.arch = "x86_64";
+  os.pkg_mgr = PackageManager::Dnf;
+  TapeSupportOptions options{true, true};
+  std::string output;
+  const auto collect = [&](std::string_view line, std::string_view) {
+    output += std::string(line) + "\n";
+  };
+  EXPECT_EQ(PrepareTapeSupport(context, os, options, collect), 0);
+  EXPECT_TRUE(options.enabled);
+  EXPECT_NE(output.find("availability was not checked"), std::string::npos);
+  EXPECT_NE(output.find("no approved automatic repository mapping"),
+            std::string::npos);
+  EXPECT_EQ(output.find("subscription-manager"), std::string::npos);
+
+  output.clear();
+  os.pkg_mgr = PackageManager::Zypper;
+  options = {true, false};
+  EXPECT_EQ(PrepareTapeSupport(context, os, options, collect), 0);
+  EXPECT_TRUE(options.enabled);
+  EXPECT_NE(output.find("availability was not checked"), std::string::npos);
   EXPECT_TRUE(tools.LoggedCommands().empty());
 }
 
@@ -629,9 +708,12 @@ TEST(BareosSetupUnattended, ConfiguresWebUiWithoutPrintingAdminPassword)
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   testing::internal::CaptureStdout();
+  testing::internal::CaptureStderr();
   const int result = RunUnattendedSetup(context, options);
   const auto output = testing::internal::GetCapturedStdout();
+  const auto error_output = testing::internal::GetCapturedStderr();
   EXPECT_EQ(result, 0);
+  EXPECT_EQ(error_output.find("Setup did not complete"), std::string::npos);
   EXPECT_EQ(output.find("Initial WebUI password:"), std::string::npos);
   EXPECT_EQ(output.find("Password ="), std::string::npos);
   EXPECT_NE(output.find("not printed in unattended logs"), std::string::npos);
@@ -641,7 +723,8 @@ TEST(BareosSetupUnattended, ConfiguresWebUiWithoutPrintingAdminPassword)
             commands.end());
   EXPECT_TRUE(
       std::any_of(commands.begin(), commands.end(), [](const auto& command) {
-        return command.starts_with("install ")
+        return command.starts_with("sh -c ")
+               && command.find("set -C") != std::string::npos
                && command.find("console/admin.conf") != std::string::npos;
       }));
 }
@@ -672,7 +755,9 @@ TEST(BareosSetupUnattended, ReportsAdminConfigurationWriteFailure)
                       "chown", "a2enmod", "a2ensite", "a2enflag", "openssl",
                       "chmod", "cat"});
   tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
-  tools.SetToolScript("install", "exit 19\n");
+  tools.SetToolScript("sh",
+                      "if [ \"$2\" = 'test ! -e \"$1\"' ]; then exit 0; fi\n"
+                      "while IFS= read -r line; do :; done\nexit 19\n");
   SetupContext context;
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
@@ -680,9 +765,52 @@ TEST(BareosSetupUnattended, ReportsAdminConfigurationWriteFailure)
   const int result = RunUnattendedSetup(context, options);
   const auto output = testing::internal::GetCapturedStderr();
   EXPECT_EQ(result, 1);
-  EXPECT_NE(output.find("Command failed (exit 19): install"),
-            std::string::npos);
+  EXPECT_NE(output.find("Command failed (exit 19): sh"), std::string::npos);
   EXPECT_EQ(output.find("Password ="), std::string::npos);
+  EXPECT_NE(output.find(SetupAdminConfigPath()), std::string::npos);
+  EXPECT_NE(output.find("may have been created"), std::string::npos);
+}
+
+TEST(BareosSetupUnattended, ExplainsRecoveryAfterWebUiSetupFailure)
+{
+  FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
+                      "systemctl", "su", "postgresql-setup", "sh", "install",
+                      "chown", "a2enmod", "a2ensite", "a2enflag", "openssl",
+                      "chmod", "cat"});
+  tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
+  tools.SetToolScript("systemctl",
+                      "if [ \"$1\" = is-active ]; then exit 9; fi\nexit 0\n");
+  const auto config_path = tools.directory() / "admin.conf";
+  tools.SetToolScript(
+      "sh",
+      "case \"$2\" in *'set -C'*) "
+      "while IFS= read -r line; do printf '%s\\n' \"$line\"; done > '"
+          + config_path.string() + "';; esac\n");
+  SetupContext context;
+  UnattendedSetupOptions options;
+  options.override_repository_urls = {"https://ci.example/build/EL_9"};
+  testing::internal::CaptureStdout();
+  testing::internal::CaptureStderr();
+  const int result = RunUnattendedSetup(context, options);
+  const auto output = testing::internal::GetCapturedStdout();
+  const auto errors = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(result, 1);
+  EXPECT_NE(errors.find(SetupAdminConfigPath()), std::string::npos);
+  EXPECT_NE(errors.find("securely back it up"), std::string::npos);
+  EXPECT_NE(errors.find("not overwrite it"), std::string::npos);
+  EXPECT_NE(errors.find("not rolled back"), std::string::npos);
+  std::ifstream config(config_path);
+  const std::string content((std::istreambuf_iterator<char>(config)),
+                            std::istreambuf_iterator<char>());
+  const auto password_start = content.find("Password = \"");
+  ASSERT_NE(password_start, std::string::npos);
+  const auto first = password_start + std::string_view("Password = \"").size();
+  const auto last = content.find('"', first);
+  ASSERT_NE(last, std::string::npos);
+  const auto password = content.substr(first, last - first);
+  ASSERT_FALSE(password.empty());
+  EXPECT_EQ(output.find(password), std::string::npos);
+  EXPECT_EQ(errors.find(password), std::string::npos);
 }
 
 TEST(BareosSetupUnattended, PropagatesPackageInstallationFailure)
@@ -691,7 +819,11 @@ TEST(BareosSetupUnattended, PropagatesPackageInstallationFailure)
                       "systemctl", "su", "postgresql-setup"});
   tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
   for (const auto* tool : {"apt-get", "dnf", "yum", "zypper"}) {
-    tools.SetToolScript(tool, "exit 17\n");
+    tools.SetToolScript(tool,
+                        "echo \"" + std::string(tool) + " $*\" >> '"
+                            + (tools.directory() / "log.txt").string()
+                            + "'\ncase \" $* \" in *' install '*) exit 17;; "
+                              "esac\nexit 0\n");
   }
   SetupContext context;
   UnattendedSetupOptions options;
@@ -699,6 +831,11 @@ TEST(BareosSetupUnattended, PropagatesPackageInstallationFailure)
   options.webui = false;
   EXPECT_EQ(RunUnattendedSetup(context, options), 1);
   const auto commands = tools.LoggedCommands();
+  EXPECT_TRUE(
+      std::any_of(commands.begin(), commands.end(), [](const auto& command) {
+        return command.find(" install ") != std::string::npos
+               && command.find("bareos-director") != std::string::npos;
+      }));
   EXPECT_FALSE(
       std::any_of(commands.begin(), commands.end(), [](const auto& command) {
         return command.find("is-active") != std::string::npos
@@ -806,16 +943,16 @@ TEST(BareosSetupCommandRunner, DoesNotSearchDefaultPathsWhenPathIsUnsetOrEmpty)
   FakeToolPath fake_tools({"apt-get"}, false);
   OsInfo debian;
   debian.distro = "debian";
-  EXPECT_EQ(DetectPackageManager(debian), PackageManager::Apt);
+  EXPECT_EQ(DetectPackageManager(debian).manager, PackageManager::Apt);
 
   ASSERT_EQ(unsetenv("PATH"), 0);
   EXPECT_FALSE(FindExecutableInPath("apt-get"));
-  EXPECT_EQ(DetectPackageManager(debian), PackageManager::Unknown);
+  EXPECT_EQ(DetectPackageManager(debian).manager, PackageManager::Unknown);
   EXPECT_FALSE(SetupContext{}.IsToolAvailable(SetupTool::AptGet));
 
   ASSERT_EQ(setenv("PATH", "", 1), 0);
   EXPECT_FALSE(FindExecutableInPath("apt-get"));
-  EXPECT_EQ(DetectPackageManager(debian), PackageManager::Unknown);
+  EXPECT_EQ(DetectPackageManager(debian).manager, PackageManager::Unknown);
   EXPECT_FALSE(SetupContext{}.IsToolAvailable(SetupTool::AptGet));
 }
 
@@ -835,7 +972,7 @@ TEST(BareosSetupCommandRunner, FindsFirstExecutableAcrossPathComponents)
   EXPECT_FALSE(FindExecutableInPath("missing"));
   OsInfo debian;
   debian.distro = "debian";
-  EXPECT_EQ(DetectPackageManager(debian), PackageManager::Apt);
+  EXPECT_EQ(DetectPackageManager(debian).manager, PackageManager::Apt);
   EXPECT_TRUE(SetupContext{}.IsToolAvailable(SetupTool::AptGet));
 
   std::filesystem::permissions(first_dir + "/apt-get",
@@ -862,8 +999,35 @@ TEST(BareosSetupCommandRunner, DoesNotSearchCurrentDirectoryForEmptyComponents)
   EXPECT_FALSE(FindExecutableInPath("apt-get"));
   OsInfo debian;
   debian.distro = "debian";
-  EXPECT_EQ(DetectPackageManager(debian), PackageManager::Unknown);
+  EXPECT_EQ(DetectPackageManager(debian).manager, PackageManager::Unknown);
   EXPECT_FALSE(SetupContext{}.IsToolAvailable(SetupTool::AptGet));
+}
+
+TEST(BareosSetupCommandRunner, SkipsDirectoriesAndAcceptsExecutableSymlinks)
+{
+  FakeToolPath first({}, false);
+  FakeToolPath second({"apt-get"}, false);
+  const auto first_dir = first.directory();
+  const auto second_dir = second.directory();
+  std::filesystem::create_directory(first_dir / "apt-get");
+  ASSERT_EQ(setenv("PATH",
+                   (first_dir.string() + ":" + second_dir.string()).c_str(), 1),
+            0);
+
+  EXPECT_EQ(FindExecutableInPath("apt-get"), (second_dir / "apt-get").string());
+  ASSERT_EQ(setenv("PATH", first_dir.c_str(), 1), 0);
+  EXPECT_FALSE(FindExecutableInPath("apt-get"));
+  OsInfo debian;
+  debian.distro = "debian";
+  EXPECT_EQ(DetectPackageManager(debian).manager, PackageManager::Unknown);
+  EXPECT_FALSE(SetupContext{}.IsToolAvailable(SetupTool::AptGet));
+
+  ASSERT_TRUE(std::filesystem::remove(first_dir / "apt-get"));
+  std::filesystem::create_symlink(second_dir / "apt-get",
+                                  first_dir / "apt-get");
+  EXPECT_EQ(FindExecutableInPath("apt-get"), (first_dir / "apt-get").string());
+  EXPECT_EQ(DetectPackageManager(debian).manager, PackageManager::Apt);
+  EXPECT_TRUE(SetupContext{}.IsToolAvailable(SetupTool::AptGet));
 }
 
 TEST(BareosSetupCommandRunner, RestoresUnsetPathAfterFakeTools)
@@ -896,6 +1060,59 @@ TEST(BareosSetupCommandRunner, DeliversCompleteAndPartialOutputLines)
   EXPECT_EQ(stderr_lines, (std::vector<std::string>{"error", "last"}));
 }
 
+TEST(BareosSetupCommandRunner, ReapsChildAfterOutputCallbackThrows)
+{
+  for (const bool partial_line : {false, true}) {
+    SCOPED_TRACE(partial_line);
+    FakeToolPath tools({"sh"}, false);
+    const auto pid_file = tools.directory() / "pid";
+    const auto finished_file = tools.directory() / "finished";
+    std::string script = "printf '%s' \"$$\" > '" + pid_file.string() + "'\n";
+    if (partial_line) {
+      script += "printf partial\n";
+    } else {
+      script +=
+          "printf 'first\\n'\n"
+          "i=0\n"
+          "while [ \"$i\" -lt 10000 ]; do\n"
+          "  printf 'stdout output long enough to fill a pipe\\n'\n"
+          "  printf 'stderr output long enough to fill a pipe\\n' >&2\n"
+          "  i=$((i + 1))\n"
+          "done\n";
+    }
+    script += "printf finished > '" + finished_file.string() + "'\n";
+    tools.SetToolScript("sh", script);
+    SetupContext context;
+    const int first_free_fd = dup(STDERR_FILENO);
+    ASSERT_GE(first_free_fd, 0);
+    close(first_free_fd);
+    int calls = 0;
+    try {
+      context.Run(Sh({}), [&](std::string_view, std::string_view) {
+        ++calls;
+        throw std::runtime_error("output consumer disconnected");
+      });
+      ADD_FAILURE() << "Expected output callback failure";
+    } catch (const std::runtime_error& error) {
+      EXPECT_STREQ(error.what(), "output consumer disconnected");
+    }
+    EXPECT_EQ(calls, 1);
+    const int next_free_fd = dup(STDERR_FILENO);
+    ASSERT_GE(next_free_fd, 0);
+    EXPECT_EQ(next_free_fd, first_free_fd);
+    close(next_free_fd);
+    EXPECT_TRUE(std::filesystem::exists(finished_file));
+    std::ifstream pid_input(pid_file);
+    pid_t pid = -1;
+    pid_input >> pid;
+    ASSERT_GT(pid, 0);
+    int status = 0;
+    errno = 0;
+    EXPECT_EQ(waitpid(pid, &status, WNOHANG), -1);
+    EXPECT_EQ(errno, ECHILD);
+  }
+}
+
 TEST(BareosSetupCommandRunner, DeliversBoundedStandardInput)
 {
   std::string output;
@@ -907,6 +1124,48 @@ TEST(BareosSetupCommandRunner, DeliversBoundedStandardInput)
                            }),
       0);
   EXPECT_EQ(output, "setup input");
+}
+
+TEST(BareosSetupCommandRunner, BrokenPipePreservesSignalState)
+{
+  EXPECT_EXIT(
+      {
+        signal(SIGPIPE, SIG_DFL);
+        sigset_t signals;
+        sigemptyset(&signals);
+        sigaddset(&signals, SIGPIPE);
+        if (sigprocmask(SIG_UNBLOCK, &signals, nullptr) != 0) _exit(1);
+        int fds[2];
+        if (pipe(fds) != 0) _exit(2);
+        close(fds[0]);
+        if (command_runner_internal::WriteInput(fds[1], "input") != EPIPE)
+          _exit(3);
+        sigset_t mask;
+        if (sigprocmask(SIG_SETMASK, nullptr, &mask) != 0
+            || sigismember(&mask, SIGPIPE) != 0)
+          _exit(4);
+        if (sigprocmask(SIG_BLOCK, &signals, nullptr) != 0
+            || raise(SIGPIPE) != 0)
+          _exit(5);
+        if (command_runner_internal::WriteInput(fds[1], "input") != EPIPE)
+          _exit(6);
+        sigset_t pending;
+        if (sigpending(&pending) != 0 || sigismember(&pending, SIGPIPE) != 1)
+          _exit(7);
+        if (sigprocmask(SIG_SETMASK, nullptr, &mask) != 0
+            || sigismember(&mask, SIGPIPE) != 1)
+          _exit(8);
+        timespec no_wait{};
+        if (sigtimedwait(&signals, nullptr, &no_wait) != SIGPIPE) _exit(9);
+        if (signal(SIGPIPE, SIG_IGN) == SIG_ERR
+            || sigprocmask(SIG_UNBLOCK, &signals, nullptr) != 0)
+          _exit(10);
+        if (command_runner_internal::WriteInput(fds[1], "input") != EPIPE)
+          _exit(11);
+        close(fds[1]);
+        _exit(0);
+      },
+      ::testing::ExitedWithCode(0), "");
 }
 
 TEST(BareosSetupCommandRunner, RejectsInputExceedingPipeBuf)
@@ -1065,6 +1324,179 @@ TEST(BareosSetupSession, PreviewsActionsWithoutChangingState)
   session.join();
 }
 
+TEST(BareosSetupSession, FailedRollbackPreservesProgressForRetry)
+{
+  FakeToolPath fake_tools({"sh", "install", "chown", "systemctl", "rm"}, false);
+  fake_tools.SetToolScript(
+      "sh",
+      "if [ \"$2\" = 'test ! -e \"$1\"' ]; then exit 0; fi\n"
+      "while IFS= read -r line; do :; done\nexit 0\n");
+  fake_tools.SetToolScript("rm", "echo remove-attempt\nexit 17\n");
+  int sockets[2];
+  ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
+  SetupContext context;
+  std::thread session([&] {
+    RunSetupSession(sockets[0], context);
+    close(sockets[0]);
+  });
+
+  try {
+    WsCodec client = WsCodec::FromUpgradedConnection(sockets[1], {},
+                                                     std::chrono::seconds(2));
+    client.SendText(R"({"action":"run","step":"admin"})");
+    std::string message;
+    do {
+      message = client.RecvMessage();
+    } while (message.find("\"type\":\"done\"") == std::string::npos
+             && message.find("\"type\":\"error\"") == std::string::npos);
+    EXPECT_NE(message.find("\"exit_code\":0"), std::string::npos);
+
+    client.SendText(R"({"action":"state"})");
+    const auto state_before = client.RecvMessage();
+    EXPECT_NE(state_before.find("\"admin\""), std::string::npos);
+
+    client.SendText(R"({"action":"rollback"})");
+    do {
+      message = client.RecvMessage();
+    } while (message.find("\"type\":\"error\"") == std::string::npos
+             && message.find("\"type\":\"rollback_complete\"")
+                    == std::string::npos);
+    EXPECT_NE(message.find("\"type\":\"error\""), std::string::npos);
+    EXPECT_NE(message.find("\"step\":\"rollback\""), std::string::npos);
+    EXPECT_NE(message.find("exit 17"), std::string::npos);
+    client.SendText(R"({"action":"state"})");
+    EXPECT_EQ(client.RecvMessage(), state_before);
+
+    fake_tools.SetToolScript("rm", "echo remove-attempt\nexit 0\n");
+    client.SendText(R"({"action":"rollback"})");
+    bool retried_removal = false;
+    do {
+      message = client.RecvMessage();
+      retried_removal |= message.find("remove-attempt") != std::string::npos;
+    } while (message.find("\"type\":\"error\"") == std::string::npos
+             && message.find("\"type\":\"rollback_complete\"")
+                    == std::string::npos);
+    EXPECT_TRUE(retried_removal);
+    EXPECT_NE(message.find("\"type\":\"rollback_complete\""),
+              std::string::npos);
+    client.SendText(R"({"action":"state"})");
+    EXPECT_NE(client.RecvMessage().find("\"completed\":[]"), std::string::npos);
+    client.SendClose();
+  } catch (...) {
+    shutdown(sockets[1], SHUT_RDWR);
+    close(sockets[1]);
+    session.join();
+    throw;
+  }
+  close(sockets[1]);
+  session.join();
+}
+
+TEST(BareosSetupSession, RetriesPartiallyCreatedAdminConfiguration)
+{
+  for (const std::string failing_tool : {"chown", "systemctl"}) {
+    SCOPED_TRACE(failing_tool);
+    FakeToolPath fake_tools({"sh", "install", "chown", "systemctl", "rm"},
+                            false);
+    const auto config_path = fake_tools.directory() / "admin.conf";
+    fake_tools.SetToolScript(
+        "sh",
+        "if [ \"$2\" = 'test ! -e \"$1\"' ]; then exit 0; fi\n"
+        "while IFS= read -r line; do printf '%s\\n' \"$line\"; "
+        "done > '"
+            + config_path.string() + "'\n");
+    fake_tools.SetToolScript(failing_tool, "exit 17\n");
+    int sockets[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
+    SetupContext context;
+    std::thread session([&] {
+      RunSetupSession(sockets[0], context);
+      close(sockets[0]);
+    });
+
+    try {
+      WsCodec client = WsCodec::FromUpgradedConnection(sockets[1], {},
+                                                       std::chrono::seconds(2));
+      client.SendText(R"({"action":"run","step":"admin"})");
+      std::string message;
+      bool credentials_before_success = false;
+      do {
+        message = client.RecvMessage();
+        credentials_before_success
+            |= message.find("\"type\":\"admin_credentials\"")
+               != std::string::npos;
+      } while (message.find("\"type\":\"done\"") == std::string::npos
+               && message.find("\"type\":\"error\"") == std::string::npos);
+      EXPECT_NE(message.find("\"exit_code\":1"), std::string::npos);
+      EXPECT_FALSE(credentials_before_success);
+      std::ifstream config(config_path);
+      const std::string content((std::istreambuf_iterator<char>(config)),
+                                std::istreambuf_iterator<char>());
+
+      fake_tools.SetToolScript(failing_tool, "exit 0\n");
+      client.SendText(R"({"action":"run","step":"admin"})");
+      std::string credential_message;
+      bool wrote_again = false;
+      do {
+        message = client.RecvMessage();
+        if (message.find("\"type\":\"admin_credentials\"")
+            != std::string::npos) {
+          credential_message = message;
+        }
+        wrote_again |= message.find("set -C") != std::string::npos;
+      } while (message.find("\"type\":\"done\"") == std::string::npos
+               && message.find("\"type\":\"error\"") == std::string::npos);
+      EXPECT_NE(message.find("\"exit_code\":0"), std::string::npos);
+      EXPECT_FALSE(wrote_again);
+      json_error_t error{};
+      json_t* credentials = json_loads(credential_message.c_str(), 0, &error);
+      const char* password
+          = credentials
+                ? json_string_value(json_object_get(credentials, "password"))
+                : nullptr;
+      EXPECT_NE(password, nullptr);
+      std::string generated_password;
+      if (password) {
+        generated_password = password;
+        EXPECT_NE(content.find("Password = \"" + std::string(password) + "\""),
+                  std::string::npos);
+      }
+      if (credentials) json_decref(credentials);
+
+      client.SendText(R"({"action":"state"})");
+      message = client.RecvMessage();
+      EXPECT_EQ(message.find("\"type\":\"admin_credentials\""),
+                std::string::npos);
+      if (!generated_password.empty()) {
+        EXPECT_EQ(message.find(generated_password), std::string::npos);
+      }
+      client.SendText(R"({"action":"run","step":"admin"})");
+      message = client.RecvMessage();
+      EXPECT_NE(message.find("\"type\":\"done\""), std::string::npos);
+      if (!generated_password.empty()) {
+        EXPECT_EQ(message.find(generated_password), std::string::npos);
+      }
+
+      client.SendText(R"({"action":"rollback"})");
+      do {
+        message = client.RecvMessage();
+      } while (message.find("\"type\":\"rollback_complete\"")
+                   == std::string::npos
+               && message.find("\"type\":\"error\"") == std::string::npos);
+      EXPECT_NE(message.find("\"type\":\"rollback_complete\""),
+                std::string::npos);
+      client.SendClose();
+    } catch (...) {
+      shutdown(sockets[1], SHUT_RDWR);
+      close(sockets[1]);
+      session.join();
+      throw;
+    }
+    close(sockets[1]);
+    session.join();
+  }
+}
+
 TEST(BareosSetupCommandRunner, ReportsNoMissingToolsWhenAllPresent)
 {
   FakeToolPath fake_tools(
@@ -1076,7 +1508,8 @@ TEST(BareosSetupCommandRunner, ReportsNoMissingToolsWhenAllPresent)
 TEST(BareosSetupCommandRunner, ReportsMissingPackageManager)
 {
   FakeToolPath fake_tools(
-      {"curl", "bash", "install", "chown", "systemctl", "su", "sh"});
+      {"curl", "bash", "install", "chown", "systemctl", "su", "sh", "rm"},
+      false);
   SetupContext context;
   const auto missing = context.MissingRequiredTools(PackageManager::Zypper);
   EXPECT_NE(std::find(missing.begin(), missing.end(), "zypper"), missing.end());
@@ -1107,14 +1540,12 @@ TEST(BareosSetupCommandRunner, ChecksPackageSpecificPostInstallTools)
 
 TEST(BareosSetupCommandRunner, RequiresSuForRunningCatalogScriptsAsPostgres)
 {
-  // "su" is required so the catalog scripts (which must run as the
-  // "postgres" OS user) can be started at all; verify it is part of the
-  // fixed required-tools set regardless of the detected package manager.
   FakeToolPath fake_tools(
-      {"curl", "bash", "install", "chown", "systemctl", "su", "sh", "dnf"});
+      {"curl", "bash", "install", "chown", "systemctl", "sh", "dnf", "rm"},
+      false);
   SetupContext context;
-  ASSERT_TRUE(context.IsToolAvailable(SetupTool::Su));
-  EXPECT_TRUE(context.MissingRequiredTools(PackageManager::Dnf).empty());
+  const auto missing = context.MissingRequiredTools(PackageManager::Dnf);
+  EXPECT_EQ(missing, (std::vector<std::string>{"su"}));
 }
 
 TEST(BareosSetupStepsShared, BuildsPostgresInitCmdConsistentlyWithToolLookup)
@@ -1201,28 +1632,6 @@ TEST(BareosSetupStepsShared, BuildsRunAsPostgresCmd)
       BuildRunAsPostgresCmd("/usr/lib/bareos/scripts/grant_bareos_privileges"),
       Su({"postgres", "-c",
           "/usr/lib/bareos/scripts/grant_bareos_privileges"}));
-}
-
-TEST(BareosSetupStepsShared, BuildsNetworkCheckCmdForCommunityRepo)
-{
-  const auto command = BuildNetworkCheckCmd("community");
-  ASSERT_TRUE(command);
-  const auto argv = command->Argv();
-
-  // The URL must end in a slash so the check does not merely observe a
-  // redirect, and the response must be discarded rather than written to
-  // stdout: a reachability probe has no use for the body, and writing it
-  // made curl fail with "client returned ERROR on write" in the installer.
-  EXPECT_EQ(argv.back(), "https://download.bareos.org/current/");
-  EXPECT_NE(std::find(argv.begin(), argv.end(), "--location"), argv.end());
-  const auto output = std::find(argv.begin(), argv.end(), "--output");
-  ASSERT_NE(output, argv.end());
-  EXPECT_EQ(*(output + 1), "/dev/null");
-}
-
-TEST(BareosSetupStepsShared, BuildsNoUnauthenticatedSubscriptionNetworkCheck)
-{
-  EXPECT_FALSE(BuildNetworkCheckCmd("subscription"));
 }
 
 TEST(BareosSetupStepsShared, BuildsMtxAvailabilityCheck)
@@ -1333,6 +1742,14 @@ TEST(BareosSetupStepsShared, BuildsZypperInstallWithAutoKeyImport)
                     "bareos-director"}));
 }
 
+TEST(BareosSetupStepsShared, RejectsUnknownPackageManagerForInstall)
+{
+  EXPECT_THROW(BuildInstallCmd(PackageManager::Unknown, {}),
+               std::invalid_argument);
+  EXPECT_THROW(BuildInstallCmd(PackageManager::Unknown, {"bareos-director"}),
+               std::invalid_argument);
+}
+
 TEST(BareosSetupStepsShared, JoinsSimpleCommandForDisplayWithoutQuoting)
 {
   EXPECT_EQ(
@@ -1372,6 +1789,16 @@ TEST(BareosSetupStepsShared, BuildsCurlUserConfig)
             "user = \"login:hunter2\"\n");
   EXPECT_EQ(BuildCurlUserConfig("login", "quote\"slash\\"),
             "user = \"login:quote\\\"slash\\\\\"\n");
+}
+
+TEST(BareosSetupStepsShared, RejectsUnsafeCurlCredentialCharacters)
+{
+  for (const char ch : {'\r', '\n', '\0'}) {
+    const std::string unsafe = std::string("before") + ch + "after";
+    EXPECT_THROW(BuildCurlUserConfig(unsafe, "password"),
+                 std::invalid_argument);
+    EXPECT_THROW(BuildCurlUserConfig("login", unsafe), std::invalid_argument);
+  }
 }
 
 TEST(BareosSetupStepsShared, RejectsExistingSetupConfigsBeforeOverwrite)
@@ -1424,25 +1851,91 @@ TEST(BareosSetupStepsShared, OwnsOnlyTheAdminConfigPath)
             "/etc/bareos/bareos-dir.d/console/admin.conf");
 }
 
-TEST(BareosSetupStepsShared, AcceptsSameOriginRequests)
+TEST(BareosSetupStepsShared, CreatesAdminConfigWithoutClobbering)
 {
-  EXPECT_TRUE(IsValidSetupOrigin("http://127.0.0.1:19101", "127.0.0.1:19101"));
-  EXPECT_TRUE(IsValidSetupOrigin("http://localhost:19101", "localhost:19101"));
-  EXPECT_TRUE(IsValidSetupOrigin("http://[::1]:19101", "[::1]:19101"));
-  // An admin-chosen --listen address/port is accepted too, as long as
-  // Origin and Host agree.
-  EXPECT_TRUE(
-      IsValidSetupOrigin("http://192.168.1.5:19101", "192.168.1.5:19101"));
+  SetupContext context;
+  const auto temporary = context.CreateTemporaryFile("exclusive-config-test");
+  const auto directory = temporary.parent_path();
+  const auto target = directory / "nested" / "admin.conf";
+  const auto output = [](std::string_view, std::string_view) {};
+  const auto command = BuildExclusiveConfigWriteCmd(target.string());
+  ASSERT_EQ(context.RunWithInput(command, "original\n", output), 0);
+  EXPECT_EQ(std::filesystem::status(target).permissions()
+                & std::filesystem::perms::mask,
+            std::filesystem::perms::owner_read
+                | std::filesystem::perms::owner_write
+                | std::filesystem::perms::group_read);
+  EXPECT_NE(context.RunWithInput(command, "", output), 0);
+  std::ifstream file(target);
+  EXPECT_EQ(std::string((std::istreambuf_iterator<char>(file)),
+                        std::istreambuf_iterator<char>()),
+            "original\n");
+
+  const auto link = directory / "dangling";
+  std::filesystem::create_symlink(directory / "missing", link);
+  EXPECT_NE(context.RunWithInput(BuildExclusiveConfigWriteCmd(link.string()),
+                                 "", output),
+            0);
+  EXPECT_FALSE(std::filesystem::exists(directory / "missing"));
+  std::filesystem::remove(link);
+  std::filesystem::remove(target);
+  std::filesystem::remove(target.parent_path());
+  context.Remove(temporary);
 }
 
-TEST(BareosSetupStepsShared, RejectsCrossOriginOrMissingHeaders)
+TEST(BareosSetupStepsShared, ConcurrentAdminConfigCreationHasOneWinner)
 {
-  EXPECT_FALSE(
-      IsValidSetupOrigin("http://evil.example:19101", "127.0.0.1:19101"));
-  EXPECT_FALSE(IsValidSetupOrigin("http://127.0.0.1:19101", ""));
-  EXPECT_FALSE(IsValidSetupOrigin("", "127.0.0.1:19101"));
-  // Port mismatch between Origin and Host must be rejected too.
-  EXPECT_FALSE(IsValidSetupOrigin("http://127.0.0.1:19102", "127.0.0.1:19101"));
+  SetupContext context;
+  const auto temporary = context.CreateTemporaryFile("exclusive-config-race");
+  const auto target = temporary.parent_path() / "admin.conf";
+  const auto command = BuildExclusiveConfigWriteCmd(target.string());
+  std::barrier start(2);
+  std::array<int, 2> results{-1, -1};
+  std::array<std::string, 2> errors;
+  std::array<std::thread, 2> writers;
+  for (size_t i = 0; i < writers.size(); ++i) {
+    writers[i] = std::thread([&, i] {
+      start.arrive_and_wait();
+      try {
+        results[i]
+            = context.RunWithInput(command, i == 0 ? "first\n" : "second\n",
+                                   [](std::string_view, std::string_view) {});
+      } catch (const std::exception& error) {
+        errors[i] = error.what();
+      }
+    });
+  }
+  for (auto& writer : writers) writer.join();
+  EXPECT_EQ(std::count(results.begin(), results.end(), 0), 1);
+  for (size_t i = 0; i < results.size(); ++i) {
+    EXPECT_TRUE(results[i] == 0 || results[i] > 0 || !errors[i].empty());
+  }
+  std::ifstream file(target);
+  const std::string content((std::istreambuf_iterator<char>(file)),
+                            std::istreambuf_iterator<char>());
+  EXPECT_EQ(content, results[0] == 0 ? "first\n" : "second\n");
+  std::filesystem::remove(target);
+  context.Remove(temporary);
+}
+
+TEST(BareosSetupStepsShared, ReportsMissingAdminConfigWriteTools)
+{
+  SetupContext context;
+  ASSERT_TRUE(context.IsToolAvailable(SetupTool::Sh));
+  const auto temporary = context.CreateTemporaryFile("exclusive-config-tools");
+  const auto target = temporary.parent_path() / "admin.conf";
+  FakeToolPath empty_path({}, false);
+  std::string output;
+  EXPECT_NE(
+      context.RunWithInput(BuildExclusiveConfigWriteCmd(target.string()), "",
+                           [&output](std::string_view line, std::string_view) {
+                             output += line;
+                           }),
+      0);
+  EXPECT_NE(output.find("mkdir, chmod, and cat are required"),
+            std::string::npos);
+  EXPECT_FALSE(std::filesystem::exists(target));
+  context.Remove(temporary);
 }
 
 namespace {
@@ -1454,7 +1947,9 @@ namespace {
 int RunStepDiscardingOutput(const std::string& step,
                             const std::string& json_message = "{}",
                             bool peer_is_loopback = true,
-                            bool dry_run = false)
+                            bool dry_run = false,
+                            const std::filesystem::path& catalog_marker
+                            = "/var/lib/bareos/.catalog-initialized")
 {
   int sockets[2];
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
@@ -1469,8 +1964,9 @@ int RunStepDiscardingOutput(const std::string& step,
   // throws (e.g. an unsupported-platform check) -- otherwise a joinable
   // std::thread destructing during stack unwinding calls std::terminate().
   try {
-    const int result = RunSetupStepForTests(sockets[0], step, json_message,
-                                            peer_is_loopback, dry_run);
+    const int result
+        = RunSetupStepForTests(sockets[0], step, json_message, peer_is_loopback,
+                               dry_run, catalog_marker);
     close(sockets[0]);
     drain.join();
     return result;
@@ -1497,7 +1993,8 @@ TEST(BareosSetupSessionOrchestration,
   }
   FakeToolPath fake_tools(
       {"bash", "postgresql-setup", "systemctl", "su", "install"});
-  ASSERT_EQ(RunStepDiscardingOutput("catalog"), 0);
+  const auto marker = fake_tools.directory() / "catalog-marker";
+  ASSERT_EQ(RunStepDiscardingOutput("catalog", "{}", true, false, marker), 0);
   const auto commands = fake_tools.LoggedCommands();
   ASSERT_FALSE(commands.empty());
   const auto daemon_services = BuildBareosDaemonServiceNames(os.pkg_mgr);
@@ -1514,9 +2011,8 @@ TEST(BareosSetupSessionOrchestration,
   // not before.
   if (BuildCatalogInitScripts(os.pkg_mgr).empty()) {
     const auto marker_it
-        = std::find_if(commands.begin(), commands.end(), [](const auto& line) {
-            return line.find("/var/lib/bareos/.catalog-initialized")
-                   != std::string::npos;
+        = std::find_if(commands.begin(), commands.end(), [&](const auto& line) {
+            return line.find(marker.string()) != std::string::npos;
           });
     ASSERT_NE(marker_it, commands.end());
     EXPECT_LT(marker_it - commands.begin(), enable_it - commands.begin());
@@ -1528,6 +2024,78 @@ TEST(BareosSetupSessionOrchestration,
     ASSERT_NE(grant_it, commands.end());
     EXPECT_LT(grant_it - commands.begin(), enable_it - commands.begin());
   }
+}
+
+TEST(BareosSetupSessionOrchestration, ValidatesCatalogBeforeTrustingMarker)
+{
+  for (const bool catalog_healthy : {true, false}) {
+    SCOPED_TRACE(catalog_healthy);
+    FakeToolPath tools({"systemctl", "bareos-dir", "install", "su"});
+    const auto marker = tools.directory() / "catalog-marker";
+    std::ofstream(marker) << "marker";
+    const auto log = tools.directory() / "log.txt";
+    tools.SetToolScript(
+        "systemctl",
+        "echo \"systemctl $*\" >> '" + log.string()
+            + "'\n"
+              "case \"$*\" in\n"
+              "  *--property=User*) echo bareos ;;\n"
+              "  *--property=Group*) echo bareos ;;\n"
+              "esac\n");
+    if (!catalog_healthy) {
+      tools.SetToolScript("bareos-dir", "echo \"bareos-dir $*\" >> '"
+                                            + log.string() + "'\nexit 1\n");
+    }
+
+    if (catalog_healthy) {
+      EXPECT_EQ(RunStepDiscardingOutput("catalog", "{}", true, false, marker),
+                0);
+    } else {
+      try {
+        RunStepDiscardingOutput("catalog", "{}", true, false, marker);
+        ADD_FAILURE() << "Expected catalog validation failure";
+      } catch (const std::runtime_error& error) {
+        EXPECT_NE(std::string(error.what()).find("could not be validated"),
+                  std::string::npos);
+      }
+    }
+    const auto commands = tools.LoggedCommands();
+    EXPECT_NE(std::find(commands.begin(), commands.end(),
+                        "bareos-dir -t --user bareos --group bareos"),
+              commands.end());
+    const auto started = std::find_if(
+        commands.begin(), commands.end(), [](const auto& command) {
+          return command.starts_with("systemctl enable --now");
+        });
+    EXPECT_EQ(started != commands.end(), catalog_healthy);
+    EXPECT_TRUE(std::filesystem::exists(marker));
+    EXPECT_TRUE(
+        std::none_of(commands.begin(), commands.end(), [](const auto& command) {
+          return command.starts_with("su ") || command.starts_with("install ");
+        }));
+  }
+}
+
+TEST(BareosSetupSessionOrchestration, RefusesUnverifiableDirectorServiceGroup)
+{
+  FakeToolPath tools({"systemctl", "bareos-dir"});
+  const auto marker = tools.directory() / "catalog-marker";
+  std::ofstream(marker) << "marker";
+  tools.SetToolScript(
+      "systemctl", "case \"$*\" in *--property=User*) echo bareos ;; esac\n");
+  EXPECT_THROW(RunStepDiscardingOutput("catalog", "{}", true, false, marker),
+               std::runtime_error);
+  EXPECT_TRUE(tools.LoggedCommands().empty());
+}
+
+TEST(BareosSetupSessionOrchestration, RefusesUninspectableCatalogMarker)
+{
+  FakeToolPath tools({"systemctl", "install", "su"});
+  const auto marker = tools.directory() / "loop";
+  std::filesystem::create_symlink("loop", marker);
+  EXPECT_THROW(RunStepDiscardingOutput("catalog", "{}", true, false, marker),
+               std::runtime_error);
+  EXPECT_TRUE(tools.LoggedCommands().empty());
 }
 
 TEST(BareosSetupSessionOrchestration, ValidatesTapeChoicesBeforeCommands)
@@ -1570,8 +2138,8 @@ TEST(BareosSetupSessionOrchestration, AdminStepWritesWebuiTlsPskConsole)
                         | std::filesystem::perms::others_read
                         | std::filesystem::perms::others_exec);
         };
-  write_shim("install",
-             "echo \"install $*\" >> '" + log_path.string() + "'\n"
+  write_shim("sh",
+             "if [ \"$2\" = 'test ! -e \"$1\"' ]; then exit 0; fi\n"
              "cat > '" + resource_path.string() + "'\n"
              "exit 0\n");
   write_shim("chown",
@@ -1703,14 +2271,16 @@ TEST(BareosSetupSessionOrchestration, InstallPackagesRunsThePackageManager)
   const auto install_argv = install_cmd.Argv();
   ASSERT_FALSE(install_argv.empty());
   FakeToolPath fake_tools({install_argv.front(), "systemctl", "zypper"});
-  RunStepDiscardingOutput("packages");
+  ASSERT_EQ(RunStepDiscardingOutput("packages"), 0);
   const auto commands = fake_tools.LoggedCommands();
   ASSERT_FALSE(commands.empty());
-  EXPECT_NE(std::find_if(commands.begin(), commands.end(),
-                         [&install_cmd](const auto& line) {
-                           return line.find(install_cmd.Argv().front())
-                                  != std::string::npos;
-                         }),
+  EXPECT_NE(std::find_if(
+                commands.begin(), commands.end(),
+                [&install_cmd](const auto& line) {
+                  return line.starts_with(install_cmd.Argv().front() + " ")
+                         && line.find(" install ") != std::string::npos
+                         && line.find("bareos-director") != std::string::npos;
+                }),
             commands.end());
 }
 
@@ -1749,69 +2319,96 @@ TEST(BareosSetupSessionOrchestration,
   EXPECT_TRUE(fake_tools.LoggedCommands().empty());
 }
 
-TEST(BareosSetupSessionOrchestration,
-     RepositoryStepBlocksDownloadWhenNetworkCheckFails)
+TEST(BareosSetupSessionOrchestration, RepositoryDownloadStopsOnFailure)
 {
-  // Regression test: the pre-flight reachability probe added to
-  // InstallRepository() must run before the real repository script
-  // download/run, and a failing probe must stop the step immediately.
   const auto os = DetectOs();
   if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
     GTEST_SKIP() << "bareos-setup orchestration is Linux-only";
   }
-  const std::string dir_path = (std::filesystem::temp_directory_path()
-                                / "bareos-setup-test-curl-fail-XXXXXX")
-                                   .string();
-  std::vector<char> buffer(dir_path.begin(), dir_path.end());
-  buffer.push_back('\0');
-  ASSERT_NE(mkdtemp(buffer.data()), nullptr);
-  const std::filesystem::path fake_dir = buffer.data();
-  const std::filesystem::path log_path = fake_dir / "log.txt";
-
-  const auto write_shim
-      = [&](const std::string& name, const std::string& body) {
-          const std::filesystem::path shim = fake_dir / name;
-          std::ofstream out(shim);
-          out << "#!/bin/sh\n" << body;
-          out.close();
-          std::filesystem::permissions(
-              shim, std::filesystem::perms::owner_all
-                        | std::filesystem::perms::group_read
-                        | std::filesystem::perms::group_exec
-                        | std::filesystem::perms::others_read
-                        | std::filesystem::perms::others_exec);
-        };
-  write_shim("curl",
-             "echo \"curl $*\" >> '" + log_path.string() + "'\nexit 1\n");
-  write_shim("bash",
-             "echo \"bash $*\" >> '" + log_path.string() + "'\nexit 0\n");
-
-  const char* current_path = getenv("PATH");
-  const std::string old_path = current_path != nullptr ? current_path : "";
-  setenv("PATH", (fake_dir.string() + ":" + old_path).c_str(), 1);
+  FakeToolPath tools({"curl", "bash"});
+  tools.SetToolScript("curl", "echo \"curl $*\" >> '"
+                                  + (tools.directory() / "log.txt").string()
+                                  + "'\nexit 1\n");
 
   const std::string json_message = "{\"distro\":\"" + os.distro
                                    + "\",\"version\":\"" + os.version
                                    + "\",\"repository\":\"community\"}";
-  const int result = RunStepDiscardingOutput("repository", json_message);
-
-  setenv("PATH", old_path.c_str(), 1);
-  std::vector<std::string> commands;
-  {
-    std::ifstream in(log_path);
-    std::string line;
-    while (std::getline(in, line)) commands.push_back(line);
+  try {
+    RunStepDiscardingOutput("repository", json_message);
+    FAIL() << "Expected repository download failure";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(
+        std::string(error.what()).find(BuildRepoOsPath(os.distro, os.version)),
+        std::string::npos);
+    EXPECT_NE(std::string(error.what()).find("network connectivity"),
+              std::string::npos);
   }
-  std::error_code ec;
-  std::filesystem::remove_all(fake_dir, ec);
+  const auto commands = tools.LoggedCommands();
+  ASSERT_EQ(commands.size(), 1);
+  EXPECT_NE(commands[0].find("add_bareos_repositories.sh"), std::string::npos);
+  EXPECT_EQ(commands[0].find("--head"), std::string::npos);
+}
 
-  EXPECT_NE(result, 0);
-  ASSERT_FALSE(commands.empty());
-  EXPECT_NE(commands[0].find("curl"), std::string::npos);
-  EXPECT_TRUE(
-      std::find_if(commands.begin(), commands.end(),
-                   [](const auto& line) { return line.rfind("bash ", 0) == 0; })
-      == commands.end());
+TEST(BareosSetupSessionOrchestration, RepositoryDownloadDoesNotRequireHead)
+{
+  const auto os = DetectOs();
+  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
+    GTEST_SKIP() << "requires a recognised distribution";
+  }
+  FakeToolPath tools({"curl", "bash", PackageManagerName(os.pkg_mgr)});
+  tools.SetToolScript("curl", "echo \"curl $*\" >> '"
+                                  + (tools.directory() / "log.txt").string()
+                                  + "'\ncase \" $* \" in *' --head '*) exit 1 ;; esac\n"
+                                    "exit 0\n");
+  const std::string message = "{\"distro\":\"" + os.distro + "\",\"version\":\""
+                              + os.version + "\",\"repository\":\"community\"}";
+  EXPECT_EQ(RunStepDiscardingOutput("repository", message), 0);
+  const auto commands = tools.LoggedCommands();
+  ASSERT_GE(commands.size(), 2);
+  EXPECT_NE(commands[0].find("add_bareos_repositories.sh"), std::string::npos);
+  EXPECT_EQ(commands[0].find("--head"), std::string::npos);
+  EXPECT_TRUE(commands[1].starts_with("bash "));
+}
+
+TEST(BareosSetupSessionOrchestration, SubscriptionUsesAuthenticatedDownloads)
+{
+  const auto os = DetectOs();
+  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
+    GTEST_SKIP() << "requires a recognised distribution";
+  }
+  for (const bool succeeds : {false, true}) {
+    FakeToolPath tools({"curl", "bash", PackageManagerName(os.pkg_mgr)});
+    tools.SetToolScript(
+        "curl", "echo \"curl $*\" >> '"
+                    + (tools.directory() / "log.txt").string()
+                    + "'\ncase \" $* \" in *' --head '*) exit 1 ;; esac\n"
+                      "cat >/dev/null\n"
+                      "case \"$*\" in */bareos/release/) "
+                      "echo '<a href=\"25/\">25</a>'; exit 0 ;; esac\n"
+                    + (succeeds ? "exit 0\n" : "exit 1\n"));
+    const std::string message
+        = "{\"distro\":\"" + os.distro + "\",\"version\":\"" + os.version
+          + "\",\"repository\":\"subscription\",\"repository_login\":\"login\","
+            "\"repository_password\":\"password\",\"repo_os_path\":\""
+          + BuildRepoOsPath(os.distro, os.version) + "\"}";
+    try {
+      EXPECT_EQ(RunStepDiscardingOutput("repository", message), 0);
+      EXPECT_TRUE(succeeds);
+    } catch (const std::runtime_error& error) {
+      EXPECT_FALSE(succeeds);
+      EXPECT_NE(std::string(error.what()).find("subscription credentials"),
+                std::string::npos);
+    }
+    const auto commands = tools.LoggedCommands();
+    ASSERT_GE(commands.size(), 2);
+    EXPECT_NE(commands[0].find("/bareos/release/"), std::string::npos);
+    EXPECT_NE(commands[1].find("/25/"), std::string::npos);
+    for (const auto& command : commands) {
+      EXPECT_EQ(command.find("--head"), std::string::npos);
+      EXPECT_EQ(command.find("password"), std::string::npos);
+    }
+    EXPECT_EQ(commands.size() > 2, succeeds);
+  }
 }
 
 TEST(BareosSetupSessionOrchestration,
@@ -1899,6 +2496,20 @@ TEST(BareosSetupStepsShared, ParsesEscapedOsReleaseCharacters)
   EXPECT_EQ(info.pretty_name, "Test $release\"");
 }
 
+TEST(BareosSetupStepsShared, PreservesShellBackslashesAccordingToQuoteStyle)
+{
+  const auto info = ParseOsRelease(
+      R"(PRETTY_NAME='single\path\$literal')"
+      "\n"
+      R"(VERSION_CODENAME="double\q \$dollar \`tick \"quote\" \\slash")"
+      "\n"
+      R"(VERSION_ID=13\_stable)"
+      "\n");
+  EXPECT_EQ(info.pretty_name, R"(single\path\$literal)");
+  EXPECT_EQ(info.codename, R"(double\q $dollar `tick "quote" \slash)");
+  EXPECT_EQ(info.version, "13_stable");
+}
+
 TEST(BareosSetupStepsShared, DetectsOsWithoutFailingOnUnknownSystems)
 {
   // DetectOs() must never throw: the wizard has to stay usable on systems
@@ -1913,15 +2524,15 @@ TEST(BareosSetupStepsShared, SelectsPackageManagerFromDistribution)
 
   OsInfo debian;
   debian.distro = "debian";
-  EXPECT_EQ(DetectPackageManager(debian), PackageManager::Apt);
+  EXPECT_EQ(DetectPackageManager(debian).manager, PackageManager::Apt);
 
   OsInfo fedora;
   fedora.distro = "fedora";
-  EXPECT_EQ(DetectPackageManager(fedora), PackageManager::Dnf);
+  EXPECT_EQ(DetectPackageManager(fedora).manager, PackageManager::Dnf);
 
   OsInfo suse;
   suse.distro = "opensuse-leap";
-  EXPECT_EQ(DetectPackageManager(suse), PackageManager::Zypper);
+  EXPECT_EQ(DetectPackageManager(suse).manager, PackageManager::Zypper);
 }
 
 TEST(BareosSetupStepsShared, SelectsPackageManagerFromIdLike)
@@ -1931,12 +2542,12 @@ TEST(BareosSetupStepsShared, SelectsPackageManagerFromIdLike)
   OsInfo mint;
   mint.distro = "linuxmint";
   mint.id_like = {"ubuntu", "debian"};
-  EXPECT_EQ(DetectPackageManager(mint), PackageManager::Apt);
+  EXPECT_EQ(DetectPackageManager(mint).manager, PackageManager::Apt);
 
   OsInfo rocky;
   rocky.distro = "rocky";
   rocky.id_like = {"rhel", "fedora"};
-  EXPECT_EQ(DetectPackageManager(rocky), PackageManager::Dnf);
+  EXPECT_EQ(DetectPackageManager(rocky).manager, PackageManager::Dnf);
 }
 
 TEST(BareosSetupStepsShared, UsesYumWhenDnfIsUnavailableOnRpmFamily)
@@ -1945,21 +2556,60 @@ TEST(BareosSetupStepsShared, UsesYumWhenDnfIsUnavailableOnRpmFamily)
 
   OsInfo rhel;
   rhel.distro = "rhel";
-  EXPECT_EQ(DetectPackageManager(rhel), PackageManager::Yum);
+  EXPECT_EQ(DetectPackageManager(rhel).manager, PackageManager::Yum);
 }
 
-TEST(BareosSetupStepsShared, DoesNotGuessForUnknownOrMissingPackageManager)
+TEST(BareosSetupStepsShared, DetectsUnambiguousPackageManagerOnUnknownSystems)
 {
-  FakeToolPath tools({"apt-get", "dnf", "yum", "zypper"}, false);
+  const std::vector<std::pair<std::vector<std::string>, PackageManager>> cases{
+      {{}, PackageManager::Unknown},
+      {{"apt-get"}, PackageManager::Apt},
+      {{"dnf"}, PackageManager::Dnf},
+      {{"yum"}, PackageManager::Yum},
+      {{"dnf", "yum"}, PackageManager::Dnf},
+      {{"zypper"}, PackageManager::Zypper},
+  };
+  for (const auto& [executables, expected] : cases) {
+    FakeToolPath tools(executables, false);
+    for (const std::string distro : {"", "unknown"}) {
+      OsInfo os;
+      os.distro = distro;
+      const auto detection = DetectPackageManager(os);
+      EXPECT_EQ(detection.manager, expected);
+      EXPECT_FALSE(detection.ambiguous);
+    }
+  }
+}
 
-  OsInfo unknown;
-  unknown.distro = "nixos";
-  EXPECT_EQ(DetectPackageManager(unknown), PackageManager::Unknown);
+TEST(BareosSetupStepsShared, RejectsAmbiguousUnknownPackageManagerFamilies)
+{
+  for (const std::vector<std::string>& executables :
+       {std::vector<std::string>{"apt-get", "dnf", "yum"},
+        {"apt-get", "zypper"},
+        {"dnf", "zypper"}}) {
+    FakeToolPath tools(executables, false);
+    const auto detection = DetectPackageManager(OsInfo{});
+    EXPECT_EQ(detection.manager, PackageManager::Unknown);
+    EXPECT_TRUE(detection.ambiguous);
+  }
+  OsInfo os;
+  os.package_manager_ambiguous = true;
+  EXPECT_NE(std::string_view(PackageManagerDetectionError(os)).find("Multiple"),
+            std::string_view::npos);
+  os.package_manager_ambiguous = false;
+  EXPECT_NE(
+      std::string_view(PackageManagerDetectionError(os)).find("No supported"),
+      std::string_view::npos);
+}
 
+TEST(BareosSetupStepsShared, DoesNotGuessForMissingKnownFamilyPackageManager)
+{
   OsInfo debian;
   debian.distro = "debian";
   FakeToolPath no_apt({"dnf"}, false);
-  EXPECT_EQ(DetectPackageManager(debian), PackageManager::Unknown);
+  const auto detection = DetectPackageManager(debian);
+  EXPECT_EQ(detection.manager, PackageManager::Unknown);
+  EXPECT_FALSE(detection.ambiguous);
 }
 
 TEST(BareosSetupStepsShared, ValidatesRepositoryOsPaths)
@@ -2058,18 +2708,13 @@ TEST(BareosSetupStepsShared, BuildsAddRepoCommandForAnExplicitPath)
             BuildAddRepoCmd("rhel", "10.2", "community"));
 }
 
-TEST(BareosSetupStepsShared, BuildsSubscriptionProbeWithoutCredentialsInArgv)
+TEST(BareosSetupStepsShared, RepositoryDownloadErrorIncludesCredentialGuidance)
 {
-  const auto command
-      = BuildRepoPathProbeCmd("SUSE_16", "subscription", true, "25");
-  const auto argv = command.Argv();
-
-  EXPECT_NE(std::find(argv.begin(), argv.end(), "--head"), argv.end());
-  EXPECT_EQ(std::find(argv.begin(), argv.end(), "--config"), argv.end() - 3);
-  EXPECT_EQ(std::find(argv.begin(), argv.end(), "login:hunter2"), argv.end());
-  EXPECT_EQ(argv.back(),
-            "https://download.bareos.com/bareos/release/25/SUSE_16/"
-            "add_bareos_repositories.sh");
+  const auto community = BuildRepositoryDownloadError("EL_9", false);
+  const auto subscription = BuildRepositoryDownloadError("EL_9", true);
+  EXPECT_NE(community.find("EL_9"), std::string::npos);
+  EXPECT_EQ(community.find("credentials"), std::string::npos);
+  EXPECT_NE(subscription.find("subscription credentials"), std::string::npos);
 }
 
 TEST(BareosSetupStepsShared, HttpsCurlCommandsDisallowDowngradeRedirects)
@@ -2083,11 +2728,21 @@ TEST(BareosSetupStepsShared, HttpsCurlCommandsDisallowDowngradeRedirects)
   };
 
   expect_https_redirects(BuildAddRepoCmdForPath("EL_9", "community"));
-  expect_https_redirects(BuildRepoPathProbeCmd("EL_9", "community"));
   expect_https_redirects(BuildSubscriptionReleaseIndexCmd());
-  const auto network_check = BuildNetworkCheckCmd("community");
-  ASSERT_TRUE(network_check);
-  expect_https_redirects(*network_check);
+}
+
+TEST(BareosSetupStepsShared, RepositoryDownloadsHaveTransferDeadlines)
+{
+  const auto expect_deadline = [](const SetupCommand& command) {
+    const auto argv = command.Argv();
+    const auto option = std::find(argv.begin(), argv.end(), "--max-time");
+    ASSERT_NE(option, argv.end());
+    ASSERT_NE(option + 1, argv.end());
+    EXPECT_EQ(*(option + 1), "60");
+  };
+  expect_deadline(BuildAddRepoCmdForPath("EL_9", "community"));
+  expect_deadline(BuildAddRepoCmdForPath("EL_9", "subscription", true, "25"));
+  expect_deadline(BuildSubscriptionReleaseIndexCmd(true));
 }
 
 TEST(BareosSetupStepsShared, SelectsLatestSubscriptionRelease)
@@ -2268,6 +2923,22 @@ TEST(BareosSetupStepsShared, NamesPackageManagers)
   EXPECT_STREQ(PackageManagerName(PackageManager::Unknown), "unknown");
 }
 
+TEST(BareosSetupSessionOrchestration, RejectsUnsafeSubscriptionCredentials)
+{
+  const auto os = DetectOs();
+  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
+    GTEST_SKIP() << "requires a recognised distribution";
+  }
+  FakeToolPath tools({"curl"});
+  const std::string message
+      = R"({"distro":")" + os.distro + R"(","version":")" + os.version
+        + R"(","repository":"subscription","repository_login":"login\n)"
+          R"(url = example","repository_password":"password"})";
+  EXPECT_THROW(RunStepDiscardingOutput("repository", message),
+               std::invalid_argument);
+  EXPECT_TRUE(tools.LoggedCommands().empty());
+}
+
 TEST(BareosSetupSessionOrchestration, RepositoryStepRejectsOverrideWhenDetected)
 {
   const auto os = DetectOs();
@@ -2275,10 +2946,13 @@ TEST(BareosSetupSessionOrchestration, RepositoryStepRejectsOverrideWhenDetected)
     GTEST_SKIP() << "requires a recognised distribution";
   }
   // A recognised system must never be pointed at a mismatched repository.
+  const auto detected_path = BuildRepoOsPath(os.distro, os.version);
+  const auto mismatch = detected_path == "Debian_13" ? "EL_9" : "Debian_13";
   const std::string message = R"({"distro":")" + os.distro + R"(","version":")"
                               + os.version
                               + R"(","repository":"community",)"
-                                R"("repo_os_path":"Debian_13"})";
+                                R"("repo_os_path":")"
+                              + mismatch + R"("})";
 
   EXPECT_THROW(RunStepDiscardingOutput("repository", message, true, true),
                std::runtime_error);
@@ -2330,15 +3004,6 @@ TEST(BareosSetupSessionOrchestration,
 
   EXPECT_THROW(RunStepDiscardingOutput("repository", message, true, true),
                std::runtime_error);
-}
-
-TEST(BareosSetupStepsShared, DiscardsProbeResponseBodies)
-{
-  const auto command = BuildRepoPathProbeCmd("EL_10", "community");
-  const auto argv = command.Argv();
-  const auto output = std::find(argv.begin(), argv.end(), "--output");
-  ASSERT_NE(output, argv.end());
-  EXPECT_EQ(*(output + 1), "/dev/null");
 }
 
 TEST(BareosSetupStepsShared, CapturesCommandOutputLargerThanTheReadBuffer)

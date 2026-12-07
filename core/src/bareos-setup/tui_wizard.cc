@@ -120,6 +120,24 @@ bool RunWithInput(const SetupCommand& command,
   return result == 0;
 }
 
+struct AdminConfigRecoveryNotice {
+  bool write_attempted = false;
+  bool setup_complete = false;
+
+  ~AdminConfigRecoveryNotice()
+  {
+    if (!write_attempted || setup_complete) return;
+    std::cerr
+        << "Setup did not complete. An admin configuration may have been "
+           "created at "
+        << SetupAdminConfigPath()
+        << ".\nIf it exists, inspect and securely back it up before moving it "
+           "out of the Bareos configuration directory to retry; setup will "
+           "not overwrite it.\nInstalled packages and other changes were not "
+           "rolled back.\n";
+  }
+};
+
 std::string DiscoverSubscriptionRelease(SetupContext& context,
                                         const std::string& curl_config,
                                         const std::vector<std::string>& secrets)
@@ -277,8 +295,7 @@ static int RunWizard(SetupContext& context,
   std::cout << "Bareos Setup\n\n";
   const auto os = DetectOs();
   if (!IsSupportedPackageManager(os.pkg_mgr)) {
-    std::cerr << "No supported package manager (apt, dnf, yum or zypper) was "
-                 "found. Bareos cannot be installed on this system.\n";
+    std::cerr << PackageManagerDetectionError(os) << "\n";
     return 1;
   }
   if (os.pretty_name.empty()) {
@@ -309,8 +326,6 @@ static int RunWizard(SetupContext& context,
       return 1;
     }
   }
-  const bool manual_repo_choice
-      = !IsSupportedSetupPlatform(os.distro, os.pkg_mgr);
   auto tape = unattended ? unattended->tape : TapeSupportOptions{};
   if (!unattended) {
     tape.enabled = Prompt("Install tape support? (yes/no)", "yes") == "yes";
@@ -341,20 +356,14 @@ static int RunWizard(SetupContext& context,
       if (login.empty() || password.empty()) return 1;
     }
 
-    if (repository == "community") {
-      std::cout << "Checking connectivity to the Bareos download server...\n";
-      const auto network_check = BuildNetworkCheckCmd(repository);
-      if (!network_check) {
-        throw std::logic_error("Community repository check command is missing");
-      }
-      if (!Run(*network_check, context)) return 1;
-    } else if (context.dry_run()) {
+    const bool use_curl_config = repository == "subscription";
+    const std::string curl_config = use_curl_config && !context.dry_run()
+                                        ? BuildCurlUserConfig(login, password)
+                                        : "";
+    if (use_curl_config && context.dry_run()) {
       std::cout
           << "Dry run: subscription credentials would be requested before "
              "the repository script download.\n";
-    } else {
-      std::cout << "Downloading the subscription repository script. This "
-                   "validates the credentials and download connectivity.\n";
     }
 
     std::filesystem::path repository_script;
@@ -371,9 +380,6 @@ static int RunWizard(SetupContext& context,
       }
     }
 
-    const bool use_curl_config = repository == "subscription";
-    const std::string curl_config
-        = context.dry_run() ? "" : BuildCurlUserConfig(login, password);
     std::string release;
     try {
       release = use_curl_config ? DiscoverSubscriptionRelease(
@@ -384,26 +390,8 @@ static int RunWizard(SetupContext& context,
       context.Remove(repository_script);
       return 1;
     }
-    if (manual_repo_choice) {
-      std::cout << "Verifying that the " << repo_os_path
-                << " Bareos repository is available.\n";
-      const auto probe_cmd = BuildRepoPathProbeCmd(repo_os_path, repository,
-                                                   use_curl_config, release);
-      const bool reachable = use_curl_config
-                                 ? RunWithInput(probe_cmd, curl_config, context,
-                                                {login, password})
-                                 : Run(probe_cmd, context);
-      if (!reachable) {
-        std::cerr
-            << "The Bareos repository \"" << repo_os_path
-            << "\" could not be reached. Select a repository that matches "
-               "this system"
-            << (use_curl_config ? " and check your subscription credentials.\n"
-                                : ".\n");
-        context.Remove(repository_script);
-        return 1;
-      }
-    }
+    std::cout << "Downloading the Bareos repository helper for " << repo_os_path
+              << ".\n";
     auto add_repo_cmd = BuildAddRepoCmdForPath(repo_os_path, repository,
                                                use_curl_config, release);
     add_repo_cmd.arguments.insert(add_repo_cmd.arguments.end() - 1,
@@ -414,6 +402,8 @@ static int RunWizard(SetupContext& context,
                                      : Run(add_repo_cmd, context);
     if (!repo_downloaded) {
       context.Remove(repository_script);
+      std::cerr << BuildRepositoryDownloadError(repo_os_path, use_curl_config)
+                << "\n";
       return 1;
     }
     if (!Run(Bash({repository_script.string()}), context)) {
@@ -424,9 +414,9 @@ static int RunWizard(SetupContext& context,
   } else {
     const auto& url = unattended->override_repository_urls.front();
     std::cout << "Overriding repository URL with " << url << "\n";
-    const auto download = Curl({"--fail", "--silent", "--show-error",
-                                "--location", "--proto-redir", "=https",
-                                url + "/add_bareos_repositories.sh"});
+    const auto download = Curl(
+        {"--fail", "--silent", "--show-error", "--location", "--proto-redir",
+         "=https", "--max-time", "60", url + "/add_bareos_repositories.sh"});
     std::string script;
     if (context.Run(download,
                     [&script](std::string_view line, std::string_view stream) {
@@ -516,6 +506,7 @@ static int RunWizard(SetupContext& context,
     }
   }
   std::string admin_password;
+  AdminConfigRecoveryNotice admin_recovery;
   if (!context.dry_run() || unattended) {
     const auto init_cmd = BuildPostgresInitCmd(context);
     if (init_cmd && !Run(*init_cmd, context)) return 1;
@@ -542,8 +533,8 @@ static int RunWizard(SetupContext& context,
     const std::string resource
         = "Console {\n  Name = admin\n  Password = \"" + admin_password
           + "\"\n  Profile = \"webui-admin\"\n  TLS Enable = No\n}\n";
-    if (!RunWithInput(Install({"-D", "-m", "0640", "/dev/stdin",
-                               "/etc/bareos/bareos-dir.d/console/admin.conf"}),
+    admin_recovery.write_attempted = true;
+    if (!RunWithInput(BuildExclusiveConfigWriteCmd(SetupAdminConfigPath()),
                       resource, context, {admin_password})) {
       return 1;
     }
@@ -558,10 +549,7 @@ static int RunWizard(SetupContext& context,
   } else if (webui) {
     const std::string admin_path
         = "/etc/bareos/bareos-dir.d/console/admin.conf";
-    if (!Run(Install({"-D", "-m", "0640", "/dev/stdin", admin_path}),
-             context)) {
-      return 1;
-    }
+    if (!Run(BuildExclusiveConfigWriteCmd(admin_path), context)) { return 1; }
     std::cout << "[preview] dry run: would create initial admin console "
                  "configuration with a generated password.\n";
     if (!Run(Chown({"root:bareos", admin_path}), context)) return 1;
@@ -601,6 +589,7 @@ static int RunWizard(SetupContext& context,
               context)) {
     return 1;
   }
+  admin_recovery.setup_complete = true;
   std::cout << "\nSetup complete.\n";
   if (!webui) return 0;
   std::cout << "WebUI username: admin\n";

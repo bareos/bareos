@@ -275,25 +275,57 @@ SetupCommand BuildRunAsPostgresCmd(const std::string& script)
   return Su({"postgres", "-c", script});
 }
 
-std::vector<SetupCommand> BuildTapeRepositoryCommands(const OsInfo& os)
+SetupCommand BuildDirectorCatalogCheckCmd()
 {
-  if (os.arch != "x86_64" && os.arch != "aarch64") {
-    throw std::runtime_error(
-        "No approved tape dependency repository mapping for this architecture. "
-        "Configure vendor repositories manually or disable tape support.");
-  }
+  return SetupCommand{SetupTool::Sh,
+                      {"-c", R"check(
+systemctl=$1
+director=$2
+user=$("$systemctl" show bareos-dir --property=User --value) || exit 1
+group=$("$systemctl" show bareos-dir --property=Group --value) || exit 1
+if [ -n "$user" ] && [ -z "$group" ]; then
+  echo "Cannot validate the catalog without an explicit Director service group." >&2
+  exit 1
+fi
+set -- "$director" -t
+if [ -n "$user" ]; then set -- "$@" --user "$user"; fi
+if [ -n "$group" ]; then set -- "$@" --group "$group"; fi
+exec "$@"
+)check",
+                       "bareos-setup"},
+                      {SetupTool::Systemctl, SetupTool::BareosDir}};
+}
+
+static std::optional<std::vector<SetupCommand>> FindTapeRepositoryCommands(
+    const OsInfo& os)
+{
+  if (os.arch != "x86_64" && os.arch != "aarch64") { return std::nullopt; }
   if (os.distro == "rhel"
       && (MajorVersion(os.version) == "9"
           || MajorVersion(os.version) == "10")) {
     const auto prefix = "rhel-" + MajorVersion(os.version) + "-for-" + os.arch;
-    return {{SetupTool::SubscriptionManager,
-             {"repos", "--enable=" + prefix + "-baseos-rpms",
-              "--enable=" + prefix + "-appstream-rpms"}}};
+    return std::vector<SetupCommand>{
+        {SetupTool::SubscriptionManager,
+         {"repos", "--enable=" + prefix + "-baseos-rpms",
+          "--enable=" + prefix + "-appstream-rpms"}}};
   }
   if ((os.distro == "sles" || os.distro == "sled")
       && (os.version == "15.6" || os.version == "15.7")) {
-    return {{SetupTool::SuseConnect,
-             {"-p", "PackageHub/" + os.version + "/" + os.arch}}};
+    return std::vector<SetupCommand>{
+        {SetupTool::SuseConnect,
+         {"-p", "PackageHub/" + os.version + "/" + os.arch}}};
+  }
+  return std::nullopt;
+}
+
+std::vector<SetupCommand> BuildTapeRepositoryCommands(const OsInfo& os)
+{
+  auto commands = FindTapeRepositoryCommands(os);
+  if (commands) return std::move(*commands);
+  if (os.arch != "x86_64" && os.arch != "aarch64") {
+    throw std::runtime_error(
+        "No approved tape dependency repository mapping for this architecture. "
+        "Configure vendor repositories manually or disable tape support.");
   }
   throw std::runtime_error(
       "No approved automatic tape dependency repositories for this platform. "
@@ -325,14 +357,25 @@ int PrepareTapeSupport(const SetupContext& context,
     return result;
   };
   if (!options.allow_repositories) {
-    if (os.pkg_mgr == PackageManager::Zypper
-        && run(BuildMtxAvailabilityCheckCmd()) != 0) {
-      output(
-          "Warning: mtx is not available from the configured SUSE "
-          "repositories; installing without tape support. Enable approved "
-          "dependency repositories explicitly to install tape support.",
-          "stdout");
-      options.enabled = false;
+    if (os.pkg_mgr == PackageManager::Zypper) {
+      const int result = run(BuildMtxAvailabilityCheckCmd());
+      if (context.dry_run()) {
+        output("Dry run: tape dependency availability was not checked.",
+               "stdout");
+      } else if (result == 104) {
+        output(
+            "Warning: mtx is not available from the configured SUSE "
+            "repositories; installing without tape support. Enable approved "
+            "dependency repositories explicitly to install tape support.",
+            "stdout");
+        options.enabled = false;
+      } else if (result != 0) {
+        output(
+            "Cannot query tape dependencies; repair zypper repositories "
+            "first.",
+            "stderr");
+        return 1;
+      }
     }
     return 0;
   }
@@ -347,8 +390,31 @@ int PrepareTapeSupport(const SetupContext& context,
                        : os.pkg_mgr == PackageManager::Dnf
                            ? Dnf({"makecache", "--refresh"})
                            : Yum({"makecache"});
+  if (context.dry_run()) {
+    output("Dry run: tape dependency availability was not checked.", "stdout");
+    output("[preview, if dependencies are unavailable] "
+               + JoinCommandForDisplay(refresh),
+           "stdout");
+    const auto commands = FindTapeRepositoryCommands(os);
+    if (!commands) {
+      output(
+          "If tape dependencies remain unavailable, no approved automatic "
+          "repository mapping exists; configure repositories manually or "
+          "disable tape support.",
+          "stdout");
+      return 0;
+    }
+    for (const auto& command : *commands) {
+      output("[preview, if dependencies remain unavailable] "
+                 + JoinCommandForDisplay(command),
+             "stdout");
+    }
+    output("[preview, after enabling repositories] "
+               + JoinCommandForDisplay(refresh),
+           "stdout");
+    return 0;
+  }
   const auto available = [&]() -> std::optional<bool> {
-    if (context.dry_run()) return false;
     if (os.pkg_mgr == PackageManager::Zypper) {
       const int result = context.Run(BuildMtxAvailabilityCheckCmd(), output);
       if (result == 0) return true;
@@ -407,16 +473,14 @@ int PrepareTapeSupport(const SetupContext& context,
     if (run(command) != 0) return 1;
   }
   if (run(refresh) != 0) return 1;
-  if (!context.dry_run()) {
-    ready = available();
-    if (!ready || !*ready) {
-      output(
-          "Tape dependencies are still unavailable after enabling vendor "
-          "repositories. Check entitlements and repository contents, or "
-          "disable tape support.",
-          "stderr");
-      return 1;
-    }
+  ready = available();
+  if (!ready || !*ready) {
+    output(
+        "Tape dependencies are still unavailable after enabling vendor "
+        "repositories. Check entitlements and repository contents, or "
+        "disable tape support.",
+        "stderr");
+    return 1;
   }
   return 0;
 }
@@ -526,25 +590,9 @@ SetupCommand BuildAddRepoCmdForPath(const std::string& repo_os_path,
   const std::string script_url = RepoBaseUrl(repo_type, release) + "/"
                                  + repo_os_path + "/add_bareos_repositories.sh";
 
-  SetupCommand command = Curl({"--fail", "--silent", "--show-error",
-                               "--location", "--proto-redir", "=https"});
-  if (read_curl_config_from_stdin)
-    command.arguments.insert(command.arguments.end(), {"--config", "-"});
-  command.arguments.emplace_back(script_url);
-  return command;
-}
-
-SetupCommand BuildRepoPathProbeCmd(const std::string& repo_os_path,
-                                   const std::string& repo_type,
-                                   bool read_curl_config_from_stdin,
-                                   const std::string& release)
-{
-  const std::string script_url = RepoBaseUrl(repo_type, release) + "/"
-                                 + repo_os_path + "/add_bareos_repositories.sh";
-
-  SetupCommand command = Curl(
-      {"--fail", "--silent", "--show-error", "--location", "--head",
-       "--proto-redir", "=https", "--max-time", "15", "--output", "/dev/null"});
+  SetupCommand command
+      = Curl({"--fail", "--silent", "--show-error", "--location",
+              "--proto-redir", "=https", "--max-time", "60"});
   if (read_curl_config_from_stdin)
     command.arguments.insert(command.arguments.end(), {"--config", "-"});
   command.arguments.emplace_back(script_url);
@@ -553,8 +601,9 @@ SetupCommand BuildRepoPathProbeCmd(const std::string& repo_os_path,
 
 SetupCommand BuildSubscriptionReleaseIndexCmd(bool read_curl_config_from_stdin)
 {
-  SetupCommand command = Curl({"--fail", "--silent", "--show-error",
-                               "--location", "--proto-redir", "=https"});
+  SetupCommand command
+      = Curl({"--fail", "--silent", "--show-error", "--location",
+              "--proto-redir", "=https", "--max-time", "60"});
   if (read_curl_config_from_stdin)
     command.arguments.insert(command.arguments.end(), {"--config", "-"});
   command.arguments.emplace_back("https://download.bareos.com/bareos/release/");
@@ -579,22 +628,24 @@ std::string ParseLatestSubscriptionRelease(const std::string& index)
 std::string BuildCurlUserConfig(const std::string& login,
                                 const std::string& password)
 {
+  const auto unsafe = [](const std::string& value) {
+    return std::any_of(value.begin(), value.end(), [](char ch) {
+      return ch == '\r' || ch == '\n' || ch == '\0';
+    });
+  };
+  if (unsafe(login) || unsafe(password)) {
+    throw std::invalid_argument(
+        "Subscription credentials must not contain line breaks or NUL bytes.");
+  }
   return "user = " + CurlConfigQuote(login + ":" + password) + "\n";
 }
 
-std::optional<SetupCommand> BuildNetworkCheckCmd(const std::string& repo_type)
+std::string BuildRepositoryDownloadError(const std::string& repo_os_path,
+                                         bool subscription)
 {
-  if (repo_type != "community") return std::nullopt;
-
-  // The trailing slash avoids a redirect, and --location handles one anyway
-  // if the layout ever changes. --output discards the response: this only
-  // checks reachability, and letting curl write a response body to stdout
-  // both floods the install log with raw HTTP and makes the check fail with
-  // a write error if anything goes wrong on the receiving end.
-  return Curl({"--fail", "--silent", "--show-error", "--location",
-               "--proto-redir", "=https", "--head", "--max-time", "15",
-               "--output", "/dev/null",
-               "https://download.bareos.org/current/"});
+  return "Could not download the Bareos repository helper for \"" + repo_os_path
+         + "\". Check network connectivity and the repository"
+         + (subscription ? " and subscription credentials." : ".");
 }
 
 std::string SetupAdminConfigPath()
@@ -613,6 +664,22 @@ SetupCommand BuildFileAbsentCheckCmd(const std::string& path)
   // the check has to run through the privileged command runner instead of
   // stat()ing the path directly.
   return Sh({"-c", "test ! -e \"$1\"", "bareos-setup", path});
+}
+
+SetupCommand BuildExclusiveConfigWriteCmd(const std::string& path)
+{
+  // Open exclusively, then set the mode before writing even with default ACLs.
+  return {SetupTool::Sh,
+          {"-c",
+           "if [ -z \"$3\" ] || [ -z \"$4\" ] || [ -z \"$5\" ]; then "
+           "echo 'mkdir, chmod, and cat are required to create the admin "
+           "configuration' >&2; exit 127; fi; "
+           "\"$3\" -p -- \"$2\" || exit; "
+           "umask 077; set -C; "
+           "(\"$4\" 0640 \"$1\" && \"$5\") > \"$1\"",
+           "bareos-setup", path,
+           std::filesystem::path(path).parent_path().string()},
+          {SetupTool::Mkdir, SetupTool::Chmod, SetupTool::Cat}};
 }
 
 std::string BuildExistingSetupConfigError(
@@ -770,11 +837,7 @@ std::optional<SetupCommand> BuildPackageCacheUpdateCmd(PackageManager pkg_mgr)
 SetupCommand BuildInstallCmd(PackageManager pkg_mgr,
                              const std::vector<std::string>& packages)
 {
-  if (pkg_mgr == PackageManager::Unknown) {
-    return Echo({"Unsupported package manager: "
-                 + std::string(PackageManagerName(pkg_mgr))});
-  }
-  const auto& selected_packages
+  const auto selected_packages
       = packages.empty() ? BuildDefaultPackageList(pkg_mgr) : packages;
 
   std::vector<std::string> arguments;
@@ -792,7 +855,7 @@ SetupCommand BuildInstallCmd(PackageManager pkg_mgr,
       arguments = {"--non-interactive", "--gpg-auto-import-keys", "install"};
       break;
     case PackageManager::Unknown:
-      return Echo({"Unsupported package manager: unknown"});
+      throw std::invalid_argument("Unsupported package manager: unknown");
   }
   arguments.insert(arguments.end(), selected_packages.begin(),
                    selected_packages.end());
@@ -806,7 +869,7 @@ SetupCommand BuildInstallCmd(PackageManager pkg_mgr,
     case PackageManager::Zypper:
       return Zypper(std::move(arguments));
     case PackageManager::Unknown:
-      return Echo({"Unsupported package manager"});
+      throw std::invalid_argument("Unsupported package manager: unknown");
   }
   throw std::logic_error("Invalid package manager");
 }
@@ -904,15 +967,4 @@ std::string JoinCommandForDisplay(const std::vector<std::string>& argv)
 std::string JoinCommandForDisplay(const SetupCommand& command)
 {
   return JoinCommandForDisplay(command.Argv());
-}
-
-bool IsValidSetupOrigin(const std::string& origin, const std::string& host)
-{
-  // Same-origin check: the browser's Origin header must match the Host
-  // header of the very request it sent. This works no matter which
-  // interface/hostname the wizard is listening on (loopback-only by
-  // default, or an admin-chosen address via --listen), without needing a
-  // fixed allow-list of hostnames.
-  if (host.empty()) return false;
-  return origin == "http://" + host;
 }

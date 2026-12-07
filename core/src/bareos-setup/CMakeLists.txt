@@ -206,6 +206,11 @@ endif()
 if(BUILD_TESTING AND GTest_FOUND)
   include(GoogleTest)
 
+  add_test(NAME bareos-setup:embed-assets
+           COMMAND ${Python3_EXECUTABLE}
+                   "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_embed_assets.py"
+  )
+
   add_executable(
     test_bareos_setup_steps
     tests/test_setup_steps_shared.cc

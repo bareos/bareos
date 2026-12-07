@@ -54,6 +54,7 @@ struct SetupProgress {
 struct SessionContext {
   SetupContext& setup;
   bool peer_is_loopback = true;
+  std::filesystem::path catalog_marker = "/var/lib/bareos/.catalog-initialized";
 };
 
 const std::string kAdminConfigPath = SetupAdminConfigPath();
@@ -281,9 +282,7 @@ void EnsureNoExistingSetupConfigs(WsCodec& ws,
 std::string ResolveRepoOsPath(const OsInfo& os, const std::string& requested)
 {
   if (!IsSupportedPackageManager(os.pkg_mgr)) {
-    throw std::runtime_error(
-        "No supported package manager (apt, dnf, yum or zypper) was found. "
-        "Bareos cannot be installed on this system.");
+    throw std::runtime_error(PackageManagerDetectionError(os));
   }
 
   if (IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
@@ -349,53 +348,21 @@ int InstallRepository(WsCodec& ws,
     }
   }
 
+  const bool use_curl_config = repo_type == "subscription";
+  const std::string curl_config = use_curl_config && !context.setup.dry_run()
+                                      ? BuildCurlUserConfig(login, password)
+                                      : "";
   std::vector<std::string> secrets;
   if (repo_type == "subscription" && !context.setup.dry_run())
     secrets = SecretsFor(message, {login, password});
   else
     secrets = SecretsFor(message);
-  if (repo_type == "community") {
-    Output(ws, "Checking connectivity to the Bareos download server...");
-    const auto network_check = BuildNetworkCheckCmd(repo_type);
-    if (!network_check) {
-      throw std::logic_error("Community repository check command is missing");
-    }
-    const int reachable = Run(*network_check, ws, context, secrets);
-    if (reachable != 0) { return reachable; }
-  } else {
-    Output(ws,
-           "Downloading the subscription repository script. This validates "
-           "the credentials and download connectivity.");
-  }
-
-  const bool use_curl_config = repo_type == "subscription";
-  const std::string curl_config
-      = context.setup.dry_run() ? "" : BuildCurlUserConfig(login, password);
   const std::string release
       = use_curl_config
             ? DiscoverSubscriptionRelease(ws, context, secrets, curl_config)
             : "";
-  // Only a manually chosen repository can be wrong here; a detected one is
-  // validated implicitly by the download below.
-  const bool manual_repo_choice = !requested_repo_os_path.empty();
-  if (manual_repo_choice) {
-    Output(ws, "Verifying that the " + repo_os_path
-                   + " Bareos repository is available.");
-    const auto probe_cmd = BuildRepoPathProbeCmd(repo_os_path, repo_type,
-                                                 use_curl_config, release);
-    const int probe = use_curl_config ? RunWithInput(probe_cmd, curl_config, ws,
-                                                     context, secrets)
-                                      : Run(probe_cmd, ws, context, secrets);
-    if (probe != 0) {
-      throw std::runtime_error(
-          "The Bareos repository \"" + repo_os_path
-          + "\" could not be reached. Select a repository that matches this "
-            "system"
-          + (use_curl_config ? " and check your subscription credentials."
-                             : "."));
-    }
-  }
-
+  Output(ws,
+         "Downloading the Bareos repository helper for " + repo_os_path + ".");
   auto command = BuildAddRepoCmdForPath(repo_os_path, repo_type,
                                         use_curl_config, release);
   const std::filesystem::path script
@@ -409,7 +376,8 @@ int InstallRepository(WsCodec& ws,
                                        : Run(command, ws, context, secrets);
   if (download != 0) {
     context.setup.Remove(script);
-    return download;
+    throw std::runtime_error(
+        BuildRepositoryDownloadError(repo_os_path, use_curl_config));
   }
   Output(ws, "Installing the approved Bareos repository.");
   const int result = Run(Bash({script.string()}), ws, context, secrets);
@@ -481,15 +449,15 @@ int InstallPackages(WsCodec& ws, json_t* message, const SessionContext& context)
 int InitializeCatalog(WsCodec& ws, const SessionContext& context)
 {
   const auto os = DetectOs();
-  // Package scripts are idempotent, but do not run them when the catalog
-  // marker is already present.  The marker is created only by this wizard.
-  const std::filesystem::path marker = "/var/lib/bareos/.catalog-initialized";
-  // Use the non-throwing overload: if existence can't be determined (e.g.
-  // a permission error), treat it the same as "not present" rather than
-  // letting a filesystem_error exception propagate out of this step.
+  const auto& marker = context.catalog_marker;
   std::error_code marker_error;
-  if (context.setup.dry_run()
-      || !std::filesystem::exists(marker, marker_error)) {
+  const bool marker_exists = !context.setup.dry_run()
+                             && std::filesystem::exists(marker, marker_error);
+  if (marker_error) {
+    throw std::runtime_error("Cannot inspect catalog initialization marker: "
+                             + marker_error.message());
+  }
+  if (context.setup.dry_run() || !marker_exists) {
     const auto init_cmd = BuildPostgresInitCmd(context.setup);
     if (init_cmd && Run(*init_cmd, ws, context) != 0) return 1;
     if (Run(Systemctl({"enable", "--now", "postgresql"}), ws, context) != 0) {
@@ -505,7 +473,14 @@ int InitializeCatalog(WsCodec& ws, const SessionContext& context)
               context);
     if (marker_result != 0) return marker_result;
   } else {
-    Output(ws, "The Bareos catalog is already initialized.");
+    Output(ws, "Checking the configured Bareos catalog.");
+    if (Run(BuildDirectorCatalogCheckCmd(), ws, context) != 0) {
+      throw std::runtime_error(
+          "The catalog marker exists but the configured catalog could not be "
+          "validated. Check PostgreSQL and the Director catalog configuration "
+          "before retrying.");
+    }
+    Output(ws, "The configured Bareos catalog is available.");
   }
   // The daemons need a working, privilege-granted catalog before they can
   // start successfully, so enable/start them here (idempotent) rather than
@@ -521,12 +496,8 @@ int InitializeCatalog(WsCodec& ws, const SessionContext& context)
 int CreateAdmin(WsCodec& ws, const SessionContext& context)
 {
   constexpr std::string_view username = "admin";
-  if (!context.setup.dry_run()) {
-    EnsureNoExistingSetupConfigs(ws, context, {kAdminConfigPath});
-  }
   if (context.setup.dry_run()) {
-    const auto write_command = Install(
-        {"-D", "-m", "0640", "/dev/stdin", std::string{kAdminConfigPath}});
+    const auto write_command = BuildExclusiveConfigWriteCmd(kAdminConfigPath);
     context.setup.RunWithInput(
         write_command, "", [](std::string_view, std::string_view) {},
         [&ws](const SetupCommand& logged_command, bool, bool) {
@@ -549,42 +520,56 @@ int CreateAdmin(WsCodec& ws, const SessionContext& context)
     return 0;
   }
 
-  const std::string password = GenerateSetupSecret();
-  const std::string resource =
-      "Console {\n"
-      "  Name = admin\n"
-      "  Password = \"" + password
-      + "\"\n"
-        "  Profile = \"webui-admin\"\n"
-      "  TLS Enable = No\n"
-        "}\n";
-  const std::string path{kAdminConfigPath};
-  const auto write_command = Install({"-D", "-m", "0640", "/dev/stdin", path});
-  const int write_result = context.setup.RunWithInput(
-      write_command, resource,
-      [&ws, &password](std::string_view line, std::string_view) {
-        Output(ws, line, {password});
-      },
-      [&ws, &password](const SetupCommand& logged_command, bool, bool) {
-        Output(ws, "$ " + JoinCommandForDisplay(logged_command), {password});
-      },
-      [&ws](bool) {
-        Output(ws, "[preview] dry run: command not executed; stdin redacted.");
-      });
-  if (write_result != 0) return write_result;
+  std::string password;
+  bool resume = false;
   {
     std::lock_guard lock(Progress().mutex);
-    Progress().admin_config_created = true;
+    resume = Progress().admin_config_created;
+    if (resume) password = Progress().admin_password;
+  }
+  if (resume && password.empty()) {
+    throw std::runtime_error(
+        "Cannot resume admin configuration without its generated password.");
+  }
+  const std::string path{kAdminConfigPath};
+  if (!resume) {
+    EnsureNoExistingSetupConfigs(ws, context, {kAdminConfigPath});
+    password = GenerateSetupSecret();
+    const std::string resource =
+        "Console {\n"
+        "  Name = admin\n"
+        "  Password = \"" + password
+        + "\"\n"
+          "  Profile = \"webui-admin\"\n"
+        "  TLS Enable = No\n"
+          "}\n";
+    const auto write_command = BuildExclusiveConfigWriteCmd(path);
+    const int write_result = context.setup.RunWithInput(
+        write_command, resource,
+        [&ws, &password](std::string_view line, std::string_view) {
+          Output(ws, line, {password});
+        },
+        [&ws, &password](const SetupCommand& logged_command, bool, bool) {
+          Output(ws, "$ " + JoinCommandForDisplay(logged_command), {password});
+        },
+        [&ws](bool) {
+          Output(ws,
+                 "[preview] dry run: command not executed; stdin redacted.");
+        });
+    if (write_result != 0) return write_result;
+    {
+      std::lock_guard lock(Progress().mutex);
+      Progress().admin_config_created = true;
+      Progress().admin_password = password;
+    }
+  } else {
+    Output(ws, "Resuming wizard-created admin configuration.");
   }
   if (Run(Chown({"root:bareos", path}), ws, context, {password}) != 0) {
     return 1;
   }
   if (Run(Systemctl({"restart", "bareos-dir"}), ws, context, {password}) != 0) {
     return 1;
-  }
-  {
-    std::lock_guard lock(Progress().mutex);
-    Progress().admin_password = password;
   }
   if (context.peer_is_loopback) {
     Send(ws, json_pack("{s:s,s:s,s:s}", "type", "admin_credentials", "username",
@@ -713,7 +698,7 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
         ws,
         json_pack(
             "{s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:o,s:b,s:s,s:b,s:b,s:b,s:b,"
-            "s:b,s:b,s:s,s:o,s:o,s:b,s:b}",
+            "s:b,s:b,s:s,s:s,s:o,s:o,s:b,s:b}",
             "type", "state", "distro", os.distro.c_str(), "version",
             os.version.c_str(), "package_manager",
             PackageManagerName(os.pkg_mgr), "pretty_name",
@@ -727,9 +712,12 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
             "subscription_credentials_on_terminal",
             !context.peer_is_loopback && !context.setup.dry_run(),
             "platform_supported", platform_supported,
-            "package_manager_supported", pkg_mgr_supported, "repo_os_path",
-            repo_os_path.c_str(), "known_repo_os_paths", known_paths,
-            "suggested_repo_os_paths", suggested_paths, "tape_support",
+            "package_manager_supported", pkg_mgr_supported,
+            "package_manager_error",
+            pkg_mgr_supported ? "" : PackageManagerDetectionError(os),
+            "repo_os_path", repo_os_path.c_str(), "known_repo_os_paths",
+            known_paths, "suggested_repo_os_paths", suggested_paths,
+            "tape_support",
             Progress().tape.value_or(TapeSupportOptions{}).enabled,
             "allow_tape_repositories",
             Progress().tape.value_or(TapeSupportOptions{}).allow_repositories));
@@ -743,6 +731,7 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
   }
   if (action == "rollback") {
     std::lock_guard operation_lock(SetupOperationMutex());
+    if (HttpServerShutdownRequested()) return;
     bool remove_admin = false;
     {
       std::lock_guard lock(Progress().mutex);
@@ -752,7 +741,22 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
       Output(ws, "[preview] dry run: rollback effects not executed.");
     } else {
       if (remove_admin) {
-        Run(Rm({"-f", std::string{kAdminConfigPath}}), ws, context);
+        int result;
+        try {
+          result = Run(Rm({"-f", std::string{kAdminConfigPath}}), ws, context);
+        } catch (const std::exception& error) {
+          Error(ws, "rollback",
+                "Could not remove the wizard-created admin configuration: "
+                    + std::string(error.what()));
+          return;
+        }
+        if (result != 0) {
+          Error(ws, "rollback",
+                "Could not remove the wizard-created admin configuration "
+                "(exit "
+                    + std::to_string(result) + "). Retry rollback.");
+          return;
+        }
       }
     }
     std::lock_guard lock(Progress().mutex);
@@ -779,6 +783,7 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
     return;
   }
   std::lock_guard operation_lock(SetupOperationMutex());
+  if (HttpServerShutdownRequested()) return;
   {
     std::lock_guard lock(Progress().mutex);
     if (!context.setup.dry_run() && Progress().completed.contains(step)) {
@@ -825,11 +830,13 @@ int RunSetupStepForTests(int fd,
                          const std::string& step,
                          const std::string& json_message,
                          bool peer_is_loopback,
-                         bool dry_run)
+                         bool dry_run,
+                         std::filesystem::path catalog_marker)
 {
   WsCodec ws = WsCodec::FromUpgradedConnection(fd);
   SetupContext setup_context(dry_run);
-  const SessionContext context{setup_context, peer_is_loopback};
+  const SessionContext context{setup_context, peer_is_loopback,
+                               std::move(catalog_marker)};
   json_error_t error{};
   std::unique_ptr<json_t, decltype(&json_decref)> message(
       json_loads(json_message.c_str(), 0, &error), &json_decref);
@@ -853,6 +860,7 @@ void RunSetupSession(int fd,
                            std::chrono::seconds(5), kSetupMaxWebSocketSize,
                            kSetupMaxWebSocketSize);
   }();
+  ws.SetWriteTimeout(std::chrono::seconds(30));
   const SessionContext context{setup_context, peer_is_loopback};
   try {
     while (!ws.IsClosed()) {

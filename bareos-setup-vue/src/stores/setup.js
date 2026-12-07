@@ -37,6 +37,7 @@ export const useSetupStore = defineStore('setup', () => {
     subscription_credentials_on_terminal: false,
     platform_supported: true,
     package_manager_supported: true,
+    package_manager_error: '',
     repo_os_path: '',
     known_repo_os_paths: [],
     suggested_repo_os_paths: [],

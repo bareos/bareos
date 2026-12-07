@@ -31,6 +31,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -243,6 +244,50 @@ TEST(WsCodec, UpgradedConnectionReadsBufferedFrameData)
   EXPECT_EQ(codec.RecvMessage(), "A");
 }
 
+TEST(WsCodec, WriteTimeoutDoesNotLimitIdleReads)
+{
+  SocketPair sockets;
+  auto codec = WsCodec::FromUpgradedConnection(sockets.local());
+  codec.SetWriteTimeout(std::chrono::milliseconds(30));
+  const auto frame = BuildMaskedFrame(0x1u, "delayed");
+  std::jthread peer([&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    WriteAll(sockets.peer(), frame.data(), frame.size());
+    shutdown(sockets.peer(), SHUT_WR);
+  });
+  EXPECT_EQ(codec.RecvMessage(), "delayed");
+}
+
+TEST(WsCodec, WriteDeadlineBoundsBlockingSocketSend)
+{
+  for (const bool override_write_timeout : {false, true}) {
+    SCOPED_TRACE(override_write_timeout);
+    SocketPair sockets;
+    const int buffer_size = 4096;
+    ASSERT_EQ(setsockopt(sockets.local(), SOL_SOCKET, SO_SNDBUF, &buffer_size,
+                         sizeof(buffer_size)),
+              0);
+    const auto io_timeout = override_write_timeout
+                                ? std::chrono::milliseconds::zero()
+                                : std::chrono::milliseconds(50);
+    auto codec
+        = WsCodec::FromUpgradedConnection(sockets.local(), {}, io_timeout);
+    if (override_write_timeout) {
+      codec.SetWriteTimeout(std::chrono::milliseconds(50));
+    }
+    std::jthread watchdog([&] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      shutdown(sockets.peer(), SHUT_RDWR);
+    });
+    try {
+      codec.SendText(std::string(1024 * 1024, 'x'));
+      FAIL() << "expected write timeout";
+    } catch (const std::runtime_error& error) {
+      EXPECT_NE(std::string(error.what()).find("timeout"), std::string::npos);
+    }
+  }
+}
+
 TEST(WsCodec, UpgradedConnectionRejectsOversizedFrame)
 {
   SocketPair sockets;
@@ -263,7 +308,14 @@ TEST(WsCodec, UpgradedConnectionRejectsOversizedFrame)
 
   auto codec = WsCodec::FromUpgradedConnection(
       sockets.local(), {}, std::chrono::milliseconds(50), 1024, 1024);
-  EXPECT_THROW(codec.RecvMessage(), std::runtime_error);
+  try {
+    codec.RecvMessage();
+    FAIL() << "expected frame limit error";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string(error.what())
+                  .find("frame payload exceeds configured limit"),
+              std::string::npos);
+  }
 }
 
 TEST(WsCodec, RejectsOversizedSingleFramePayload)

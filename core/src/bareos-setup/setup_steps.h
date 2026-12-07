@@ -67,11 +67,6 @@ std::string RedactSetupSecrets(std::string_view value,
 std::string JoinCommandForDisplay(const std::vector<std::string>& argv);
 std::string JoinCommandForDisplay(const SetupCommand& command);
 
-/** Accept only requests whose Origin header matches the Host header of the
- * same request (i.e. same-origin), regardless of which address/port the
- * wizard is listening on. */
-bool IsValidSetupOrigin(const std::string& origin, const std::string& host);
-
 /** Capitalize the first letter (Bareos repo paths use e.g. "Fedora_43"). */
 std::string CapFirst(std::string s);
 
@@ -125,6 +120,9 @@ std::optional<SetupCommand> BuildPostgresInitCmd(const SetupContext& context);
  */
 SetupCommand BuildRunAsPostgresCmd(const std::string& script);
 
+/** Test the configured catalog as the Director's service user and group. */
+SetupCommand BuildDirectorCatalogCheckCmd();
+
 /**
  * Build the repository OS path segment for the detected distribution.
  * Throws if the distribution has no stable automatically supported path.
@@ -176,17 +174,6 @@ SetupCommand BuildAddRepoCmdForPath(const std::string& repo_os_path,
                                     bool read_curl_config_from_stdin = false,
                                     const std::string& release = {});
 
-/**
- * Build a probe that checks whether a repository OS path actually exists.
- *
- * Run before adding the repository so that a wrong manual choice fails
- * immediately with a clear message instead of part-way through the install.
- */
-SetupCommand BuildRepoPathProbeCmd(const std::string& repo_os_path,
-                                   const std::string& repo_type,
-                                   bool read_curl_config_from_stdin = false,
-                                   const std::string& release = {});
-
 /** Build the command that retrieves the Subscription release directory index.
  */
 SetupCommand BuildSubscriptionReleaseIndexCmd(bool read_curl_config_from_stdin
@@ -205,13 +192,8 @@ bool IsSuseRepoOsPath(const std::string& repo_os_path);
 std::string BuildCurlUserConfig(const std::string& login,
                                 const std::string& password);
 
-/**
- * Build a lightweight pre-flight reachability probe for the public community
- * download server. Subscription repositories intentionally return an empty
- * command: their authenticated repository-script download is the only
- * connectivity and credential check, avoiding an unauthenticated 401 probe.
- */
-std::optional<SetupCommand> BuildNetworkCheckCmd(const std::string& repo_type);
+std::string BuildRepositoryDownloadError(const std::string& repo_os_path,
+                                         bool subscription);
 
 /** Path of the admin console resource created by setup. */
 std::string SetupAdminConfigPath();
@@ -227,6 +209,9 @@ std::vector<std::string> SetupOwnedConfigPaths();
  * not exist yet.
  */
 SetupCommand BuildFileAbsentCheckCmd(const std::string& path);
+
+/** Create a configuration file without overwriting an existing path. */
+SetupCommand BuildExclusiveConfigWriteCmd(const std::string& path);
 
 /** Build the user-facing error listing pre-existing configuration files. */
 std::string BuildExistingSetupConfigError(

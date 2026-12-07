@@ -201,8 +201,11 @@ fi
 # container-local directory (not bind-mounted) to avoid permission/ownership
 # issues, and only the resulting binary is copied out to the host via the
 # /out bind mount.
+# Disable SELinux confinement for this container rather than relabeling the
+# host checkout and output directory.
 "${container_engine}" run --rm \
   --platform "linux/${arch}" \
+  --security-opt label=disable \
   -e "BAREOS_SETUP_NO_UPX=${BAREOS_SETUP_NO_UPX:-}" \
   -v "${topdir}:/src:ro" \
   -v "${output_dir}:/out" \
@@ -218,19 +221,19 @@ fi
       -DENABLE_WEBUI=OFF \
       -Ddocs-build-json=OFF -Dtraymonitor=OFF -Dwebui-vue=OFF
     cmake --build /build --target bareos-setup --parallel \"\$(nproc)\"
-    cp /build/core/src/bareos-setup/bareos-setup '/out/${output_name}'
+    cp /build/core/src/bareos-setup/bareos-setup \"/out/\$1\"
     if [ -z \"\${BAREOS_SETUP_NO_UPX:-}\" ]; then
       # upx does not support every target it can be installed for, so treat a
       # compression failure as a non-fatal size optimisation that was skipped
       # rather than as a build error. The uncompressed binary is fully usable.
-      if ! upx --best --lzma '/out/${output_name}'; then
+      if ! upx --best --lzma \"/out/\$1\"; then
         echo \"Note: upx could not compress the ${arch} binary;\" \
           \"shipping it uncompressed.\" >&2
         # upx leaves a partially written file behind when it fails.
-        cp /build/core/src/bareos-setup/bareos-setup '/out/${output_name}'
+        cp /build/core/src/bareos-setup/bareos-setup \"/out/\$1\"
       fi
     fi
-  "
+  " sh "${output_name}"
 
 echo "Built static bareos-setup binary for ${arch}: ${output_path}"
 file "${output_path}" || true

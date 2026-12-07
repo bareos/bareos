@@ -54,6 +54,7 @@ for (const scenario of [
         else delete globalThis[key]
       })
     }
+
     const { useSetupWs } = await import(`./useSetupWs.js?test=${encodeURIComponent(scenario.name)}`)
     const renderer = createRenderer({
       createComment: () => ({}),
@@ -83,3 +84,67 @@ for (const scenario of [
     assert.deepEqual(state.messages.value, [])
   })
 }
+
+test('Ignores close events from a replaced socket', async t => {
+  const sockets = []
+  class FakeWebSocket {
+    static OPEN = 1
+    static CLOSING = 2
+    constructor() {
+      this.readyState = 0
+      this.handlers = []
+      this.sent = []
+      sockets.push(this)
+    }
+    addEventListener(type, handler) {
+      if (type === 'open') this.handlers.push(handler)
+    }
+    open() {
+      this.readyState = FakeWebSocket.OPEN
+      this.handlers.splice(0).forEach(handler => handler())
+    }
+    send(message) {
+      this.sent.push(JSON.parse(message))
+    }
+  }
+  for (const [key, value] of Object.entries({
+    WebSocket: FakeWebSocket,
+    location: { search: '?token=valid', protocol: 'http:', host: 'localhost:19101' },
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original)
+      else delete globalThis[key]
+    })
+  }
+  const { useSetupWs } = await import('./useSetupWs.js?test=replaced-socket')
+  const renderer = createRenderer({
+    createComment: () => ({}),
+    insert() {},
+    remove() {},
+  })
+  let state
+  const app = renderer.createApp({
+    setup() {
+      state = useSetupWs()
+      return () => null
+    },
+  })
+  app.mount({})
+  t.after(() => app.unmount())
+  sockets[0].open()
+  sockets[0].readyState = FakeWebSocket.CLOSING
+  state.send({ action: 'first' })
+  assert.equal(sockets.length, 2)
+  sockets[1].open()
+  sockets[0].onclose()
+  assert.equal(state.connected.value, true)
+  assert.equal(state.connectionError.value, '')
+  state.send({ action: 'second' })
+  assert.equal(sockets.length, 2)
+  assert.deepEqual(sockets[1].sent, [{ action: 'first' }, { action: 'second' }])
+  sockets[1].onclose()
+  assert.equal(state.connected.value, false)
+  assert.match(state.connectionError.value, /Disconnected/)
+})

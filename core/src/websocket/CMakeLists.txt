@@ -25,14 +25,18 @@ target_include_directories(
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
   PRIVATE "${OPENSSL_INCLUDE_DIR}"
 )
-target_link_libraries(bareos-websocket PUBLIC Bareos::HttpProtocol)
+target_link_libraries(
+  bareos-websocket
+  PUBLIC Bareos::HttpProtocol
+  PRIVATE OpenSSL::Crypto
+)
 
 if(BUILD_TESTING AND GTest_FOUND)
   include(GoogleTest)
 
   add_executable(test_websocket tests/test_ws_codec.cc)
   target_link_libraries(
-    test_websocket PRIVATE Bareos::WebSocket OpenSSL::Crypto GTest::gtest_main
+    test_websocket PRIVATE Bareos::WebSocket GTest::gtest_main
   )
   gtest_discover_tests(test_websocket)
 endif()

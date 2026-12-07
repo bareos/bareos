@@ -20,18 +20,22 @@
 */
 #include "http/http_server.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 #include <iostream>
 #include <cerrno>
 
@@ -43,16 +47,24 @@
 #include "embedded_assets.h"
 #include "http_server.h"
 #include "http_protocol.h"
-#include "setup_steps.h"
 
 // ---- helpers ---------------------------------------------------------------
 
 namespace {
 
 std::atomic_bool g_shutdown_requested{false};
-std::atomic_int g_server_fd{-1};
+std::mutex g_server_mutex;
+int g_server_fd = -1;
 constexpr int kMaxConcurrentWorkers = 64;
 constexpr auto kHttpTimeout = std::chrono::seconds(10);
+
+constexpr bool IsValidSetupOrigin(std::string_view origin,
+                                  std::string_view host)
+{
+  constexpr std::string_view kScheme = "http://";
+  return !host.empty() && origin.starts_with(kScheme)
+         && origin.substr(kScheme.size()) == host;
+}
 
 bool IsLoopbackPeer(const sockaddr_storage& peer)
 {
@@ -76,7 +88,7 @@ bool IsLoopbackPeer(const sockaddr_storage& peer)
 
 /** Decode percent-encoded octets (and '+' as space) in a URL query
  * component, as produced by JavaScript's encodeURIComponent(). */
-static std::string UrlDecode(const std::string& value)
+static std::string UrlDecode(std::string_view value)
 {
   std::string result;
   result.reserve(value.size());
@@ -84,7 +96,7 @@ static std::string UrlDecode(const std::string& value)
     if (value[i] == '%' && i + 2 < value.size()
         && std::isxdigit(static_cast<unsigned char>(value[i + 1]))
         && std::isxdigit(static_cast<unsigned char>(value[i + 2]))) {
-      std::string hex = value.substr(i + 1, 2);
+      std::string hex(value.substr(i + 1, 2));
       result += static_cast<char>(std::stoi(hex, nullptr, 16));
       i += 2;
     } else if (value[i] == '+') {
@@ -101,8 +113,8 @@ static std::string UrlDecode(const std::string& value)
 /** Find an embedded asset by URL path. Returns nullptr if not found. */
 static const EmbeddedFile* FindAsset(const std::string& path)
 {
-  for (size_t i = 0; i < kEmbeddedFilesCount; ++i) {
-    if (path == kEmbeddedFiles[i].path) return &kEmbeddedFiles[i];
+  for (const auto& file : EmbeddedFiles()) {
+    if (path == file.path) return &file;
   }
   return nullptr;
 }
@@ -122,16 +134,10 @@ static void ServeStaticFile(int fd, const std::string& path)
 
   const std::string_view body(reinterpret_cast<const char*>(ef->data),
                               ef->size);
-  if (ef->gzipped) {
-    SendHttpResponse(fd, kHttpTimeout, "HTTP/1.1 200 OK", body,
-                     {{"Content-Type", ef->mime},
-                      {"Content-Encoding", "gzip"},
-                      {"Cache-Control", "no-cache"}});
-  } else {
-    SendHttpResponse(
-        fd, kHttpTimeout, "HTTP/1.1 200 OK", body,
-        {{"Content-Type", ef->mime}, {"Cache-Control", "no-cache"}});
-  }
+  SendHttpResponse(fd, kHttpTimeout, "HTTP/1.1 200 OK", body,
+                   {{"Content-Type", ef->mime},
+                    {"Content-Encoding", "gzip"},
+                    {"Cache-Control", "no-cache"}});
 }
 
 // ---- Main server loop -----------------------------------------------------
@@ -148,7 +154,10 @@ void RunHttpServer(const std::string& bind_address,
   for (size_t i = 1; i < listen_sockets.size(); ++i) {
     close(listen_sockets[i]);
   }
-  g_server_fd = srv;
+  {
+    std::lock_guard lock(g_server_mutex);
+    g_server_fd = srv;
+  }
 
   const std::string url_host = bind_address.find(':') == std::string::npos
                                    ? bind_address
@@ -157,105 +166,159 @@ void RunHttpServer(const std::string& bind_address,
             << "/\n"
             << std::flush;
 
-  auto active_workers = std::make_shared<std::atomic_int>(0);
-  while (!g_shutdown_requested) {
-    sockaddr_storage peer{};
-    socklen_t peer_len = sizeof(peer);
-    int fd = accept(srv, reinterpret_cast<sockaddr*>(&peer), &peer_len);
-    if (fd < 0) {
-      if (g_shutdown_requested) break;
-      continue;
+  struct Worker {
+    std::shared_ptr<std::atomic_bool> finished;
+    std::jthread thread;
+  };
+  std::mutex workers_mutex;
+  std::set<int> active_sockets;
+  std::vector<Worker> workers;
+  const auto close_listener = [&] {
+    std::lock_guard lock(g_server_mutex);
+    g_server_fd = -1;
+    close(srv);
+  };
+  const auto stop_workers = [&] {
+    {
+      std::lock_guard lock(workers_mutex);
+      for (const int fd : active_sockets) shutdown(fd, SHUT_RDWR);
     }
-    if (active_workers->fetch_add(1, std::memory_order_relaxed)
-        >= kMaxConcurrentWorkers) {
-      active_workers->fetch_sub(1, std::memory_order_relaxed);
-      try {
-        SendHttpResponse(fd, kHttpTimeout, "HTTP/1.1 503 Service Unavailable",
-                         "Service Unavailable");
-      } catch (const std::exception& error) {
-        std::cerr << "Failed to send HTTP 503 response: " << error.what()
-                  << "\n";
+    for (auto& worker : workers) worker.thread.join();
+  };
+  try {
+    workers.reserve(kMaxConcurrentWorkers);
+    while (!g_shutdown_requested) {
+      sockaddr_storage peer{};
+      socklen_t peer_len = sizeof(peer);
+      int fd = accept(srv, reinterpret_cast<sockaddr*>(&peer), &peer_len);
+      if (fd < 0) {
+        if (g_shutdown_requested) break;
+        continue;
       }
-      close(fd);
-      continue;
-    }
-
-    // Handle each connection in its own thread
-    const bool peer_is_loopback = IsLoopbackPeer(peer);
-    std::thread([fd, setup_token, ws_handler, peer_is_loopback,
-                 active_workers]() {
-      struct WorkerGuard {
+      struct AcceptedSocket {
         int fd;
-        std::shared_ptr<std::atomic_int> active_workers;
-        ~WorkerGuard()
+        ~AcceptedSocket()
         {
-          close(fd);
-          active_workers->fetch_sub(1, std::memory_order_relaxed);
+          if (fd >= 0) close(fd);
         }
-      } guard{fd, active_workers};
-      try {
-        auto request = ReadHttpRequest(fd, kHttpTimeout);
-        const auto path_end = request.target.find('?');
-        const std::string request_path = request.target.substr(0, path_end);
-        const bool websocket_upgrade = IsWebSocketUpgradeRequest(request);
-        if (websocket_upgrade || request_path == "/ws") {
-          const auto origin_header = request.HeaderValue("Origin");
-          const auto host_header = request.HeaderValue("Host");
-          const std::string origin(origin_header.value_or(""));
-          const std::string host(host_header.value_or(""));
-          const std::string& path = request.target;
-          const auto query = path.find('?');
-          const std::string query_string
-              = query == std::string::npos ? "" : path.substr(query + 1);
-          bool token_valid = false;
-          std::istringstream query_stream(query_string);
-          std::string parameter;
-          while (std::getline(query_stream, parameter, '&')) {
-            constexpr const char kTokenPrefix[] = "token=";
-            constexpr size_t kTokenPrefixLen = sizeof(kTokenPrefix) - 1;
-            if (parameter.compare(0, kTokenPrefixLen, kTokenPrefix) == 0
-                && UrlDecode(parameter.substr(kTokenPrefixLen))
-                       == setup_token) {
-              token_valid = true;
-              break;
-            }
-          }
-          if (request_path != "/ws"
-              || (websocket_upgrade && !IsValidSetupOrigin(origin, host))
-              || !token_valid) {
-            SendHttpResponse(fd, kHttpTimeout, "HTTP/1.1 403 Forbidden",
-                             "Forbidden\n");
-            return;
-          }
-          if (!websocket_upgrade) {
-            SendHttpResponse(fd, kHttpTimeout, "HTTP/1.1 200 OK", "",
-                             {{"Cache-Control", "no-store"}});
-            return;
-          }
-          ws_handler(fd, peer_is_loopback, std::move(request.raw_headers),
-                     std::move(request.pending_input));
-        } else {
-          std::string path = std::move(request.target);
-          const auto query = path.find('?');
-          if (query != std::string::npos) { path.resize(query); }
-          ServeStaticFile(fd, path);
+      } accepted{fd};
+      if (g_shutdown_requested) break;
+      std::erase_if(workers, [](const Worker& worker) {
+        return worker.finished->load(std::memory_order_acquire);
+      });
+      if (workers.size() >= kMaxConcurrentWorkers) {
+        try {
+          SendHttpResponse(fd, kHttpTimeout, "HTTP/1.1 503 Service Unavailable",
+                           "Service Unavailable");
+        } catch (const std::exception& error) {
+          std::cerr << "Failed to send HTTP 503 response: " << error.what()
+                    << "\n";
         }
-      } catch (const std::exception& error) {
-        std::cerr << "HTTP request failed: " << error.what() << "\n";
+        continue;
       }
-    }).detach();
-  }
 
-  const int fd = g_server_fd.exchange(-1);
-  if (fd >= 0) close(fd);
+      const bool peer_is_loopback = IsLoopbackPeer(peer);
+      auto finished = std::make_shared<std::atomic_bool>(false);
+      {
+        std::lock_guard lock(workers_mutex);
+        active_sockets.insert(fd);
+      }
+      try {
+        workers.push_back(
+            {finished,
+             std::jthread([fd, setup_token, ws_handler, peer_is_loopback,
+                           finished, &workers_mutex, &active_sockets]() {
+               struct WorkerGuard {
+                 int fd;
+                 std::mutex& mutex;
+                 std::set<int>& active_sockets;
+                 std::shared_ptr<std::atomic_bool> finished;
+                 ~WorkerGuard()
+                 {
+                   {
+                     std::lock_guard lock(mutex);
+                     active_sockets.erase(fd);
+                     close(fd);
+                   }
+                   finished->store(true, std::memory_order_release);
+                 }
+               } guard{fd, workers_mutex, active_sockets, finished};
+               try {
+                 auto request = ReadHttpRequest(fd, kHttpTimeout);
+                 const auto path_end = request.target.find('?');
+                 const std::string request_path
+                     = request.target.substr(0, path_end);
+                 const bool websocket_upgrade
+                     = IsWebSocketUpgradeRequest(request);
+                 if (websocket_upgrade || request_path == "/ws") {
+                   const auto origin_header = request.HeaderValue("Origin");
+                   const auto host_header = request.HeaderValue("Host");
+                   const std::string_view origin = origin_header.value_or("");
+                   const std::string_view host = host_header.value_or("");
+                   const std::string query_string
+                       = path_end == std::string::npos
+                             ? ""
+                             : request.target.substr(path_end + 1);
+                   bool token_valid = false;
+                   std::istringstream query_stream(query_string);
+                   std::string parameter;
+                   while (std::getline(query_stream, parameter, '&')) {
+                     constexpr std::string_view kTokenPrefix = "token=";
+                     const std::string_view parameter_view = parameter;
+                     if (parameter_view.starts_with(kTokenPrefix)
+                         && UrlDecode(
+                                parameter_view.substr(kTokenPrefix.size()))
+                                == setup_token) {
+                       token_valid = true;
+                       break;
+                     }
+                   }
+                   if (request_path != "/ws"
+                       || (websocket_upgrade
+                           && !IsValidSetupOrigin(origin, host))
+                       || !token_valid) {
+                     SendHttpResponse(fd, kHttpTimeout,
+                                      "HTTP/1.1 403 Forbidden", "Forbidden\n");
+                     return;
+                   }
+                   if (!websocket_upgrade) {
+                     SendHttpResponse(fd, kHttpTimeout, "HTTP/1.1 200 OK", "",
+                                      {{"Cache-Control", "no-store"}});
+                     return;
+                   }
+                   ws_handler(fd, peer_is_loopback,
+                              std::move(request.raw_headers),
+                              std::move(request.pending_input));
+                 } else {
+                   ServeStaticFile(fd, request_path);
+                 }
+               } catch (const std::exception& error) {
+                 std::cerr << "HTTP request failed: " << error.what() << "\n";
+               }
+             })});
+        accepted.fd = -1;
+      } catch (...) {
+        std::lock_guard lock(workers_mutex);
+        active_sockets.erase(fd);
+        throw;
+      }
+    }
+  } catch (...) {
+    close_listener();
+    stop_workers();
+    g_shutdown_requested = false;
+    throw;
+  }
+  close_listener();
+  stop_workers();
+  g_shutdown_requested = false;
 }
 
 void RequestHttpServerShutdown()
 {
   g_shutdown_requested = true;
-  const int fd = g_server_fd.exchange(-1);
-  if (fd >= 0) {
-    shutdown(fd, SHUT_RDWR);
-    close(fd);
-  }
+  std::lock_guard lock(g_server_mutex);
+  if (g_server_fd >= 0) shutdown(g_server_fd, SHUT_RDWR);
 }
+
+bool HttpServerShutdownRequested() { return g_shutdown_requested; }

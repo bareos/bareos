@@ -21,6 +21,7 @@
 #include "executable_path.h"
 
 #include <cstdlib>
+#include <sys/stat.h>
 #include <unistd.h>
 
 std::optional<std::string> FindExecutableInPath(std::string_view name)
@@ -35,7 +36,10 @@ std::optional<std::string> FindExecutableInPath(std::string_view name)
     if (!directory.empty()) {
       const std::string candidate
           = std::string(directory) + "/" + std::string(name);
-      if (access(candidate.c_str(), X_OK) == 0) return candidate;
+      struct stat status{};
+      if (stat(candidate.c_str(), &status) == 0 && S_ISREG(status.st_mode)
+          && access(candidate.c_str(), X_OK) == 0)
+        return candidate;
     }
     if (separator == std::string_view::npos) break;
     path.remove_prefix(separator + 1);
