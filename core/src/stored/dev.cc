@@ -344,9 +344,10 @@ void InitDeviceWaitTimers(DeviceControlRecord* dcr)
   dev->poll = false;
 }
 
-/* The job wide budget is deliberately not reset here. It bounds how long a
- * job may wait for a device in total, so it is started once per reservation
- * and must survive the device timer resets that acquiring and mounting do. */
+/* jcr->sd_impl->device_wait_budget tracks the job-wide total time available
+ * for waiting on a device. It is initialized once per reservation and must
+ * survive the per-device timer resets performed while acquiring or mounting
+ * devices. */
 void InitJcrDeviceWaitTimers(JobControlRecord* jcr)
 {
   jcr->sd_impl->device_wait_budget = DeviceWaitBudget{};
