@@ -5,6 +5,7 @@ Director {                            # define myself
   Password = "@dir_password@"         # Console password
   Messages = Daemon
   Auditing = yes
+  LogTimestampFormat = "%Y-%m-%d %H:%M:%S"
 
   # Enable the Heartbeat if you experience connection losses
   # (eg. because of your router or firewall configuration).
