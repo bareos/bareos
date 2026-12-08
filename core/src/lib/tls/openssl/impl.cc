@@ -541,44 +541,41 @@ bool TlsOpenSsl::TlsPostconnectVerifyHost(X509* cert, const char* host)
 {
   ASSERT(cert);
 
-  int cnLastPos = -1;
 
-  // Check subjectAltName extensions first
-  if (general_names_ptr sans{static_cast<GENERAL_NAMES*>(
-          X509_get_ext_d2i(cert, NID_subject_alt_name, nullptr, nullptr))}) {
-    const int num = sk_GENERAL_NAME_num(sans.get());
-    for (int i = 0; i < num; ++i) {
-      const GENERAL_NAME* name = sk_GENERAL_NAME_value(sans.get(), i);
-      if (name->type == GEN_DNS) {
-        const ASN1_IA5STRING* dns = name->d.dNSName;
-        const char* dns_data
-            = reinterpret_cast<const char*>(ASN1_STRING_get0_data(dns));
-        const int dns_len = ASN1_STRING_length(dns);
-        if (dns_data && dns_len > 0) {
-          std::string_view dns_view{dns_data, static_cast<size_t>(dns_len)};
-          if (dns_view.find('\0') == std::string_view::npos
-              && Bstrcasecmp(std::string(dns_view).c_str(), host)) {
-            return true;
-          }
-        }
-      }
-    }
+  if (!host || host[0] == '.' || host[0] == '\0') {
+    /* X509_check_host treats hostnames which start with '.' in a special way:
+     * It treats it like "**.host", e.g.
+     *   .example.com matches www.example.com, www.sub.example.com, ...
+     * As this is not what we want, we reject it here outright. */
+    Dmsg0(100, "Rejecting bad hostname '%s'\n", host ? host : "<NULL>");
+    return false;
   }
 
-  // Try verifying against the subject name
-  auto* subject = X509_get_subject_name(cert);
-  if (subject != NULL) {
-    // Loop through all CNs
-    for (;;) {
-      const std::optional<CommonName> common_name
-          = GetCommonName(subject, cnLastPos);
-      if (!common_name) { break; }
+  /* From the OpenSSL docs:
+   * The functions return 1 for a successful match, 0 for a failed match and -1
+   * for an internal error: typically a memory allocation failure or an ASN.1
+   * decoding error.
+   * All functions can also return -2 if the input is malformed.
+   * For example, X509_check_host() returns -2 if the provided name contains
+   * embedded NULs.
+   * RFC 9525 says to not allow partial wildcards (§6.3), so we will also
+   * disallow them for now. */
 
-      cnLastPos = common_name->index;
-      if (Bstrcasecmp(common_name->value.c_str(), host)) { return true; }
+  int ret = X509_check_host(cert, host, strlen(host),
+                            X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS, NULL);
+  if (ret > 0) {
+    Dmsg0(300, "Host check successful\n");
+    return true;
+  } else {
+    if (ret < 0) {
+      Dmsg0(100,
+            "Could not check host because of an internal ssl error (ERR=%d)\n",
+            ret);
+    } else {
+      Dmsg0(100, "Host check failed\n");
     }
+    return false;
   }
-  return false;
 }
 
 bool TlsOpenSsl::TlsBsockConnect(JobControlRecord* jcr, BareosSocket* bsock)
@@ -883,14 +880,13 @@ ssl_ptr make_ssl_from_res(const TlsResource* res)
                         T_("Error loading certificate verification stores"));
       return {};
     }
-  } else if (verify_peer != VerifyPeerSetting::Disabled) {
-    /* At least one CA is required for peer verification */
-    Dmsg0(100, T_("Either a certificate file or a directory must be"
-                  " specified as a verification store\n"));
+  } else {
+    Dmsg0(100, "Using the default locations for CA certificates");
+    SSL_CTX_set_default_verify_paths(openssl_ctx_.get());
   }
 
   if (!crlfile_.empty()) {
-    std::lock_guard<std::mutex> lg(file_access_mutex_);
+    std::lock_guard<std::mutex> lg{file_access_mutex_};
     X509_STORE* store = SSL_CTX_get_cert_store(openssl_ctx_.get());
     if (!store) {
       OpensslPostErrors(M_FATAL,
