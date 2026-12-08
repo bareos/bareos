@@ -35,6 +35,7 @@ import {
   formatRunWhenPickerDate,
   resolvePermittedRunJobDefault,
   resolveConfiguredJobType,
+  resolveConfiguredJobDefaults,
   runJobLevelOptions,
   isRunJobLevelSelectable,
   resolveRunWhenPickerValue,
@@ -270,6 +271,40 @@ describe('jobs filter helpers', () => {
     expect(resolveConfiguredJobType({ jobdefs: 'Missing' }, jobDefs)).toBe('')
     expect(resolveConfiguredJobType({ jobdefs: 'CyclicA' }, jobDefs)).toBe('')
     expect(resolveConfiguredJobType({}, jobDefs)).toBe('')
+  })
+
+  it('resolves effective run form defaults through JobDefs', () => {
+    const jobDefs = {
+      Parent: {
+        type: 'Backup',
+        client: 'parent-client',
+        fileset: 'ParentFiles',
+        pool: 'Full',
+        storage: ['ParentStorage'],
+        level: 'Differential',
+        priority: 5,
+      },
+      Child: {
+        jobdefs: 'Parent',
+        client: 'child-client',
+        fileset: 'ChildFiles',
+        pool: 'Incremental',
+        storage: ['ChildStorage'],
+        level: 'Incremental',
+      },
+    }
+
+    expect(resolveConfiguredJobDefaults(
+      { jobdefs: 'Child', client: 'job-client' },
+      jobDefs
+    )).toEqual({
+      client: 'job-client',
+      fileset: 'ChildFiles',
+      pool: 'Incremental',
+      storage: 'ChildStorage',
+      level: 'Incremental',
+      priority: 5,
+    })
   })
 
   it('offers the supported run levels for each job type', () => {

@@ -857,6 +857,7 @@ import {
   normaliseJobsTextFilter,
   paginateJobs,
   resolvePermittedRunJobDefault,
+  resolveConfiguredJobDefaults,
   resolveRunWhenPickerValue,
   resolveConfiguredJobType,
   runJobLevelOptions,
@@ -1518,9 +1519,11 @@ async function loadJobDefs() {
         )
         return list.map((job) => {
           const type = resolveConfiguredJobType(job, configuredJobDefs)
+          const defaults = resolveConfiguredJobDefaults(job, configuredJobDefs)
           return {
             name: job.name,
             type,
+            defaults,
             enabled: effectiveEnabled.has(job.name)
               ? effectiveEnabled.get(job.name)
               : job.enabled !== false,
@@ -1850,6 +1853,35 @@ function defaultRunForm(jobName = null, jobType = '') {
   }
 }
 
+function applyConfiguredRunJobDefaults(form, job) {
+  const defaults = job?.defaults
+  if (!defaults) {
+    return form
+  }
+  if (defaults.client) {
+    form.client = resolvePermittedRunJobDefault(dotClients.value, String(defaults.client))
+  }
+  if (defaults.fileset) {
+    form.fileset = resolvePermittedRunJobDefault(dotFilesets.value, String(defaults.fileset))
+  }
+  if (defaults.pool) {
+    form.pool = resolvePermittedRunJobDefault(dotPools.value, String(defaults.pool))
+  }
+  if (defaults.storage) {
+    form.storage = resolvePermittedRunJobDefault(dotStorages.value, String(defaults.storage))
+  }
+  if (defaults.level) {
+    form.level = resolvePermittedRunJobDefault(
+      runLevelOptions.value.map(option => option.value),
+      String(defaults.level)
+    ) ?? form.level
+  }
+  if (defaults.priority !== null && defaults.priority !== undefined) {
+    form.priority = Number(defaults.priority)
+  }
+  return form
+}
+
 function displayRunFormValue(value) {
   const normalized = String(value ?? '').trim()
   return normalized || '—'
@@ -1936,6 +1968,7 @@ async function loadRunOptions({ throwOnError = false, reinitialize = false } = {
     runJobDefinitions.value = configuredJobs.map(job => ({
       ...job,
       type: resolveConfiguredJobType(job, configuredJobDefs),
+      defaults: resolveConfiguredJobDefaults(job, configuredJobDefs),
       enabled: effectiveEnabled.has(job.name)
         ? effectiveEnabled.get(job.name)
         : job.enabled !== false,
@@ -1983,6 +2016,7 @@ async function onJobSelected(name) {
 
   selectedConfiguredJob.value = runJobDefinitions.value.find(job => job.name === name) ?? null
   const nextForm = defaultRunForm(name, selectedConfiguredJob.value?.type)
+  applyConfiguredRunJobDefaults(nextForm, selectedConfiguredJob.value)
   runForm.value = nextForm
   visibleRunLevels.value = [...runLevelOptions.value]
 
@@ -2042,6 +2076,7 @@ async function prepareRunFormForJob(job) {
       configured => configured.name === job.name
     ) ?? job
     const preparedForm = defaultRunForm(job.name, configuredJob?.type)
+    applyConfiguredRunJobDefaults(preparedForm, configuredJob)
     selectedConfiguredJob.value = configuredJob
     visibleRunLevels.value = [...runLevelOptions.value]
     await applyJobDefaults(job.name, preparedForm, configuredJob?.type)

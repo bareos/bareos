@@ -400,6 +400,92 @@ export function resolveConfiguredJobType(job, jobDefs) {
   return ''
 }
 
+export function resolveConfiguredJobDefaults(job, jobDefs) {
+  if (!jobDefs || typeof jobDefs !== 'object') {
+    return {}
+  }
+
+  const defs = Array.isArray(jobDefs)
+    ? Object.fromEntries(jobDefs
+      .filter(def => typeof def?.name === 'string')
+      .map(def => [def.name, def]))
+    : jobDefs
+
+  function jobDefName(def) {
+    const name = def?.jobdefs
+      ?? def?.jobDefs
+      ?? def?.jobdefsname
+      ?? def?.jobdefs_name
+    return typeof name === 'string' ? name : name?.name
+  }
+
+  function scalar(value) {
+    if (Array.isArray(value)) {
+      const first = value.find(item => (
+        typeof item === 'string'
+        || typeof item?.name === 'string'
+        || typeof item?.value === 'string'
+      ))
+      if (typeof first === 'string') {
+        return first
+      }
+      return first?.name ?? first?.value ?? null
+    }
+    if (typeof value === 'object' && value !== null) {
+      return value.name ?? value.value ?? null
+    }
+    return typeof value === 'string' || typeof value === 'number'
+      ? value
+      : null
+  }
+
+  const chain = []
+  const visited = new Set()
+  let currentName = jobDefName(job)
+  while (typeof currentName === 'string' && currentName && !visited.has(currentName)) {
+    visited.add(currentName)
+    const current = defs[currentName]
+    if (!current) {
+      break
+    }
+    chain.unshift(current)
+    currentName = jobDefName(current)
+  }
+
+  const defaults = {}
+  for (const current of chain) {
+    for (const [field, key] of [
+      ['client', 'client'],
+      ['fileset', 'fileset'],
+      ['pool', 'pool'],
+      ['storage', 'storage'],
+      ['level', 'level'],
+      ['priority', 'priority'],
+    ]) {
+      const value = scalar(current[key])
+      if (value !== null) {
+        defaults[field] = value
+      }
+    }
+  }
+
+  for (const [field, key] of [
+    ['client', 'client'],
+    ['fileset', 'fileset'],
+    ['pool', 'pool'],
+    ['storage', 'storage'],
+    ['level', 'level'],
+    ['priority', 'priority'],
+  ]) {
+    const value = scalar(job?.[key])
+    if (value !== null) {
+      defaults[field] = value
+    }
+  }
+
+  return defaults
+}
+
 export function runJobLevelOptions(type) {
   const typeCode = resolveJobTypeCode(type)
   return (RUN_JOB_LEVEL_OPTIONS[typeCode] ?? []).map(option => ({ ...option }))
