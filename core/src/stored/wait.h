@@ -40,10 +40,11 @@ enum
 
 int WaitForSysop(DeviceControlRecord* dcr);
 
-/* Wait until a device is released, at most max_wait.
+/* Wait for a device-release notification or timeout, at most max_wait.
  *
- * Returns true if the caller should look for a device again, and false once
- * the job used up the total time it may spend waiting. */
+ * Returns true if the caller should look for a device again. A wake-up allows
+ * one rescan even if it consumes the remaining wait budget. Returns false
+ * when a timed-out wait exhausts the total budget. */
 bool WaitForDevice(JobControlRecord* jcr,
                    int& retries,
                    std::chrono::seconds max_wait = kDefaultDeviceWait);

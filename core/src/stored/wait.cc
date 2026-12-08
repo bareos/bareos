@@ -227,8 +227,9 @@ int WaitForSysop(DeviceControlRecord* dcr)
  * a device, so a job that never gets one eventually gives up instead of
  * staying in the reservation loop forever.
  *
- * Returns: true  if the caller should rescan devices
- *          false if the job used up the time it may spend waiting.
+ * Returns: true if the caller should rescan devices. A wake-up allows one
+ *          rescan even if it consumes the remaining budget.
+ *          false if a timed-out wait exhausts the total budget.
  */
 bool WaitForDevice(JobControlRecord* jcr,
                    int& retries,
@@ -266,8 +267,8 @@ bool WaitForDevice(JobControlRecord* jcr,
   lock.unlock();
 
   if (signalled) {
-    /* A device was released, so the caller rescans. The time spent here is
-     * charged, but a signal on its own never ends the job. */
+    /* A wake-up lets the caller rescan. The time spent here is charged, but a
+     * wake-up on its own never ends the job. */
     budget.Consume(waited);
   } else {
     // The granted time elapsed, so this wait counts as a full round.
