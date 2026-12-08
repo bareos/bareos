@@ -425,10 +425,15 @@
                          :label="t('Disable')" class="q-mr-xs"
                          :disable="!props.row.enabled"
                          @click="disableJob(props.row)" />
-                   <q-btn flat dense no-caps size="sm" icon="send" color="primary"
-                          :data-testid="`jobdef-run-${props.row.name}`"
-                          :label="t('Run')"
-                          @click="runThisJob(props.row)" />
+                  <q-btn flat dense no-caps size="sm" icon="tune" color="primary"
+                         :label="t('Customize & Start')" class="q-mr-xs"
+                         @click="openConfigureStartJob(props.row)" />
+                  <q-btn flat dense no-caps size="sm" icon="rocket_launch"
+                         :color="props.row.enabled ? 'positive' : 'grey-6'"
+                         :data-testid="`jobdef-run-${props.row.name}`"
+                         :label="t('Quick start')"
+                         :disable="!props.row.enabled"
+                         @click="confirmQuickStartJob(props.row)" />
                 </q-td>
               </template>
             </q-table>
@@ -451,14 +456,19 @@
           <q-card-section>
              <q-select
                v-model="singletonTabDirector"
-               :options="singletonTabDirectorOptions"
+               :options="visibleSingletonTabDirectorOptions"
                option-label="label"
                option-value="value"
               emit-value
               map-options
+               use-input
+               fill-input
+               hide-selected
+               input-debounce="0"
                outlined
                dense
                :label="t('Director')"
+               @filter="filterSingletonTabDirectorOptions"
              >
                <template #selected-item="scope">
                  <DirectorLabel :director="scope.opt?.value || scope.opt?.label || ''" />
@@ -480,13 +490,33 @@
           <q-card-section class="panel-header">{{ t('Run Job') }}</q-card-section>
           <q-card-section>
             <q-form @submit.prevent="runJob" class="q-gutter-md">
-               <q-select v-model="runForm.job"     data-testid="run-job-field" :options="dotJobs"     :label="t('Job *')"     outlined dense
-                         @update:model-value="onJobSelected" />
-              <q-select v-model="runForm.client"  :options="dotClients"  :label="t('Client')"    outlined dense clearable />
-              <q-select v-model="runForm.fileset" :options="dotFilesets" :label="t('Fileset')"   outlined dense clearable />
-              <q-select v-model="runForm.pool"    :options="dotPools"    :label="t('Pool')"      outlined dense clearable />
-              <q-select v-model="runForm.storage" :options="dotStorages" :label="t('Storage')"   outlined dense clearable />
-              <q-select v-model="runForm.level"   :options="levels"      :label="t('Level')"     outlined dense />
+              <q-select v-model="runForm.job" data-testid="run-job-field"
+                        :options="visibleDotJobs" :label="t('Job *')" outlined dense
+                        use-input fill-input hide-selected input-debounce="0"
+                        @filter="filterRunJobs"
+                        @update:model-value="onJobSelected" />
+              <q-select v-model="runForm.client" :options="visibleDotClients"
+                        :label="t('Client')" outlined dense clearable
+                        use-input fill-input hide-selected input-debounce="0"
+                        @filter="filterRunClients" />
+              <q-select v-model="runForm.fileset" :options="visibleDotFilesets"
+                        :label="t('Fileset')" outlined dense clearable
+                        use-input fill-input hide-selected input-debounce="0"
+                        @filter="filterRunFilesets" />
+              <q-select v-model="runForm.pool" :options="visibleDotPools"
+                        :label="t('Pool')" outlined dense clearable
+                        use-input fill-input hide-selected input-debounce="0"
+                        @filter="filterRunPools" />
+              <q-select v-model="runForm.storage" :options="visibleDotStorages"
+                        :label="t('Storage')" outlined dense clearable
+                        use-input fill-input hide-selected input-debounce="0"
+                        @filter="filterRunStorages" />
+              <q-select v-if="runLevelOptions.length"
+                        v-model="runForm.level" :options="visibleRunLevels"
+                        option-label="label" option-value="value" emit-value map-options
+                        :label="t('Level')" outlined dense
+                        use-input fill-input hide-selected input-debounce="0"
+                        @filter="filterRunLevels" />
               <q-input  v-model="runForm.when"                           :label="t('When (optional)')" outlined dense
                         :placeholder="t('YYYY-MM-DD HH:MM:SS')">
                 <template #append>
@@ -655,6 +685,123 @@
         />
       </q-tab-panel>
     </q-tab-panels>
+
+    <q-dialog v-model="configureStartDialogOpen">
+      <q-card class="configure-start-dialog">
+        <q-card-section class="panel-header row items-center">
+          <span>{{ t('Customize & Start') }}</span>
+          <q-space />
+          <q-btn v-close-popup flat round dense icon="close" color="white"
+                 :title="t('Close')" :aria-label="t('Close')" />
+        </q-card-section>
+
+        <q-card-section v-if="isCommonJobs" class="q-pb-none">
+          <q-select
+            v-model="singletonTabDirector"
+            :options="visibleSingletonTabDirectorOptions"
+            option-label="label"
+            option-value="value"
+            emit-value
+            map-options
+            use-input
+            fill-input
+            hide-selected
+            input-debounce="0"
+            outlined
+            dense
+            :label="t('Director')"
+            @filter="filterSingletonTabDirectorOptions"
+          >
+            <template #selected-item="scope">
+              <DirectorLabel :director="scope.opt?.value || scope.opt?.label || ''" />
+            </template>
+            <template #option="scope">
+              <q-item v-bind="scope.itemProps">
+                <q-item-section>
+                  <DirectorLabel :director="scope.opt?.value || scope.opt?.label || ''" />
+                </q-item-section>
+              </q-item>
+            </template>
+          </q-select>
+          <div class="text-caption text-grey-6 q-mt-sm">
+            {{ t('The start form and defaults lookups in this tab use the selected director while the jobs list stays aggregated.') }}
+          </div>
+        </q-card-section>
+
+        <q-card-section class="q-pt-none q-pb-none">
+          <div class="text-subtitle2">{{ t('Effective defaults') }}</div>
+          <q-markup-table flat bordered dense class="q-mt-sm">
+            <tbody>
+              <tr v-for="row in runFormSummaryRows" :key="row.label">
+                <td class="text-grey-7">{{ row.label }}</td>
+                <td>{{ row.value }}</td>
+              </tr>
+            </tbody>
+          </q-markup-table>
+        </q-card-section>
+
+        <q-card-section>
+          <q-form @submit.prevent="runJob" class="q-gutter-md">
+            <q-select v-model="runForm.job" data-testid="run-job-field"
+                      :options="visibleDotJobs" :label="t('Job *')" outlined dense
+                      use-input fill-input hide-selected input-debounce="0"
+                      @filter="filterRunJobs"
+                      @update:model-value="onJobSelected" />
+            <q-select v-model="runForm.client" :options="visibleDotClients"
+                      :label="t('Client')" outlined dense clearable
+                      use-input fill-input hide-selected input-debounce="0"
+                      @filter="filterRunClients" />
+            <q-select v-model="runForm.fileset" :options="visibleDotFilesets"
+                      :label="t('Fileset')" outlined dense clearable
+                      use-input fill-input hide-selected input-debounce="0"
+                      @filter="filterRunFilesets" />
+            <q-select v-model="runForm.pool" :options="visibleDotPools"
+                      :label="t('Pool')" outlined dense clearable
+                      use-input fill-input hide-selected input-debounce="0"
+                      @filter="filterRunPools" />
+            <q-select v-model="runForm.storage" :options="visibleDotStorages"
+                      :label="t('Storage')" outlined dense clearable
+                      use-input fill-input hide-selected input-debounce="0"
+                      @filter="filterRunStorages" />
+            <q-select v-if="runLevelOptions.length"
+                      v-model="runForm.level" :options="visibleRunLevels"
+                      option-label="label" option-value="value" emit-value map-options
+                      :label="t('Level')" outlined dense
+                      use-input fill-input hide-selected input-debounce="0"
+                      @filter="filterRunLevels" />
+            <q-input v-model="runForm.when" :label="t('When (optional)')" outlined dense
+                     :placeholder="t('YYYY-MM-DD HH:MM:SS')">
+              <template #append>
+                <q-icon name="event" class="cursor-pointer">
+                  <q-popup-proxy @before-show="prepareRunWhenPicker">
+                    <div class="q-pa-md column q-gutter-md">
+                      <q-date v-model="runWhenPickerValue" mask="YYYY-MM-DD HH:mm:ss" />
+                      <q-time v-model="runWhenPickerValue" mask="YYYY-MM-DD HH:mm:ss"
+                              format24h with-seconds />
+                      <div class="row justify-end q-gutter-sm">
+                        <q-btn flat no-caps :label="t('Clear')" v-close-popup
+                               @click="clearRunWhen" />
+                        <q-btn flat no-caps :label="t('Cancel')" v-close-popup />
+                        <q-btn color="primary" no-caps :label="t('OK')" v-close-popup
+                               @click="applyRunWhenPicker" />
+                      </div>
+                    </div>
+                  </q-popup-proxy>
+                </q-icon>
+              </template>
+            </q-input>
+            <q-input v-model.number="runForm.priority" type="number"
+                     :label="t('Priority')" outlined dense style="max-width:140px" />
+            <div class="row justify-end q-gutter-sm">
+              <q-btn v-close-popup flat no-caps :label="t('Cancel')" />
+              <q-btn data-testid="run-job-submit" type="submit" color="primary"
+                     :label="t('Run Job')" icon="play_arrow" no-caps
+                     :loading="runLoading" :disable="!runForm.job" />
+            </div>
+          </q-form>
+        </q-card-section>
+      </q-card>
+    </q-dialog>
   </q-page>
 </template>
 
@@ -710,6 +857,8 @@ import {
   paginateJobs,
   resolvePermittedRunJobDefault,
   resolveRunWhenPickerValue,
+  resolveConfiguredJobType,
+  runJobLevelOptions,
   resolveJobsClientQuery,
   resolveJobsJobQuery,
   resolveJobsLevelFilters,
@@ -861,6 +1010,7 @@ const singletonTabDirector = ref('')
 const singletonTabDirectorOptions = computed(() => (
   activeDirectors.value.map(value => ({ label: value, value }))
 ))
+const visibleSingletonTabDirectorOptions = ref([])
 const currentSingletonDirector = computed(() => (
   isCommonJobs.value
     ? (singletonTabDirector.value || activeDirectors.value[0] || '')
@@ -878,6 +1028,7 @@ const timelineJobDetailsQuery = computed(() => buildJobDetailsQuery({
 
 function syncSingletonTabDirector() {
   const validDirectors = activeDirectors.value
+  visibleSingletonTabDirectorOptions.value = [...singletonTabDirectorOptions.value]
   if (!validDirectors.length) {
     singletonTabDirector.value = ''
     return
@@ -888,6 +1039,15 @@ function syncSingletonTabDirector() {
   }
 
   singletonTabDirector.value = validDirectors[0]
+}
+
+function filterSingletonTabDirectorOptions(value, update) {
+  const needle = String(value ?? '').trim().toLowerCase()
+  update(() => {
+    visibleSingletonTabDirectorOptions.value = singletonTabDirectorOptions.value.filter(
+      option => !needle || option.label.toLowerCase().includes(needle)
+    )
+  })
 }
 
 async function ensureSingletonTabDirector() {
@@ -1341,16 +1501,23 @@ async function loadJobDefs() {
         director: directorName,
       })
       try {
-        const res = await client.call('show jobs')
+        const [res, jobDefsResponse] = await Promise.all([
+          client.call('show jobs'),
+          client.call('show jobdefs'),
+        ])
         const raw = res?.jobs ?? {}
         const list = Array.isArray(raw) ? raw : Object.values(raw)
-        return list.map(j => ({
-          name: j.name,
-          type: j.type ?? '',
-          enabled: j.enabled !== false,
-          director: directorName,
-          scopeKey: `${directorName}:${j.name}`,
-        }))
+        const configuredJobDefs = jobDefsResponse?.jobdefs ?? {}
+        return list.map((job) => {
+          const type = resolveConfiguredJobType(job, configuredJobDefs)
+          return {
+            name: job.name,
+            type,
+            enabled: job.enabled !== false,
+            director: directorName,
+            scopeKey: `${directorName}:${job.name}`,
+          }
+        })
       } finally {
         client.disconnect()
       }
@@ -1595,28 +1762,87 @@ async function disableJob(job) {
   }
 }
 
-async function runThisJob(job) {
-  if (job?.director && activeDirectors.value.includes(job.director)) {
-    singletonTabDirector.value = job.director
-  }
-  await switchToJobDirector(job)
-  if (dotJobs.value.length === 0) await loadRunOptions()
-  runForm.value = { job: job.name, client: null, fileset: null, pool: null, storage: null, level: 'Incremental', when: '', priority: 10 }
-  await onJobSelected(job.name)
-  tab.value = 'run'
-}
-
 // ── run form ──────────────────────────────────────────────────────────────────
 const dotJobs     = ref([])
+const runJobDefinitions = ref([])
 const dotClients  = ref([])
 const dotFilesets = ref([])
 const dotPools    = ref([])
 const dotStorages = ref([])
-const levels      = ['Full', 'Incremental', 'Differential']
+const visibleDotJobs = ref([])
+const visibleDotClients = ref([])
+const visibleDotFilesets = ref([])
+const visibleDotPools = ref([])
+const visibleDotStorages = ref([])
+const visibleRunLevels = ref([])
 const runLoading  = ref(false)
-
-const runForm = ref({ job: null, client: null, fileset: null, pool: null, storage: null, level: 'Incremental', when: '', priority: 10 })
+const configureStartDialogOpen = ref(false)
+const selectedConfiguredJob = ref(null)
+const runForm = ref(defaultRunForm())
 const runWhenPickerValue = ref(formatRunWhenPickerDate(new Date()))
+const selectedRunJob = computed(() => (
+  runJobDefinitions.value.find(job => job.name === runForm.value.job)
+  ?? (selectedConfiguredJob.value?.name === runForm.value.job
+    ? selectedConfiguredJob.value
+    : null)
+))
+const runLevelOptions = computed(() => runJobLevelOptions(selectedRunJob.value?.type)
+  .map(option => ({ ...option, label: t(option.label) })))
+const runFormSummaryRows = computed(() => runFormSummary(runForm.value))
+
+function runFormSummary(form, job = selectedRunJob.value) {
+  return [
+    { label: t('Director'), value: displayRunFormValue(singletonTabDirector.value) },
+    { label: t('Job'), value: displayRunFormValue(form?.job) },
+    { label: t('Type'), value: displayRunFormValue(jobTypeLabel(job?.type)) },
+    {
+      label: t('Status'),
+      value: displayRunFormValue(
+        job ? (job.enabled ? t('enabled') : t('disabled')) : ''
+      ),
+    },
+    { label: t('Client'), value: displayRunFormValue(form?.client) },
+    { label: t('Fileset'), value: displayRunFormValue(form?.fileset) },
+    { label: t('Pool'), value: displayRunFormValue(form?.pool) },
+    { label: t('Storage'), value: displayRunFormValue(form?.storage) },
+    {
+      label: t('Level'),
+      value: displayRunFormValue(
+        runLevelOptions.value.find(option => option.value === form?.level)?.label
+          ?? form?.level
+      ),
+    },
+    { label: t('When'), value: displayRunFormValue(form?.when) },
+    { label: t('Priority'), value: displayRunFormValue(form?.priority) },
+  ]
+}
+
+function runFormSummaryHtml(form, job = selectedRunJob.value) {
+  const rows = runFormSummary(form, job)
+    .map(row => `<tr><td>${escapeHtml(row.label)}</td><td>${escapeHtml(row.value)}</td></tr>`)
+    .join('')
+  return `<div class="q-mt-md"><b>${t('Effective defaults')}</b><table>${rows}</table></div>`
+}
+
+function defaultRunForm(jobName = null, jobType = '') {
+  const defaultLevel = runJobLevelOptions(jobType)
+    .find(option => option.value === 'Incremental')?.value ?? ''
+  return {
+    job: jobName,
+    client: null,
+    fileset: null,
+    pool: null,
+    storage: null,
+    level: defaultLevel,
+    when: '',
+    priority: 10,
+  }
+}
+
+function displayRunFormValue(value) {
+  const normalized = String(value ?? '').trim()
+  return normalized || '—'
+}
 
 function prepareRunWhenPicker() {
   runWhenPickerValue.value = resolveRunWhenPickerValue(runForm.value.when)
@@ -1630,56 +1856,210 @@ function clearRunWhen() {
   runForm.value.when = ''
 }
 
-async function loadRunOptions() {
+function matchingRunOptions(options, value) {
+  const needle = String(value ?? '').trim().toLowerCase()
+  if (!needle) {
+    return [...options]
+  }
+
+  return options.filter(option => String(option).toLowerCase().includes(needle))
+}
+
+function filterRunOptions(options, visibleOptions, value, update) {
+  update(() => {
+    visibleOptions.value = matchingRunOptions(options, value)
+  })
+}
+
+function filterRunJobs(value, update) {
+  filterRunOptions(dotJobs.value, visibleDotJobs, value, update)
+}
+
+function filterRunClients(value, update) {
+  filterRunOptions(dotClients.value, visibleDotClients, value, update)
+}
+
+function filterRunFilesets(value, update) {
+  filterRunOptions(dotFilesets.value, visibleDotFilesets, value, update)
+}
+
+function filterRunPools(value, update) {
+  filterRunOptions(dotPools.value, visibleDotPools, value, update)
+}
+
+function filterRunStorages(value, update) {
+  filterRunOptions(dotStorages.value, visibleDotStorages, value, update)
+}
+
+function filterRunLevels(value, update) {
+  const needle = String(value ?? '').trim().toLowerCase()
+  update(() => {
+    visibleRunLevels.value = needle
+      ? runLevelOptions.value.filter(option => (
+        option.label.toLowerCase().includes(needle)
+        || option.value.toLowerCase().includes(needle)
+      ))
+      : [...runLevelOptions.value]
+  })
+}
+
+async function loadRunOptions({ throwOnError = false } = {}) {
   try {
     await ensureSingletonTabDirector()
-    const [j, restoreJobs, c, f, p, s] = await Promise.all([
+    const [j, jobDefsResponse, showJobsResponse, restoreJobs, c, f, p, s] = await Promise.all([
       director.call('.jobs'),
+      director.call('show jobdefs'),
+      director.call('show jobs'),
       director.call('.jobs type=R'),
       director.call('.clients'),
       director.call('.filesets'),
       director.call('.pools'),
       director.call('.storage'),
     ])
+    const jobs = directorCollection(j?.jobs)
+    const configuredJobs = directorCollection(showJobsResponse?.jobs)
+    const configuredJobDefs = jobDefsResponse?.jobdefs ?? {}
+    runJobDefinitions.value = configuredJobs.map(job => ({
+      ...job,
+      type: resolveConfiguredJobType(job, configuredJobDefs),
+      enabled: job.enabled !== false,
+    }))
     dotJobs.value = filterRunnableJobOptions(
-      directorCollection(j?.jobs).map(x => x.name),
+      jobs.map(job => job.name),
       directorCollection(restoreJobs?.jobs).map(x => x.name)
     )
     dotClients.value = directorCollection(c?.clients).map(x => x.name).sort()
     dotFilesets.value = directorCollection(f?.filesets).map(x => x.name).sort()
     dotPools.value = directorCollection(p?.pools).map(x => x.name).sort()
     dotStorages.value = directorCollection(s?.storages).map(x => x.name).sort()
+    visibleDotJobs.value = [...dotJobs.value]
+    visibleDotClients.value = [...dotClients.value]
+    visibleDotFilesets.value = [...dotFilesets.value]
+    visibleDotPools.value = [...dotPools.value]
+    visibleDotStorages.value = [...dotStorages.value]
+    visibleRunLevels.value = [...runLevelOptions.value]
   } catch (e) {
-    // non-fatal — user can still type values
+    if (throwOnError) {
+      throw e
+    }
     console.warn('Could not load run form options:', e.message)
   }
 }
 
 async function onJobSelected(name) {
-  if (!name) return
+  if (!name) {
+    selectedConfiguredJob.value = null
+    runForm.value = defaultRunForm()
+    visibleRunLevels.value = []
+    return
+  }
+
+  selectedConfiguredJob.value = runJobDefinitions.value.find(job => job.name === name) ?? null
+  runForm.value = defaultRunForm(name, selectedConfiguredJob.value?.type)
+  visibleRunLevels.value = [...runLevelOptions.value]
+
   try {
-    await ensureSingletonTabDirector()
-    const res = await director.call(buildJobDefaultsCommand(name))
-    const d   = res?.defaults ?? res ?? {}
-    if (Object.hasOwn(d, 'client')) {
-      runForm.value.client = resolvePermittedRunJobDefault(dotClients.value, d.client)
+    await applyJobDefaults(name)
+  } catch (e) {
+    $q.notify({
+      type: 'negative',
+      message: `${t('Could not load job defaults')}: ${e.message}`,
+    })
+  }
+}
+
+async function applyJobDefaults(name) {
+  await ensureSingletonTabDirector()
+  const res = await director.call(buildJobDefaultsCommand(name))
+  const d = res?.defaults ?? res ?? {}
+  if (Object.hasOwn(d, 'client')) {
+    runForm.value.client = resolvePermittedRunJobDefault(dotClients.value, d.client)
+  }
+  if (Object.hasOwn(d, 'fileset')) {
+    runForm.value.fileset = resolvePermittedRunJobDefault(dotFilesets.value, d.fileset)
+  }
+  if (Object.hasOwn(d, 'pool')) {
+    runForm.value.pool = resolvePermittedRunJobDefault(dotPools.value, d.pool)
+  }
+  if (Object.hasOwn(d, 'storage')) {
+    runForm.value.storage = resolvePermittedRunJobDefault(dotStorages.value, d.storage)
+  }
+  if (d.level) {
+    const permittedLevel = resolvePermittedRunJobDefault(
+      runLevelOptions.value.map(option => option.value),
+      d.level
+    )
+    if (permittedLevel) {
+      runForm.value.level = permittedLevel
     }
-    if (Object.hasOwn(d, 'fileset')) {
-      runForm.value.fileset = resolvePermittedRunJobDefault(dotFilesets.value, d.fileset)
-    }
-    if (Object.hasOwn(d, 'pool')) {
-      runForm.value.pool = resolvePermittedRunJobDefault(dotPools.value, d.pool)
-    }
-    if (Object.hasOwn(d, 'storage')) {
-      runForm.value.storage = resolvePermittedRunJobDefault(dotStorages.value, d.storage)
-    }
-    if (d.level)    runForm.value.level    = d.level
-    if (d.priority) runForm.value.priority = Number(d.priority)
-  } catch { /* ignore */ }
+  }
+  if (d.priority !== null && d.priority !== undefined && d.priority !== '') {
+    runForm.value.priority = Number(d.priority)
+  }
+}
+
+async function prepareRunFormForJob(job) {
+  selectedConfiguredJob.value = job ?? null
+  if (job?.director && activeDirectors.value.includes(job.director)) {
+    singletonTabDirector.value = job.director
+  }
+  await switchToJobDirector(job)
+  await loadRunOptions({ throwOnError: true })
+  selectedConfiguredJob.value = runJobDefinitions.value.find(
+    configuredJob => configuredJob.name === job.name
+  ) ?? job
+  runForm.value = defaultRunForm(job.name, selectedConfiguredJob.value?.type)
+  visibleRunLevels.value = [...runLevelOptions.value]
+  await applyJobDefaults(job.name)
+  return { ...runForm.value }
+}
+
+async function openConfigureStartJob(job) {
+  try {
+    await prepareRunFormForJob(job)
+    configureStartDialogOpen.value = true
+  } catch (e) {
+    $q.notify({
+      type: 'negative',
+      message: `${t('Could not load job defaults')}: ${e.message}`,
+    })
+  }
+}
+
+async function confirmQuickStartJob(job) {
+  if (!job?.enabled) {
+    return
+  }
+
+  let preparedForm
+  try {
+    preparedForm = await prepareRunFormForJob(job)
+  } catch (e) {
+    $q.notify({
+      type: 'negative',
+      message: `${t('Could not load job defaults')}: ${e.message}`,
+    })
+    return
+  }
+
+  $q.dialog({
+    title: t('Quick Start Job'),
+    message: `${t('Start job')} <b>${escapeHtml(job.name)}</b>?${runFormSummaryHtml(
+      preparedForm,
+      selectedConfiguredJob.value
+    )}`,
+    html: true,
+    ok: { label: t('Run Job'), color: 'primary', flat: true },
+    cancel: { label: t('Cancel'), flat: true },
+  }).onOk(() => submitRunJob(preparedForm))
 }
 
 async function runJob() {
-  const f = runForm.value
+  await submitRunJob({ ...runForm.value })
+}
+
+async function submitRunJob(form) {
+  const f = form
   if (!f.job) return
   runLoading.value = true
   try {
@@ -1687,6 +2067,7 @@ async function runJob() {
     const res = await director.call(buildRunJobCommand(f))
     const newId = res?.run?.jobid ?? res?.jobid ?? '?'
     $q.notify({ type: 'positive', message: `Job started — ID ${newId}` })
+    configureStartDialogOpen.value = false
     tab.value = 'list'
     refresh()
   } catch (e) {
@@ -2042,7 +2423,7 @@ watch(() => singletonTabDirector.value, async () => {
     await ensureSingletonTabDirector()
     await loadJobDefs()
   }
-  if (tab.value === 'run') {
+  if (tab.value === 'run' || configureStartDialogOpen.value) {
     await ensureSingletonTabDirector()
     await loadRunOptions()
   }

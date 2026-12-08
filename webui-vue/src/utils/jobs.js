@@ -25,6 +25,28 @@ import { resolveJobTypeCode } from './jobTypes.js'
 
 const JOB_LEVEL_FILTERS = new Set(['F', 'I', 'D', 'V', 'B'])
 const JOB_TYPE_FILTERS = new Set(['B', 'A', 'V', 'R', 'D', 'C', 'c', 'M', 'g', 'O', 'S', 'U', 'I'])
+const TRANSFER_RUN_LEVEL_OPTIONS = [
+  { label: 'Full', value: 'Full' },
+  { label: 'Incremental', value: 'Incremental' },
+  { label: 'Differential', value: 'Differential' },
+]
+/* Base is deprecated, and Verify Data is not implemented. */
+const RUN_JOB_LEVEL_OPTIONS = {
+  B: [
+    ...TRANSFER_RUN_LEVEL_OPTIONS,
+    { label: 'Since', value: 'Since' },
+    { label: 'Virtual Full', value: 'VirtualFull' },
+  ],
+  V: [
+    { label: 'Initialize Catalog', value: 'InitCatalog' },
+    { label: 'Catalog', value: 'Catalog' },
+    { label: 'Volume to Catalog', value: 'VolumeToCatalog' },
+    { label: 'Disk to Catalog', value: 'DiskToCatalog' },
+  ],
+  C: TRANSFER_RUN_LEVEL_OPTIONS,
+  c: TRANSFER_RUN_LEVEL_OPTIONS,
+  g: TRANSFER_RUN_LEVEL_OPTIONS,
+}
 
 export function normaliseJobId(value) {
   if (typeof value === 'number') {
@@ -335,6 +357,25 @@ export function buildSetJobEnabledCommand(name, enabled) {
 
 export function buildJobDefaultsCommand(name) {
   return `.defaults job=${quoteDirectorString(name)}`
+}
+
+export function resolveConfiguredJobType(job, jobDefs) {
+  if (typeof job?.type === 'string' && job.type) {
+    return job.type
+  }
+
+  const jobDefName = job?.jobdefs
+  if (typeof jobDefName !== 'string' || !jobDefName) {
+    return ''
+  }
+
+  const jobDef = jobDefs?.[jobDefName]
+  return typeof jobDef?.type === 'string' ? jobDef.type : ''
+}
+
+export function runJobLevelOptions(type) {
+  const typeCode = resolveJobTypeCode(type)
+  return (RUN_JOB_LEVEL_OPTIONS[typeCode] ?? []).map(option => ({ ...option }))
 }
 
 export function resolvePermittedRunJobDefault(options, value) {

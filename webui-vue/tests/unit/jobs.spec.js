@@ -34,6 +34,8 @@ import {
   filterRunnableJobOptions,
   formatRunWhenPickerDate,
   resolvePermittedRunJobDefault,
+  resolveConfiguredJobType,
+  runJobLevelOptions,
   resolveRunWhenPickerValue,
   encodeJobsLevelFilters,
   encodeJobsStatusFilters,
@@ -249,6 +251,46 @@ describe('jobs filter helpers', () => {
       .toBeNull()
     expect(resolvePermittedRunJobDefault(['LinuxAll'], '  '))
       .toBeNull()
+  })
+
+  it('resolves job types from direct and inherited configuration', () => {
+    const jobDefs = {
+      DefaultJob: { type: 'Backup' },
+      VerifyDefaults: { type: 'Verify' },
+    }
+
+    expect(resolveConfiguredJobType({ type: 'Verify', jobdefs: 'DefaultJob' }, jobDefs))
+      .toBe('Verify')
+    expect(resolveConfiguredJobType({ jobdefs: 'DefaultJob' }, jobDefs)).toBe('Backup')
+    expect(resolveConfiguredJobType({ jobdefs: 'Missing' }, jobDefs)).toBe('')
+    expect(resolveConfiguredJobType({}, jobDefs)).toBe('')
+  })
+
+  it('offers the supported run levels for each job type', () => {
+    expect(runJobLevelOptions('Backup').map(option => option.value)).toEqual([
+      'Full',
+      'Incremental',
+      'Differential',
+      'Since',
+      'VirtualFull',
+    ])
+    expect(runJobLevelOptions('Backup').at(-1)).toEqual({
+      label: 'Virtual Full',
+      value: 'VirtualFull',
+    })
+    expect(runJobLevelOptions('Verify').map(option => option.value)).toEqual([
+      'InitCatalog',
+      'Catalog',
+      'VolumeToCatalog',
+      'DiskToCatalog',
+    ])
+    expect(runJobLevelOptions('Copy').map(option => option.value)).toEqual([
+      'Full',
+      'Incremental',
+      'Differential',
+    ])
+    expect(runJobLevelOptions('Restore')).toEqual([])
+    expect(runJobLevelOptions('Admin')).toEqual([])
   })
 
   it('filters restore jobs from run job options', () => {
