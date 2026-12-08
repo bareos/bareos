@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <charconv>
 
 #include "cats.h"
 #include "sql.h"
@@ -396,45 +397,65 @@ bool BareosDb::GetJobVolumeParameters(JobControlRecord* jcr,
        "JobMedia.EndFile,StartBlock,JobMedia.EndBlock,"
        "Slot,InChanger,JobBytes,Name"
        " FROM JobMedia JOIN Media USING (MediaId) "
+       // We do a left join here in case JobMedia.StorageId is 0
        " LEFT JOIN Storage USING (StorageId) WHERE JobMedia.JobId=%" PRIu32
        " ORDER BY VolIndex,JobMediaId",
        JobId);
 
   try {
-    run_query(this, cmd,
-              [VolParams](const char* VolumeName, const char* MediaType,
-                          const char* FirstIndex, const char* LastIndex,
-                          const char* StartFile, const char* EndFile,
-                          const char* StartBlock, const char* EndBlock,
-                          const char* Slot, const char* InChanger,
-                          const char* JobBytes, const char* Name) {
-                // TODO: fail if the values are outside the 32bit range
-                uint64_t Parsed_StartFile = str_to_uint64(StartFile);
-                uint64_t Parsed_EndFile = str_to_uint64(EndFile);
-                uint64_t Parsed_StartBlock = str_to_uint64(StartBlock);
-                uint64_t Parsed_EndBlock = str_to_uint64(EndBlock);
+    run_query(
+        this, cmd,
+        [VolParams](const char* VolumeName, const char* MediaType,
+                    const char* FirstIndex, const char* LastIndex,
+                    const char* StartFile, const char* EndFile,
+                    const char* StartBlock, const char* EndBlock,
+                    const char* Slot, const char* InChanger,
+                    const char* JobBytes, const char* Name) {
+          auto parse_u32
+              = [](const char* str, const char* name) -> std::uint32_t {
+            uint32_t num;
+            auto* end = str + strlen(str);
+            auto result = std::from_chars(str, end, num, 10);
+            if (result.ec != std::errc{} || result.ptr != end) {
+              std::string conv_err_msg = "Could not parse ";
+              conv_err_msg += name;
+              conv_err_msg += " as a u32";
 
-                auto& vol = VolParams->emplace_back();
+              Dmsg0(100, "Could not parse %s (val = '%s') as a u32", name, str);
+              throw std::runtime_error{conv_err_msg};
+            }
 
-                bstrncpy(vol.VolumeName, VolumeName, MAX_NAME_LENGTH);
-                bstrncpy(vol.MediaType, MediaType, MAX_NAME_LENGTH);
-                vol.FirstIndex = str_to_uint64(FirstIndex);
-                vol.LastIndex = str_to_uint64(LastIndex);
-                vol.Slot = str_to_uint64(Slot);
-                vol.InChanger = str_to_uint64(InChanger);
-                vol.JobBytes = str_to_uint64(JobBytes);
+            return num;
+          };
 
-                vol.StartAddr = (Parsed_StartFile << 32) | Parsed_StartBlock;
-                vol.EndAddr = (Parsed_EndFile << 32) | Parsed_EndBlock;
+          // We store the values in 64-bit storage, as we need to shift
+          // them later
+          std::uint64_t Parsed_StartFile = parse_u32(StartFile, "StartFile");
+          std::uint64_t Parsed_EndFile = parse_u32(EndFile, "EndFile");
+          std::uint64_t Parsed_StartBlock = parse_u32(StartBlock, "StartBlock");
+          std::uint64_t Parsed_EndBlock = parse_u32(EndBlock, "EndBlock");
 
-                // currently Name should always be set as the empty string is
-                // given for a NULL column.  But this may change in the future.
-                if (Name) {
-                  bstrncpy(vol.Storage, Name, MAX_NAME_LENGTH);
-                } else {
-                  vol.Storage[0] = 0;
-                }
-              });
+          auto& vol = VolParams->emplace_back();
+
+          bstrncpy(vol.VolumeName, VolumeName, MAX_NAME_LENGTH);
+          bstrncpy(vol.MediaType, MediaType, MAX_NAME_LENGTH);
+          vol.FirstIndex = str_to_uint64(FirstIndex);
+          vol.LastIndex = str_to_uint64(LastIndex);
+          vol.Slot = str_to_uint64(Slot);
+          vol.InChanger = str_to_uint64(InChanger);
+          vol.JobBytes = str_to_uint64(JobBytes);
+
+          vol.StartAddr = (Parsed_StartFile << 32) | Parsed_StartBlock;
+          vol.EndAddr = (Parsed_EndFile << 32) | Parsed_EndBlock;
+
+          // currently Name should always be set as the empty string is
+          // given for a NULL column.  But this may change in the future.
+          if (Name) {
+            bstrncpy(vol.Storage, Name, MAX_NAME_LENGTH);
+          } else {
+            vol.Storage[0] = 0;
+          }
+        });
   } catch (std::exception& ex) {
     Jmsg(jcr, M_FATAL, 0, "Query failed: %s\n", ex.what());
     VolParams->clear();
