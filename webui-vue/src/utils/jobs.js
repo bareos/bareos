@@ -43,9 +43,6 @@ const RUN_JOB_LEVEL_OPTIONS = {
     { label: 'Volume to Catalog', value: 'VolumeToCatalog' },
     { label: 'Disk to Catalog', value: 'DiskToCatalog' },
   ],
-  C: TRANSFER_RUN_LEVEL_OPTIONS,
-  c: TRANSFER_RUN_LEVEL_OPTIONS,
-  g: TRANSFER_RUN_LEVEL_OPTIONS,
 }
 
 export function normaliseJobId(value) {
@@ -360,22 +357,56 @@ export function buildJobDefaultsCommand(name) {
 }
 
 export function resolveConfiguredJobType(job, jobDefs) {
-  if (typeof job?.type === 'string' && job.type) {
-    return job.type
+  const jobType = job?.type ?? job?.jobtype ?? job?.jobType
+  if (typeof jobType === 'string' && jobType) {
+    return jobType
   }
 
-  const jobDefName = job?.jobdefs
-  if (typeof jobDefName !== 'string' || !jobDefName) {
+  if (!jobDefs || typeof jobDefs !== 'object') {
     return ''
   }
 
-  const jobDef = jobDefs?.[jobDefName]
-  return typeof jobDef?.type === 'string' ? jobDef.type : ''
+  const defs = Array.isArray(jobDefs)
+    ? Object.fromEntries(jobDefs
+      .filter(def => typeof def?.name === 'string')
+      .map(def => [def.name, def]))
+    : jobDefs
+
+  function jobDefName(def) {
+    const name = def?.jobdefs
+      ?? def?.jobDefs
+      ?? def?.jobdefsname
+      ?? def?.jobdefs_name
+    return typeof name === 'string' ? name : name?.name
+  }
+
+  const visited = new Set()
+  let currentName = jobDefName(job)
+
+  while (typeof currentName === 'string' && currentName && !visited.has(currentName)) {
+    visited.add(currentName)
+    const current = defs[currentName]
+    if (!current) {
+      return ''
+    }
+
+    const inheritedType = current.type ?? current.jobtype ?? current.jobType
+    if (typeof inheritedType === 'string' && inheritedType) {
+      return inheritedType
+    }
+    currentName = jobDefName(current)
+  }
+
+  return ''
 }
 
 export function runJobLevelOptions(type) {
   const typeCode = resolveJobTypeCode(type)
   return (RUN_JOB_LEVEL_OPTIONS[typeCode] ?? []).map(option => ({ ...option }))
+}
+
+export function isRunJobLevelSelectable(type) {
+  return runJobLevelOptions(type).length > 0
 }
 
 export function resolvePermittedRunJobDefault(options, value) {
@@ -434,6 +465,7 @@ export function buildRunJobCommand({
   level,
   when,
   priority,
+  jobType,
 } = {}) {
   let command = `run job=${quoteDirectorString(job)}`
 
@@ -449,7 +481,7 @@ export function buildRunJobCommand({
   if (storage) {
     command += ` storage=${quoteDirectorString(storage)}`
   }
-  if (level) {
+  if (level && (!jobType || isRunJobLevelSelectable(jobType))) {
     command += ` level=${quoteDirectorString(level)}`
   }
   if (when) {

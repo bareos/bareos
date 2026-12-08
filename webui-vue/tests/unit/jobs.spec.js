@@ -36,6 +36,7 @@ import {
   resolvePermittedRunJobDefault,
   resolveConfiguredJobType,
   runJobLevelOptions,
+  isRunJobLevelSelectable,
   resolveRunWhenPickerValue,
   encodeJobsLevelFilters,
   encodeJobsStatusFilters,
@@ -257,12 +258,17 @@ describe('jobs filter helpers', () => {
     const jobDefs = {
       DefaultJob: { type: 'Backup' },
       VerifyDefaults: { type: 'Verify' },
+      ChildDefaults: { jobdefs: 'DefaultJob' },
+      CyclicA: { jobdefs: 'CyclicB' },
+      CyclicB: { jobdefs: 'CyclicA' },
     }
 
     expect(resolveConfiguredJobType({ type: 'Verify', jobdefs: 'DefaultJob' }, jobDefs))
       .toBe('Verify')
     expect(resolveConfiguredJobType({ jobdefs: 'DefaultJob' }, jobDefs)).toBe('Backup')
+    expect(resolveConfiguredJobType({ jobdefs: 'ChildDefaults' }, jobDefs)).toBe('Backup')
     expect(resolveConfiguredJobType({ jobdefs: 'Missing' }, jobDefs)).toBe('')
+    expect(resolveConfiguredJobType({ jobdefs: 'CyclicA' }, jobDefs)).toBe('')
     expect(resolveConfiguredJobType({}, jobDefs)).toBe('')
   })
 
@@ -284,11 +290,19 @@ describe('jobs filter helpers', () => {
       'VolumeToCatalog',
       'DiskToCatalog',
     ])
-    expect(runJobLevelOptions('Copy').map(option => option.value)).toEqual([
-      'Full',
-      'Incremental',
-      'Differential',
-    ])
+    expect(runJobLevelOptions('Copy')).toEqual([])
+    expect(runJobLevelOptions('Job Copy')).toEqual([])
+    expect(runJobLevelOptions('Migrate')).toEqual([])
+    expect(runJobLevelOptions('Migration')).toEqual([])
+    expect(runJobLevelOptions('Migrated Job')).toEqual([])
+    expect(isRunJobLevelSelectable('Copy')).toBe(false)
+    expect(isRunJobLevelSelectable('Migrate')).toBe(false)
+    expect(isRunJobLevelSelectable('Backup')).toBe(true)
+    expect(buildRunJobCommand({
+      job: 'Nightly',
+      level: 'Full',
+      jobType: 'Copy',
+    })).not.toContain('level=')
     expect(runJobLevelOptions('Restore')).toEqual([])
     expect(runJobLevelOptions('Admin')).toEqual([])
   })
