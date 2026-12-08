@@ -39,6 +39,7 @@ import {
   runJobLevelOptions,
   isRunJobLevelSelectable,
   isRunJobDefaultsTargetCurrent,
+  resolveRunJobReinitialization,
   resolveRunWhenPickerValue,
   encodeJobsLevelFilters,
   encodeJobsStatusFilters,
@@ -314,6 +315,17 @@ describe('jobs filter helpers', () => {
 
     expect(isRunJobDefaultsTargetCurrent(formA, formA, true)).toBe(true)
     expect(isRunJobDefaultsTargetCurrent(formA, formB, true)).toBe(false)
+  })
+
+  it('only reinitializes run jobs available on the new Director', () => {
+    expect(resolveRunJobReinitialization(
+      'Nightly',
+      ['Nightly', 'Weekly']
+    )).toBe('Nightly')
+    expect(resolveRunJobReinitialization(
+      'Nightly',
+      ['Weekly']
+    )).toBeNull()
   })
 
   it('offers the supported run levels for each job type', () => {

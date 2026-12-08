@@ -852,6 +852,7 @@ import {
   filterJobsTextOptions,
   formatRunWhenPickerDate,
   isRunJobDefaultsTargetCurrent,
+  resolveRunJobReinitialization,
   normaliseJobId,
   normaliseJobsSearchTerm,
   normaliseJobsTextOptions,
@@ -1947,7 +1948,11 @@ function filterRunLevels(value, update) {
   })
 }
 
-async function loadRunOptions({ throwOnError = false, reinitialize = false } = {}) {
+async function loadRunOptions({
+  throwOnError = false,
+  reinitialize = false,
+  reinitializeJobName = null,
+} = {}) {
   try {
     await ensureSingletonTabDirector()
     const [j, jobDefsResponse, showJobsResponse, restoreJobs, c, f, p, s] = await Promise.all([
@@ -1990,8 +1995,11 @@ async function loadRunOptions({ throwOnError = false, reinitialize = false } = {
     visibleRunLevels.value = [...runLevelOptions.value]
 
     if (reinitialize) {
-      const currentJobName = runForm.value.job
-      if (currentJobName && dotJobs.value.includes(currentJobName)) {
+      const currentJobName = resolveRunJobReinitialization(
+        reinitializeJobName ?? runForm.value.job,
+        dotJobs.value
+      )
+      if (currentJobName) {
         await onJobSelected(currentJobName)
       } else {
         selectedConfiguredJob.value = null
@@ -2523,8 +2531,17 @@ watch(() => singletonTabDirector.value, async () => {
     await loadJobDefs()
   }
   if (tab.value === 'run' || configureStartDialogOpen.value) {
+    const reinitializeJobName = runForm.value.job
+    if (reinitializeJobName) {
+      selectedConfiguredJob.value = null
+      runForm.value = defaultRunForm()
+      visibleRunLevels.value = []
+    }
     await ensureSingletonTabDirector()
-    await loadRunOptions({ reinitialize: true })
+    await loadRunOptions({
+      reinitialize: true,
+      reinitializeJobName,
+    })
   }
 })
 </script>

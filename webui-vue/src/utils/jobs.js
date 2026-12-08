@@ -494,6 +494,19 @@ export function isRunJobLevelSelectable(type) {
   return runJobLevelOptions(type).length > 0
 }
 
+export function isRunJobDefaultsTargetCurrent(form, currentForm, protect = true) {
+  return !protect || form === currentForm
+}
+
+export function resolveRunJobReinitialization(jobName, availableJobs) {
+  return typeof jobName === 'string'
+    && jobName
+    && Array.isArray(availableJobs)
+    && availableJobs.includes(jobName)
+    ? jobName
+    : null
+}
+
 export function resolvePermittedRunJobDefault(options, value) {
   if (typeof value !== 'string') {
     return null
