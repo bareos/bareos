@@ -32,6 +32,7 @@
  * backup. When the File daemon finishes the job, update the DB.
  */
 
+#include "cats/cats.h"
 #include "include/bareos.h"
 #include "dird.h"
 #include "dird/dird_globals.h"
@@ -790,10 +791,8 @@ void UpdateBootstrapFile(JobControlRecord* jcr)
   if (jcr->IsTerminatedOk() && jcr->dir_impl->jr.JobBytes
       && jcr->dir_impl->res.job->WriteBootstrap) {
     FILE* fd;
-    int VolCount;
     int got_pipe = 0;
     Bpipe* bpipe = nullptr;
-    VolumeParameters* VolParams = nullptr;
     char edt[50], ed1[50], ed2[50];
     POOLMEM* fname = GetPoolMemory(PM_FNAME);
 
@@ -809,8 +808,8 @@ void UpdateBootstrapFile(JobControlRecord* jcr)
     }
     if (fd) {
       DbLocker _{jcr->db};
-      VolCount = jcr->db->GetJobVolumeParameters(jcr, jcr->JobId, &VolParams);
-      if (VolCount == 0) {
+      std::vector<VolumeParameters> VolParams;
+      if (!jcr->db->GetJobVolumeParameters(jcr, jcr->JobId, &VolParams)) {
         Jmsg(jcr, M_ERROR, 0,
              T_("Could not get Job Volume Parameters to "
                 "update Bootstrap file. ERR=%s\n"),
@@ -819,11 +818,18 @@ void UpdateBootstrapFile(JobControlRecord* jcr)
           jcr->setJobStatusWithPriorityCheck(JS_ErrorTerminated);
         }
       }
+      if (VolParams.empty()) {
+        Jmsg(jcr, M_ERROR, 0, "No volumes found for job %" PRIu32 "\n",
+             jcr->JobId);
+        if (jcr->dir_impl->SDJobFiles != 0) {
+          jcr->setJobStatusWithPriorityCheck(JS_ErrorTerminated);
+        }
+      }
       /* Start output with when and who wrote it */
       bstrftimes(edt, sizeof(edt), time(nullptr));
       fprintf(fd, "# %s - %s - %s%s\n", edt, jcr->dir_impl->jr.Job,
               JobLevelToString(jcr->getJobLevel()), jcr->dir_impl->since);
-      for (int i = 0; i < VolCount; i++) {
+      for (size_t i = 0; i < VolParams.size(); i++) {
         /* Write the record */
         fprintf(fd, "Volume=\"%s\"\n", VolParams[i].VolumeName);
         fprintf(fd, "MediaType=\"%s\"\n", VolParams[i].MediaType);
@@ -837,7 +843,6 @@ void UpdateBootstrapFile(JobControlRecord* jcr)
         fprintf(fd, "FileIndex=%" PRIu32 "-%" PRIu32 "\n",
                 VolParams[i].FirstIndex, VolParams[i].LastIndex);
       }
-      if (VolParams) { free(VolParams); }
       if (got_pipe) {
         int status = CloseBpipe(bpipe);
         if (status) {

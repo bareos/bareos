@@ -173,6 +173,10 @@ struct DirectorJcrImpl {
   directordaemon::ClientConnectionHandshakeMode connection_handshake_try_{
     directordaemon::ClientConnectionHandshakeMode::kUndefined};
   JobTrigger job_trigger{JobTrigger::kUndefined};
+
+  // this is a list of all volumes that the director wrote in the BSR that
+  // got sent to the SD.
+  std::vector<std::string> read_volumes;
 };
 /* clang-format on */
 

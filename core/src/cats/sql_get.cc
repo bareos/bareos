@@ -39,6 +39,7 @@
 #include "sql.h"
 #include "lib/edit.h"
 #include "lib/volume_session_info.h"
+#include "dird/director_jcr_impl.h"
 
 /* -----------------------------------------------------------------------
  *
@@ -385,88 +386,62 @@ int BareosDb::GetJobVolumeNames(JobControlRecord* jcr,
  *
  * Returns: number of volumes on success
  */
-int BareosDb::GetJobVolumeParameters(JobControlRecord* jcr,
-                                     JobId_t JobId,
-                                     VolumeParameters** VolParams)
+bool BareosDb::GetJobVolumeParameters(JobControlRecord* jcr,
+                                      JobId_t JobId,
+                                      std::vector<VolumeParameters>* VolParams)
 {
-  SQL_ROW row;
-  char ed1[50];
-  int retval = 0;
-  int i;
-  VolumeParameters* Vols = NULL;
-  int num_rows;
-
   DbLocker _{this};
   Mmsg(cmd,
        "SELECT VolumeName,MediaType,FirstIndex,LastIndex,StartFile,"
        "JobMedia.EndFile,StartBlock,JobMedia.EndBlock,"
-       "Slot,StorageId,InChanger,"
-       "JobBytes"
-       " FROM JobMedia,Media WHERE JobMedia.JobId=%s"
-       " AND JobMedia.MediaId=Media.MediaId ORDER BY VolIndex,JobMediaId",
-       edit_int64(JobId, ed1));
+       "Slot,InChanger,JobBytes,Name"
+       " FROM JobMedia JOIN Media USING (MediaId) "
+       " LEFT JOIN Storage USING (StorageId) WHERE JobMedia.JobId=%" PRIu32
+       " ORDER BY VolIndex,JobMediaId",
+       JobId);
 
-  Dmsg1(130, "VolNam=%s\n", cmd);
-  if (QueryDb(jcr, cmd)) {
-    num_rows = SqlNumRows();
-    Dmsg1(200, "Num rows=%d\n", num_rows);
-    if (num_rows <= 0) {
-      Mmsg1(errmsg, T_("No volumes found for JobId=%" PRIu32 "\n"), JobId);
-      retval = 0;
-    } else {
-      retval = num_rows;
-      DBId_t* SId = NULL;
-      if (retval > 0) {
-        *VolParams = Vols
-            = (VolumeParameters*)malloc(retval * sizeof(VolumeParameters));
-        SId = (DBId_t*)malloc(retval * sizeof(DBId_t));
-      }
-      for (i = 0; i < retval; i++) {
-        if ((row = SqlFetchRow()) == NULL) {
-          Mmsg2(errmsg, T_("Error fetching row %d: ERR=%s\n"), i,
-                sql_strerror());
-          Jmsg(jcr, M_ERROR, 0, "%s", errmsg);
-          retval = 0;
-          break;
-        } else {
-          DBId_t StorageId;
-          uint32_t StartBlock, EndBlock, StartFile, EndFile;
+  try {
+    run_query(this, cmd,
+              [VolParams](const char* VolumeName, const char* MediaType,
+                          const char* FirstIndex, const char* LastIndex,
+                          const char* StartFile, const char* EndFile,
+                          const char* StartBlock, const char* EndBlock,
+                          const char* Slot, const char* InChanger,
+                          const char* JobBytes, const char* Name) {
+                // TODO: fail if the values are outside the 32bit range
+                uint64_t Parsed_StartFile = str_to_uint64(StartFile);
+                uint64_t Parsed_EndFile = str_to_uint64(EndFile);
+                uint64_t Parsed_StartBlock = str_to_uint64(StartBlock);
+                uint64_t Parsed_EndBlock = str_to_uint64(EndBlock);
 
-          bstrncpy(Vols[i].VolumeName, row[0], MAX_NAME_LENGTH);
-          bstrncpy(Vols[i].MediaType, row[1], MAX_NAME_LENGTH);
-          Vols[i].FirstIndex = str_to_uint64(row[2]);
-          Vols[i].LastIndex = str_to_uint64(row[3]);
-          StartFile = str_to_uint64(row[4]);
-          EndFile = str_to_uint64(row[5]);
-          StartBlock = str_to_uint64(row[6]);
-          EndBlock = str_to_uint64(row[7]);
-          Vols[i].Slot = str_to_uint64(row[8]);
-          StorageId = str_to_uint64(row[9]);
-          Vols[i].InChanger = str_to_uint64(row[10]);
-          Vols[i].JobBytes = str_to_uint64(row[11]);
+                auto& vol = VolParams->emplace_back();
 
-          Vols[i].StartAddr = (((uint64_t)StartFile) << 32) | StartBlock;
-          Vols[i].EndAddr = (((uint64_t)EndFile) << 32) | EndBlock;
-          Vols[i].Storage[0] = 0;
-          SId[i] = StorageId;
-        }
-      }
-      for (i = 0; i < retval; i++) {
-        if (SId[i] != 0) {
-          Mmsg(cmd, "SELECT Name from Storage WHERE StorageId=%s",
-               edit_int64(SId[i], ed1));
-          if (QueryDb(jcr, cmd)) {
-            if ((row = SqlFetchRow()) && row[0]) {
-              bstrncpy(Vols[i].Storage, row[0], MAX_NAME_LENGTH);
-            }
-          }
-        }
-      }
-      if (SId) { free(SId); }
-    }
-    SqlFreeResult();
+                bstrncpy(vol.VolumeName, VolumeName, MAX_NAME_LENGTH);
+                bstrncpy(vol.MediaType, MediaType, MAX_NAME_LENGTH);
+                vol.FirstIndex = str_to_uint64(FirstIndex);
+                vol.LastIndex = str_to_uint64(LastIndex);
+                vol.Slot = str_to_uint64(Slot);
+                vol.InChanger = str_to_uint64(InChanger);
+                vol.JobBytes = str_to_uint64(JobBytes);
+
+                vol.StartAddr = (Parsed_StartFile << 32) | Parsed_StartBlock;
+                vol.EndAddr = (Parsed_EndFile << 32) | Parsed_EndBlock;
+
+                // currently Name should always be set as the empty string is
+                // given for a NULL column.  But this may change in the future.
+                if (Name) {
+                  bstrncpy(vol.Storage, Name, MAX_NAME_LENGTH);
+                } else {
+                  vol.Storage[0] = 0;
+                }
+              });
+  } catch (std::exception& ex) {
+    Jmsg(jcr, M_FATAL, 0, "Query failed: %s\n", ex.what());
+    VolParams->clear();
+    return false;
   }
-  return retval;
+
+  return true;
 }
 
 /**
