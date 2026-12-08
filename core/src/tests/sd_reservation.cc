@@ -37,6 +37,7 @@
 #include "stored/sd_device_control_record.h"
 #include "stored/acquire.h"
 #include "stored/stored_jcr_impl.h"
+#include "stored/mac.h"
 #include "stored/job.h"
 #include "stored/sd_plugins.h"
 #include "stored/sd_stats.h"
@@ -171,6 +172,20 @@ static void ConfigureAppendStorage(TestJob& job,
   for (const auto* device : devices) {
     stores.front().device_names.push_back(device);
   }
+}
+
+TEST_F(ReservationTest, mac_run_stops_when_append_reservation_fails)
+{
+  auto bsock = std::make_unique<BareosSocketMock>();
+  auto job = std::make_unique<TestJob>(111u);
+  job->jcr->dir_bsock = bsock.get();
+  ConfigureAppendStorage(*job, {});
+
+  EXPECT_CALL(*bsock, send()).WillRepeatedly(Return(true));
+
+  DoMacRun(job->jcr);
+  EXPECT_EQ(job->jcr->sd_impl->dcr, nullptr);
+  EXPECT_EQ(job->jcr->getJobStatus(), JS_FatalError);
 }
 
 // Test that an illegal command passed to use_cmd will fail gracefully
