@@ -38,6 +38,7 @@ import {
   resolveConfiguredJobDefaults,
   runJobLevelOptions,
   isRunJobLevelSelectable,
+  isRunJobDefaultsTargetCurrent,
   resolveRunWhenPickerValue,
   encodeJobsLevelFilters,
   encodeJobsStatusFilters,
@@ -305,6 +306,14 @@ describe('jobs filter helpers', () => {
       level: 'Incremental',
       priority: 5,
     })
+  })
+
+  it('ignores stale reactive defaults after another job is selected', () => {
+    const formA = { job: 'A', storage: 'StorageA' }
+    const formB = { job: 'B', storage: 'StorageB' }
+
+    expect(isRunJobDefaultsTargetCurrent(formA, formA, true)).toBe(true)
+    expect(isRunJobDefaultsTargetCurrent(formA, formB, true)).toBe(false)
   })
 
   it('offers the supported run levels for each job type', () => {

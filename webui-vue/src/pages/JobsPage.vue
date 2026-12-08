@@ -851,6 +851,7 @@ import {
   filterJobsBySearch,
   filterJobsTextOptions,
   formatRunWhenPickerDate,
+  isRunJobDefaultsTargetCurrent,
   normaliseJobId,
   normaliseJobsSearchTerm,
   normaliseJobsTextOptions,
@@ -2018,10 +2019,16 @@ async function onJobSelected(name) {
   const nextForm = defaultRunForm(name, selectedConfiguredJob.value?.type)
   applyConfiguredRunJobDefaults(nextForm, selectedConfiguredJob.value)
   runForm.value = nextForm
+  const reactiveForm = runForm.value
   visibleRunLevels.value = [...runLevelOptions.value]
 
   try {
-    await applyJobDefaults(name, nextForm, selectedConfiguredJob.value?.type)
+    await applyJobDefaults(
+      name,
+      reactiveForm,
+      selectedConfiguredJob.value?.type,
+      true
+    )
   } catch (e) {
     $q.notify({
       type: 'negative',
@@ -2030,9 +2037,17 @@ async function onJobSelected(name) {
   }
 }
 
-async function applyJobDefaults(name, form = runForm.value, jobType = '') {
+async function applyJobDefaults(
+  name,
+  form = runForm.value,
+  jobType = '',
+  protectReactiveSelection = false
+) {
   await ensureSingletonTabDirector()
   const res = await director.call(buildJobDefaultsCommand(name))
+  if (!isRunJobDefaultsTargetCurrent(form, runForm.value, protectReactiveSelection)) {
+    return
+  }
   const d = res?.defaults ?? res ?? {}
   if (Object.hasOwn(d, 'client')) {
     form.client = resolvePermittedRunJobDefault(dotClients.value, d.client)
