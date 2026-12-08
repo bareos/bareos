@@ -1491,6 +1491,58 @@ const defsColumns = computed(() => [
 const jobDefs       = ref([])
 const loadingDefs   = ref(false)
 
+async function loadEffectiveJobDefinitions(call) {
+  const [jobsResult, showResult] = await Promise.allSettled([
+    call('.jobs'),
+    call('show jobs verbose'),
+  ])
+  if (jobsResult.status === 'rejected') {
+    throw jobsResult.reason
+  }
+  const rawJobs = jobsResult.value?.jobs
+  if (!rawJobs || typeof rawJobs !== 'object') {
+    throw new Error('Invalid .jobs response')
+  }
+  const jobs = directorCollection(rawJobs)
+  if (jobs.some(job => typeof job?.name !== 'string' || !job.name)) {
+    throw new Error('Invalid .jobs response')
+  }
+  let configuredJobs = []
+  let warning = null
+  if (showResult.status === 'rejected') {
+    warning = showResult.reason?.message ?? String(showResult.reason)
+  } else if (!showResult.value?.jobs || typeof showResult.value.jobs !== 'object') {
+    warning = 'Invalid show jobs response'
+  } else {
+    configuredJobs = directorCollection(showResult.value.jobs)
+  }
+  const configuredByName = new Map(configuredJobs
+    .filter(job => typeof job?.name === 'string' && job.name)
+    .map(job => [job.name, job]))
+  if (!warning && configuredByName.size < configuredJobs.length) {
+    warning = 'Invalid show jobs response'
+  }
+  if (!warning && jobs.some(job => {
+    const configured = configuredByName.get(job.name)
+    return !configured?.type || configured.priority === undefined
+  })) {
+    warning = 'Some job settings are unavailable'
+  }
+  return {
+    jobs: jobs.map(job => {
+      const configured = configuredByName.get(job.name) ?? {}
+      return {
+        ...configured,
+        name: job.name,
+        type: resolveConfiguredJobType(configured, {}),
+        defaults: resolveConfiguredJobDefaults(configured, {}),
+        enabled: job.enabled !== false,
+      }
+    }),
+    warning,
+  }
+}
+
 async function loadJobDefs() {
   loadingDefs.value = true
   try {
@@ -1505,34 +1557,18 @@ async function loadJobDefs() {
         director: directorName,
       })
       try {
-        const [res, jobDefsResponse, effectiveJobsResponse] = await Promise.all([
-          client.call('show jobs'),
-          client.call('show jobdefs'),
-          client.call('.jobs'),
-        ])
-        const raw = res?.jobs ?? {}
-        const list = Array.isArray(raw) ? raw : Object.values(raw)
-        const configuredJobDefs = jobDefsResponse?.jobdefs ?? {}
-        const effectiveEnabled = new Map(
-          directorCollection(effectiveJobsResponse?.jobs).map(job => [
-            job.name,
-            job.enabled !== false,
-          ])
-        )
-        return list.map((job) => {
-          const type = resolveConfiguredJobType(job, configuredJobDefs)
-          const defaults = resolveConfiguredJobDefaults(job, configuredJobDefs)
-          return {
-            name: job.name,
-            type,
-            defaults,
-            enabled: effectiveEnabled.has(job.name)
-              ? effectiveEnabled.get(job.name)
-              : job.enabled !== false,
-            director: directorName,
-            scopeKey: `${directorName}:${job.name}`,
-          }
-        })
+        const result = await loadEffectiveJobDefinitions(command => client.call(command))
+        if (result.warning) {
+          $q.notify({
+            type: 'warning',
+            message: `${t('Could not load job definitions')}: ${result.warning}`,
+          })
+        }
+        return result.jobs.map(job => ({
+          ...job,
+          director: directorName,
+          scopeKey: `${directorName}:${job.name}`,
+        }))
       } finally {
         client.disconnect()
       }
@@ -1808,7 +1844,7 @@ const runFormSummaryRows = computed(() => runFormSummary(runForm.value))
 
 function runFormSummary(form, job = selectedRunJob.value) {
   return [
-    { label: t('Director'), value: displayRunFormValue(singletonTabDirector.value) },
+    { label: t('Director'), value: displayRunFormValue(form?.director ?? currentSingletonDirector.value) },
     { label: t('Job'), value: displayRunFormValue(form?.job) },
     { label: t('Type'), value: displayRunFormValue(jobTypeLabel(job?.type)) },
     {
@@ -1840,18 +1876,16 @@ function runFormSummaryHtml(form, job = selectedRunJob.value) {
   return `<div class="q-mt-md"><b>${t('Effective defaults')}</b><table>${rows}</table></div>`
 }
 
-function defaultRunForm(jobName = null, jobType = '') {
-  const defaultLevel = runJobLevelOptions(jobType)
-    .find(option => option.value === 'Incremental')?.value ?? ''
+function defaultRunForm(jobName = null) {
   return {
     job: jobName,
     client: null,
     fileset: null,
     pool: null,
     storage: null,
-    level: defaultLevel,
+    level: '',
     when: '',
-    priority: 10,
+    priority: null,
   }
 }
 
@@ -1874,7 +1908,7 @@ function applyConfiguredRunJobDefaults(form, job) {
   }
   if (defaults.level) {
     form.level = resolvePermittedRunJobDefault(
-      runLevelOptions.value.map(option => option.value),
+      runJobLevelOptions(job?.type).map(option => option.value),
       String(defaults.level)
     ) ?? form.level
   }
@@ -1948,37 +1982,39 @@ function filterRunLevels(value, update) {
   })
 }
 
+function assertRunDirectorCurrent(targetDirector) {
+  if (!targetDirector || targetDirector !== currentSingletonDirector.value
+    || targetDirector !== auth.user?.director) {
+    throw new Error(t('Director changed while preparing job'))
+  }
+}
+
 async function loadRunOptions({
   throwOnError = false,
   reinitialize = false,
   reinitializeJobName = null,
 } = {}) {
   try {
+    const targetDirector = currentSingletonDirector.value
     await ensureSingletonTabDirector()
-    const [j, jobDefsResponse, showJobsResponse, restoreJobs, c, f, p, s] = await Promise.all([
-      director.call('.jobs'),
-      director.call('show jobdefs'),
-      director.call('show jobs'),
+    assertRunDirectorCurrent(targetDirector)
+    const [effectiveJobs, restoreJobs, c, f, p, s] = await Promise.all([
+      loadEffectiveJobDefinitions(command => director.call(command)),
       director.call('.jobs type=R'),
       director.call('.clients'),
       director.call('.filesets'),
       director.call('.pools'),
       director.call('.storage'),
     ])
-    const jobs = directorCollection(j?.jobs)
-    const configuredJobs = directorCollection(showJobsResponse?.jobs)
-    const configuredJobDefs = jobDefsResponse?.jobdefs ?? {}
-    const effectiveEnabled = new Map(
-      jobs.map(job => [job.name, job.enabled !== false])
-    )
-    runJobDefinitions.value = configuredJobs.map(job => ({
-      ...job,
-      type: resolveConfiguredJobType(job, configuredJobDefs),
-      defaults: resolveConfiguredJobDefaults(job, configuredJobDefs),
-      enabled: effectiveEnabled.has(job.name)
-        ? effectiveEnabled.get(job.name)
-        : job.enabled !== false,
-    }))
+    assertRunDirectorCurrent(targetDirector)
+    const jobs = effectiveJobs.jobs
+    runJobDefinitions.value = jobs
+    if (effectiveJobs.warning) {
+      $q.notify({
+        type: 'warning',
+        message: `${t('Could not load job definitions')}: ${effectiveJobs.warning}`,
+      })
+    }
     dotJobs.value = filterRunnableJobOptions(
       jobs.map(job => job.name),
       directorCollection(restoreJobs?.jobs).map(x => x.name)
@@ -2012,6 +2048,10 @@ async function loadRunOptions({
       throw e
     }
     console.warn('Could not load run form options:', e.message)
+    $q.notify({
+      type: 'negative',
+      message: `${t('Could not load job definitions')}: ${e.message}`,
+    })
   }
 }
 
@@ -2024,19 +2064,26 @@ async function onJobSelected(name) {
   }
 
   selectedConfiguredJob.value = runJobDefinitions.value.find(job => job.name === name) ?? null
-  const nextForm = defaultRunForm(name, selectedConfiguredJob.value?.type)
+  const nextForm = defaultRunForm(name)
   applyConfiguredRunJobDefaults(nextForm, selectedConfiguredJob.value)
   runForm.value = nextForm
   const reactiveForm = runForm.value
   visibleRunLevels.value = [...runLevelOptions.value]
 
   try {
-    await applyJobDefaults(
+    const jobType = await applyJobDefaults(
       name,
       reactiveForm,
       selectedConfiguredJob.value?.type,
       true
     )
+    if (runForm.value === reactiveForm && jobType && selectedConfiguredJob.value) {
+      selectedConfiguredJob.value = { ...selectedConfiguredJob.value, type: jobType }
+      runJobDefinitions.value = runJobDefinitions.value.map(job => (
+        job.name === name ? { ...job, type: jobType } : job
+      ))
+      visibleRunLevels.value = [...runLevelOptions.value]
+    }
   } catch (e) {
     $q.notify({
       type: 'negative',
@@ -2051,36 +2098,46 @@ async function applyJobDefaults(
   jobType = '',
   protectReactiveSelection = false
 ) {
+  const initialForm = { ...form }
+  const targetDirector = currentSingletonDirector.value
   await ensureSingletonTabDirector()
+  assertRunDirectorCurrent(targetDirector)
   const res = await director.call(buildJobDefaultsCommand(name))
   if (!isRunJobDefaultsTargetCurrent(form, runForm.value, protectReactiveSelection)) {
     return
   }
+  assertRunDirectorCurrent(targetDirector)
   const d = res?.defaults ?? res ?? {}
-  if (Object.hasOwn(d, 'client')) {
+  if (typeof d !== 'object' || Array.isArray(d) || !Object.keys(d).length) {
+    throw new Error('Invalid job defaults response')
+  }
+  const resolvedType = d.type || jobType
+  if (Object.hasOwn(d, 'client') && form.client === initialForm.client) {
     form.client = resolvePermittedRunJobDefault(dotClients.value, d.client)
   }
-  if (Object.hasOwn(d, 'fileset')) {
+  if (Object.hasOwn(d, 'fileset') && form.fileset === initialForm.fileset) {
     form.fileset = resolvePermittedRunJobDefault(dotFilesets.value, d.fileset)
   }
-  if (Object.hasOwn(d, 'pool')) {
+  if (Object.hasOwn(d, 'pool') && form.pool === initialForm.pool) {
     form.pool = resolvePermittedRunJobDefault(dotPools.value, d.pool)
   }
-  if (Object.hasOwn(d, 'storage')) {
+  if (Object.hasOwn(d, 'storage') && form.storage === initialForm.storage) {
     form.storage = resolvePermittedRunJobDefault(dotStorages.value, d.storage)
   }
-  if (d.level) {
+  if (d.level && form.level === initialForm.level) {
     const permittedLevel = resolvePermittedRunJobDefault(
-      runJobLevelOptions(jobType).map(option => option.value),
+      runJobLevelOptions(resolvedType).map(option => option.value),
       d.level
     )
     if (permittedLevel) {
       form.level = permittedLevel
     }
   }
-  if (d.priority !== null && d.priority !== undefined && d.priority !== '') {
+  if (d.priority !== null && d.priority !== undefined && d.priority !== ''
+    && form.priority === initialForm.priority) {
     form.priority = Number(d.priority)
   }
+  return resolvedType
 }
 
 async function prepareRunFormForJob(job) {
@@ -2093,17 +2150,29 @@ async function prepareRunFormForJob(job) {
     if (job?.director && activeDirectors.value.includes(job.director)) {
       singletonTabDirector.value = job.director
     }
+    const targetDirector = job?.director || currentSingletonDirector.value
     await switchToJobDirector(job)
+    assertRunDirectorCurrent(targetDirector)
     await loadRunOptions({ throwOnError: true, reinitialize: false })
+    assertRunDirectorCurrent(targetDirector)
     const configuredJob = runJobDefinitions.value.find(
       configured => configured.name === job.name
     ) ?? job
-    const preparedForm = defaultRunForm(job.name, configuredJob?.type)
+    const preparedForm = defaultRunForm(job.name)
     applyConfiguredRunJobDefaults(preparedForm, configuredJob)
     selectedConfiguredJob.value = configuredJob
     visibleRunLevels.value = [...runLevelOptions.value]
-    await applyJobDefaults(job.name, preparedForm, configuredJob?.type)
-    return { ...preparedForm }
+    const jobType = await applyJobDefaults(job.name, preparedForm, configuredJob?.type)
+    assertRunDirectorCurrent(targetDirector)
+    selectedConfiguredJob.value = { ...configuredJob, type: jobType }
+    runJobDefinitions.value = runJobDefinitions.value.map(definition => (
+      definition.name === job.name ? { ...definition, type: jobType } : definition
+    ))
+    return {
+      ...preparedForm,
+      jobType: jobType ?? '',
+      director: targetDirector,
+    }
   } finally {
     runPreparationPending.value = false
   }
@@ -2116,6 +2185,7 @@ async function openConfigureStartJob(job) {
       return
     }
     runForm.value = preparedForm
+    visibleRunLevels.value = [...runLevelOptions.value]
     configureStartDialogOpen.value = true
   } catch (e) {
     $q.notify({
@@ -2157,25 +2227,40 @@ async function confirmQuickStartJob(job) {
 }
 
 async function runJob() {
-  await submitRunJob({ ...runForm.value })
+  const submittedDialogForm = configureStartDialogOpen.value ? runForm.value : null
+  await submitRunJob({
+    ...runForm.value,
+    jobType: selectedRunJob.value?.type ?? '',
+    director: currentSingletonDirector.value,
+  }, submittedDialogForm)
 }
 
-async function submitRunJob(form) {
+async function submitRunJob(form, submittedDialogForm = null) {
   const f = form
   if (!f.job) return
   runLoading.value = true
   try {
-    await ensureSingletonTabDirector()
-    const res = await director.call(buildRunJobCommand({
-      ...f,
-      jobType: selectedRunJob.value?.type
-        ?? selectedConfiguredJob.value?.type
-        ?? '',
-    }))
+    const credentials = auth.getCredentials(f.director)
+    if (!credentials?.password || !f.director) {
+      throw new Error(t('Not logged in.'))
+    }
+    const client = await createDirectorCommandClient({
+      ...credentials,
+      director: f.director,
+    })
+    let res
+    try {
+      res = await client.call(buildRunJobCommand(f))
+    } finally {
+      client.disconnect()
+    }
     const newId = res?.run?.jobid ?? res?.jobid ?? '?'
     $q.notify({ type: 'positive', message: `Job started — ID ${newId}` })
-    configureStartDialogOpen.value = false
-    tab.value = 'list'
+    if (!configureStartDialogOpen.value
+      || (submittedDialogForm && runForm.value === submittedDialogForm)) {
+      configureStartDialogOpen.value = false
+      tab.value = 'list'
+    }
     refresh()
   } catch (e) {
     $q.notify({ type: 'negative', message: `Run failed: ${e.message}` })
