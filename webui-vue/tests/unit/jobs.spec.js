@@ -321,7 +321,6 @@ describe('jobs filter helpers', () => {
       'Full',
       'Incremental',
       'Differential',
-      'Since',
       'VirtualFull',
     ])
     expect(runJobLevelOptions('Backup').at(-1)).toEqual({

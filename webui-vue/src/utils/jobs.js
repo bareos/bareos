@@ -34,7 +34,6 @@ const TRANSFER_RUN_LEVEL_OPTIONS = [
 const RUN_JOB_LEVEL_OPTIONS = {
   B: [
     ...TRANSFER_RUN_LEVEL_OPTIONS,
-    { label: 'Since', value: 'Since' },
     { label: 'Virtual Full', value: 'VirtualFull' },
   ],
   V: [
