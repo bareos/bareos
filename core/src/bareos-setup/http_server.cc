@@ -181,7 +181,7 @@ void RunHttpServer(const std::string& bind_address,
   const auto stop_workers = [&] {
     {
       std::lock_guard lock(workers_mutex);
-      for (const int fd : active_sockets) shutdown(fd, SHUT_RDWR);
+      for (const int fd : active_sockets) shutdown(fd, SHUT_RD);
     }
     for (auto& worker : workers) worker.thread.join();
   };

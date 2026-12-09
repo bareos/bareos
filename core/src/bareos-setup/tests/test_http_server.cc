@@ -340,12 +340,14 @@ TEST(BareosSetupHttpServer, ShutdownWakesAndJoinsConnectionWorkers)
   std::atomic_int calls{0};
   std::atomic_bool idle_finished{false};
   std::atomic_bool shutdown_observed{false};
+  std::atomic_bool response_sent{false};
   RunningHttpServer server([&](int fd, bool, std::string, std::string) {
     if (calls.fetch_add(1) == 0) {
       idle_started.set_value();
       char byte;
-      recv(fd, &byte, 1, 0);
+      (void)recv(fd, &byte, 1, 0);
       shutdown_observed = HttpServerShutdownRequested();
+      response_sent = send(fd, "x", 1, MSG_NOSIGNAL) == 1;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
       idle_finished = true;
     } else {
@@ -363,10 +365,18 @@ TEST(BareosSetupHttpServer, ShutdownWakesAndJoinsConnectionWorkers)
                        "Sec-WebSocket-Version: 13\r\n\r\n");
   };
   const int idle_client = server.Connect();
-  std::jthread watchdog([idle_client] {
-    std::this_thread::sleep_for(std::chrono::seconds(2));
-    shutdown(idle_client, SHUT_RDWR);
-  });
+  std::promise<void> cancel_watchdog;
+  auto cancel_watchdog_future = cancel_watchdog.get_future();
+  std::atomic_bool watchdog_fired{false};
+  std::thread watchdog(
+      [idle_client, &watchdog_fired,
+       cancel_watchdog_future = std::move(cancel_watchdog_future)]() mutable {
+        if (cancel_watchdog_future.wait_for(std::chrono::seconds(2))
+            == std::future_status::timeout) {
+          watchdog_fired = true;
+          shutdown(idle_client, SHUT_RDWR);
+        }
+      });
   upgrade(idle_client);
   ASSERT_EQ(idle_ready.wait_for(std::chrono::seconds(1)),
             std::future_status::ready);
@@ -376,10 +386,16 @@ TEST(BareosSetupHttpServer, ShutdownWakesAndJoinsConnectionWorkers)
   ASSERT_EQ(close_ready.wait_for(std::chrono::seconds(1)),
             std::future_status::ready);
   server.Stop();
+  cancel_watchdog.set_value();
+  watchdog.join();
   EXPECT_TRUE(idle_finished);
   EXPECT_TRUE(shutdown_observed);
+  EXPECT_TRUE(response_sent);
+  EXPECT_FALSE(watchdog_fired);
+  char response = '\0';
+  EXPECT_EQ(recv(idle_client, &response, 1, 0), 1);
+  EXPECT_EQ(response, 'x');
   close(closing_client);
-  watchdog.join();
   close(idle_client);
 }
 
