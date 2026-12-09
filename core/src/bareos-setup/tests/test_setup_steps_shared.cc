@@ -596,6 +596,26 @@ TEST(BareosSetupTape, RetainsSuseFallbackOnlyWithoutRepositoryConsent)
   EXPECT_EQ(PrepareTapeSupport(context, os, options, output), 0);
 }
 
+TEST(BareosSetupTape, RejectsExtraTapePackageAfterSuseFallback)
+{
+  FakeToolPath tools({"zypper", "SUSEConnect"});
+  SetupContext context;
+  OsInfo os;
+  os.distro = "sles";
+  os.version = "15.6";
+  os.arch = "x86_64";
+  os.pkg_mgr = PackageManager::Zypper;
+  tools.SetToolScript("zypper", "exit 104\n");
+  TapeSupportOptions options{true, false};
+
+  EXPECT_EQ(PrepareTapeSupport(context, os, options,
+                               [](std::string_view, std::string_view) {}),
+            0);
+  EXPECT_FALSE(options.enabled);
+  EXPECT_TRUE(HasTapePackageConflict(options.enabled, {"bareos-storage-tape"}));
+  EXPECT_FALSE(HasTapePackageConflict(options.enabled, {"bareos-storage"}));
+}
+
 TEST(BareosSetupTape, PreviewsRepositoryChangesWithoutExecution)
 {
   FakeToolPath tools({"dnf", "rpm", "subscription-manager"});

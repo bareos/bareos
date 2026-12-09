@@ -234,6 +234,10 @@ int PrepareTapeSupport(const SetupContext& context,
                        TapeSupportOptions& options,
                        OutputCallback output);
 
+/** Detect an explicit tape-package request after tape support was disabled. */
+bool HasTapePackageConflict(bool tape_enabled,
+                            const std::vector<std::string>& extra_packages);
+
 /** Return the web server service name used by the distribution packages. */
 std::string BuildWebServerServiceName(PackageManager pkg_mgr);
 

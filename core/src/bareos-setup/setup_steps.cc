@@ -487,6 +487,15 @@ int PrepareTapeSupport(const SetupContext& context,
   return 0;
 }
 
+bool HasTapePackageConflict(bool tape_enabled,
+                            const std::vector<std::string>& extra_packages)
+{
+  return !tape_enabled
+         && std::find(extra_packages.begin(), extra_packages.end(),
+                      "bareos-storage-tape")
+                != extra_packages.end();
+}
+
 std::string BuildRepoOsPath(const std::string& distro,
                             const std::string& version)
 {
