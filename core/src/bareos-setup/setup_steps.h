@@ -120,8 +120,8 @@ std::optional<SetupCommand> BuildPostgresInitCmd(const SetupContext& context);
  */
 SetupCommand BuildRunAsPostgresCmd(const std::string& script);
 
-/** Test the configured catalog as the Director's service user and group. */
-SetupCommand BuildDirectorCatalogCheckCmd();
+/** Test the configured catalog as the package's Director service user/group. */
+SetupCommand BuildDirectorCatalogCheckCmd(PackageManager pkg_mgr);
 
 /**
  * Build the repository OS path segment for the detected distribution.

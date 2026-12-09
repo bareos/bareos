@@ -576,7 +576,7 @@ int InitializeCatalog(WsCodec& ws, const SessionContext& context)
     if (marker_result != 0) return marker_result;
   } else {
     Output(ws, "Checking the configured Bareos catalog.");
-    if (Run(BuildDirectorCatalogCheckCmd(), ws, context) != 0) {
+    if (Run(BuildDirectorCatalogCheckCmd(os.pkg_mgr), ws, context) != 0) {
       throw std::runtime_error(
           "The catalog marker exists but the configured catalog could not be "
           "validated. Check PostgreSQL and the Director catalog configuration "

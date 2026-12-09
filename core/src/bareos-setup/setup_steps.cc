@@ -275,14 +275,16 @@ SetupCommand BuildRunAsPostgresCmd(const std::string& script)
   return Su({"postgres", "-c", script});
 }
 
-SetupCommand BuildDirectorCatalogCheckCmd()
+SetupCommand BuildDirectorCatalogCheckCmd(PackageManager pkg_mgr)
 {
+  const auto director_service = BuildBareosDaemonServiceNames(pkg_mgr).front();
   return SetupCommand{SetupTool::Sh,
                       {"-c", R"check(
-systemctl=$1
-director=$2
-user=$("$systemctl" show bareos-dir --property=User --value) || exit 1
-group=$("$systemctl" show bareos-dir --property=Group --value) || exit 1
+service=$1
+systemctl=$2
+director=$3
+user=$("$systemctl" show "$service" --property=User --value) || exit 1
+group=$("$systemctl" show "$service" --property=Group --value) || exit 1
 if [ -n "$user" ] && [ -z "$group" ]; then
   echo "Cannot validate the catalog without an explicit Director service group." >&2
   exit 1

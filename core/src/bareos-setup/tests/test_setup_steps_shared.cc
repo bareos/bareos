@@ -1775,6 +1775,18 @@ TEST(BareosSetupStepsShared, BuildsBareosDaemonServicesForPackageManager)
             BuildBareosDaemonServiceNames(PackageManager::Dnf));
 }
 
+TEST(BareosSetupStepsShared, CatalogCheckUsesPackageSpecificDirectorUnit)
+{
+  const auto apt_command = BuildDirectorCatalogCheckCmd(PackageManager::Apt);
+  const auto rpm_command = BuildDirectorCatalogCheckCmd(PackageManager::Dnf);
+  EXPECT_NE(std::find(apt_command.arguments.begin(),
+                      apt_command.arguments.end(), "bareos-director"),
+            apt_command.arguments.end());
+  EXPECT_NE(std::find(rpm_command.arguments.begin(),
+                      rpm_command.arguments.end(), "bareos-dir"),
+            rpm_command.arguments.end());
+}
+
 TEST(BareosSetupStepsShared, BuildsPackageCacheUpdateForAptAndZypper)
 {
   EXPECT_EQ(BuildPackageCacheUpdateCmd(PackageManager::Apt),
