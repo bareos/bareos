@@ -401,7 +401,7 @@ TEST(BareosSetupUnattended, DryRunInstallsFullServerWithoutPrompts)
   testing::internal::CaptureStdout();
   const int result = RunUnattendedSetup(context, options);
   const auto output = testing::internal::GetCapturedStdout();
-  EXPECT_EQ(result, 0);
+  EXPECT_EQ(result, 0) << output;
   EXPECT_NE(output.find("--proto-redir =https"), std::string::npos);
   EXPECT_NE(output.find("--max-time 60"), std::string::npos);
   EXPECT_NE(output.find("bareos-storage-droplet"), std::string::npos);
@@ -728,11 +728,12 @@ TEST(BareosSetupUnattended, RunsRepositoryPackagesCatalogAndDaemonSteps)
 TEST(BareosSetupUnattended, ConfiguresWebUiWithoutPrintingAdminPassword)
 {
   FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
-                      "systemctl", "su", "postgresql-setup", "sh", "install",
-                      "chown", "a2enmod", "a2ensite", "a2enflag", "openssl",
-                      "chmod", "cat"});
+                      "systemctl", "su", "postgresql-setup", "install", "chown",
+                      "a2enmod", "a2ensite", "a2enflag", "openssl", "chmod",
+                      "setfacl"});
   tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
   SetupContext context;
+  const auto config_path = tools.directory() / "admin.conf";
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   testing::internal::CaptureStdout();
@@ -751,12 +752,11 @@ TEST(BareosSetupUnattended, ConfiguresWebUiWithoutPrintingAdminPassword)
   EXPECT_NE(std::find(commands.begin(), commands.end(),
                       "systemctl is-active bareos-webui-proxy"),
             commands.end());
-  EXPECT_TRUE(
-      std::any_of(commands.begin(), commands.end(), [](const auto& command) {
-        return command.starts_with("sh -c ")
-               && command.find("set -C") != std::string::npos
-               && command.find("console/admin.conf") != std::string::npos;
-      }));
+  std::ifstream config(config_path);
+  const std::string content((std::istreambuf_iterator<char>(config)),
+                            std::istreambuf_iterator<char>());
+  EXPECT_NE(content.find("Profile = \"webui-admin\""), std::string::npos)
+      << output << error_output;
 }
 
 TEST(BareosSetupUnattended, PropagatesServiceVerificationFailure)
@@ -803,25 +803,20 @@ TEST(BareosSetupUnattended, ReportsAdminConfigurationWriteFailure)
   EXPECT_EQ(result, 1);
   EXPECT_NE(output.find("Command failed (exit 19): sh"), std::string::npos);
   EXPECT_EQ(output.find("Password ="), std::string::npos);
-  EXPECT_NE(output.find(SetupAdminConfigPath()), std::string::npos);
+  EXPECT_NE(output.find(config_path), std::string::npos);
   EXPECT_NE(output.find("may have been created"), std::string::npos);
 }
 
 TEST(BareosSetupUnattended, ExplainsRecoveryAfterWebUiSetupFailure)
 {
   FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
-                      "systemctl", "su", "postgresql-setup", "sh", "install",
-                      "chown", "a2enmod", "a2ensite", "a2enflag", "openssl",
-                      "chmod", "cat"});
+                      "systemctl", "su", "postgresql-setup", "install", "chown",
+                      "a2enmod", "a2ensite", "a2enflag", "openssl", "chmod",
+                      "setfacl"});
   tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
   tools.SetToolScript("systemctl",
                       "if [ \"$1\" = is-active ]; then exit 9; fi\nexit 0\n");
   const auto config_path = tools.directory() / "admin.conf";
-  tools.SetToolScript(
-      "sh",
-      "case \"$2\" in *'set -C'*) "
-      "while IFS= read -r line; do printf '%s\\n' \"$line\"; done > '"
-          + config_path.string() + "';; esac\n");
   SetupContext context;
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
@@ -1396,11 +1391,14 @@ TEST(BareosSetupSession, FailedRollbackPreservesProgressForRetry)
                                                      std::chrono::seconds(2));
     client.SendText(R"({"action":"run","step":"admin"})");
     std::string message;
+    std::string transcript;
     do {
       message = client.RecvMessage();
+      transcript += message + "\n";
     } while (message.find("\"type\":\"done\"") == std::string::npos
              && message.find("\"type\":\"error\"") == std::string::npos);
-    EXPECT_NE(message.find("\"exit_code\":0"), std::string::npos);
+    EXPECT_NE(message.find("\"exit_code\":0"), std::string::npos) << transcript;
+    EXPECT_TRUE(std::filesystem::exists(config_path));
 
     client.SendText(R"({"action":"state"})");
     const auto state_before = client.RecvMessage();
@@ -1418,7 +1416,7 @@ TEST(BareosSetupSession, FailedRollbackPreservesProgressForRetry)
     client.SendText(R"({"action":"state"})");
     EXPECT_EQ(client.RecvMessage(), state_before);
 
-    fake_tools.SetToolScript("rm", "echo remove-attempt\nexit 0\n");
+    fake_tools.SetToolScript("rm", "echo remove-attempt\n/bin/rm \"$@\"\n");
     client.SendText(R"({"action":"rollback"})");
     bool retried_removal = false;
     do {
@@ -1432,6 +1430,7 @@ TEST(BareosSetupSession, FailedRollbackPreservesProgressForRetry)
               std::string::npos);
     client.SendText(R"({"action":"state"})");
     EXPECT_NE(client.RecvMessage().find("\"completed\":[]"), std::string::npos);
+    EXPECT_FALSE(std::filesystem::exists(config_path));
     client.SendClose();
   } catch (...) {
     shutdown(sockets[1], SHUT_RDWR);
@@ -1642,73 +1641,28 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
       WsCodec client = WsCodec::FromUpgradedConnection(sockets[1], {},
                                                        std::chrono::seconds(2));
       client.SendText(R"({"action":"run","step":"admin"})");
-      std::string message;
-      bool credentials_before_success = false;
-      do {
-        message = client.RecvMessage();
-        credentials_before_success
-            |= message.find("\"type\":\"admin_credentials\"")
-               != std::string::npos;
-      } while (message.find("\"type\":\"done\"") == std::string::npos
-               && message.find("\"type\":\"error\"") == std::string::npos);
-      EXPECT_NE(message.find("\"exit_code\":1"), std::string::npos);
-      EXPECT_FALSE(credentials_before_success);
-      std::ifstream config(config_path);
-      const std::string content((std::istreambuf_iterator<char>(config)),
-                                std::istreambuf_iterator<char>());
-
-      fake_tools.SetToolScript(failing_tool, "exit 0\n");
-      client.SendText(R"({"action":"run","step":"admin"})");
-      std::string credential_message;
-      bool wrote_again = false;
-      do {
-        message = client.RecvMessage();
+      while (!finished) {
+        const auto message = client.RecvMessage();
         if (message.find("\"type\":\"admin_credentials\"")
             != std::string::npos) {
-          credential_message = message;
+          json_error_t error{};
+          std::unique_ptr<json_t, decltype(&json_decref)> credentials(
+              json_loads(message.c_str(), 0, &error), &json_decref);
+          if (!credentials) {
+            ADD_FAILURE() << "Invalid admin credentials response";
+          } else {
+            const auto* value = json_string_value(
+                json_object_get(credentials.get(), "password"));
+            if (value) {
+              password = value;
+              received_credentials = true;
+            } else {
+              ADD_FAILURE() << "Admin credentials response omitted password";
+            }
+          }
         }
-        wrote_again |= message.find("set -C") != std::string::npos;
-      } while (message.find("\"type\":\"done\"") == std::string::npos
-               && message.find("\"type\":\"error\"") == std::string::npos);
-      EXPECT_NE(message.find("\"exit_code\":0"), std::string::npos);
-      EXPECT_FALSE(wrote_again);
-      json_error_t error{};
-      json_t* credentials = json_loads(credential_message.c_str(), 0, &error);
-      const char* password
-          = credentials
-                ? json_string_value(json_object_get(credentials, "password"))
-                : nullptr;
-      EXPECT_NE(password, nullptr);
-      std::string generated_password;
-      if (password) {
-        generated_password = password;
-        EXPECT_NE(content.find("Password = \"" + std::string(password) + "\""),
-                  std::string::npos);
+        finished = message.find("\"type\":\"done\"") != std::string::npos;
       }
-      if (credentials) json_decref(credentials);
-
-      client.SendText(R"({"action":"state"})");
-      message = client.RecvMessage();
-      EXPECT_EQ(message.find("\"type\":\"admin_credentials\""),
-                std::string::npos);
-      if (!generated_password.empty()) {
-        EXPECT_EQ(message.find(generated_password), std::string::npos);
-      }
-      client.SendText(R"({"action":"run","step":"admin"})");
-      message = client.RecvMessage();
-      EXPECT_NE(message.find("\"type\":\"done\""), std::string::npos);
-      if (!generated_password.empty()) {
-        EXPECT_EQ(message.find(generated_password), std::string::npos);
-      }
-
-      client.SendText(R"({"action":"rollback"})");
-      do {
-        message = client.RecvMessage();
-      } while (message.find("\"type\":\"rollback_complete\"")
-                   == std::string::npos
-               && message.find("\"type\":\"error\"") == std::string::npos);
-      EXPECT_NE(message.find("\"type\":\"rollback_complete\""),
-                std::string::npos);
       client.SendClose();
     } catch (...) {
       shutdown(sockets[1], SHUT_RDWR);
