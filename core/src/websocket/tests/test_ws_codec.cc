@@ -408,6 +408,18 @@ TEST(WsCodec, RepliesToPingBeforeReceivingNextMessage)
   EXPECT_EQ(pong.substr(2), "keepalive");
 }
 
+TEST(WsCodec, DoesNotWriteAfterFrameWriteFails)
+{
+  SocketPair sockets;
+  auto codec = WsCodec::FromUpgradedConnection(sockets.local());
+  ASSERT_EQ(shutdown(sockets.peer(), SHUT_RDWR), 0);
+
+  EXPECT_THROW(codec.SendText("first"), std::runtime_error);
+  EXPECT_TRUE(codec.IsClosed());
+  EXPECT_TRUE(codec.WriteFailed());
+  EXPECT_NO_THROW(codec.SendText("second"));
+}
+
 TEST(WsCodec, RepliesToCloseAndMarksConnectionClosed)
 {
   SocketPair sockets;

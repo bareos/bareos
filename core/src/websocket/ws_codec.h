@@ -88,7 +88,8 @@ class WsCodec {
   /* Send a close frame and mark the connection as closed. */
   void SendClose();
 
-  bool IsClosed() const { return closed_; }
+  bool IsClosed() const { return closed_ || write_failed_; }
+  bool WriteFailed() const { return write_failed_; }
   const std::string& RequestTarget() const { return request_target_; }
   std::optional<std::string_view> RequestHeader(std::string_view name) const;
 
@@ -104,6 +105,7 @@ class WsCodec {
 
   int fd_;
   bool closed_ = false;
+  bool write_failed_ = false;
   std::chrono::milliseconds io_timeout_;
   std::chrono::milliseconds write_timeout_;
   std::chrono::milliseconds handshake_timeout_;

@@ -481,6 +481,7 @@ WsCodec::Frame WsCodec::RecvFrame()
 
 void WsCodec::SendFrame(uint8_t opcode, std::string_view payload, bool fin)
 {
+  if (write_failed_) return;
   const auto deadline = MakeDeadline(write_timeout_);
   std::string frame;
   frame.reserve(10 + payload.size());
@@ -502,7 +503,13 @@ void WsCodec::SendFrame(uint8_t opcode, std::string_view payload, bool fin)
   }
 
   frame += payload;
-  WriteAll(fd_, frame.data(), frame.size(), deadline);
+  try {
+    WriteAll(fd_, frame.data(), frame.size(), deadline);
+  } catch (...) {
+    write_failed_ = true;
+    shutdown(fd_, SHUT_RDWR);
+    throw;
+  }
 }
 
 // ---------------------------------------------------------------------------
