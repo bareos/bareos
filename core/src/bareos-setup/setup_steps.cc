@@ -278,24 +278,28 @@ SetupCommand BuildRunAsPostgresCmd(const std::string& script)
 SetupCommand BuildDirectorCatalogCheckCmd(PackageManager pkg_mgr)
 {
   const auto director_service = BuildBareosDaemonServiceNames(pkg_mgr).front();
-  return SetupCommand{SetupTool::Sh,
-                      {"-c", R"check(
+  return SetupCommand{
+      SetupTool::Sh,
+      {"-c", R"check(
 service=$1
 systemctl=$2
 director=$3
+id=$4
 user=$("$systemctl" show "$service" --property=User --value) || exit 1
 group=$("$systemctl" show "$service" --property=Group --value) || exit 1
 if [ -n "$user" ] && [ -z "$group" ]; then
-  echo "Cannot validate the catalog without an explicit Director service group." >&2
-  exit 1
+  if [ -z "$id" ] || ! group=$("$id" -gn -- "$user") || [ -z "$group" ]; then
+    echo "Cannot resolve the Director user's primary group; set Group= in the service unit." >&2
+    exit 1
+  fi
 fi
 set -- "$director" -t
 if [ -n "$user" ]; then set -- "$@" --user "$user"; fi
 if [ -n "$group" ]; then set -- "$@" --group "$group"; fi
 exec "$@"
 )check",
-                       "bareos-setup", director_service},
-                      {SetupTool::Systemctl, SetupTool::BareosDir}};
+       "bareos-setup", director_service},
+      {SetupTool::Systemctl, SetupTool::BareosDir, SetupTool::Id}};
 }
 
 static std::optional<std::vector<SetupCommand>> FindTapeRepositoryCommands(
@@ -485,17 +489,6 @@ int PrepareTapeSupport(const SetupContext& context,
     return 1;
   }
   return 0;
-}
-
-bool HasTapePackageConflict(bool tape_enabled,
-                            const std::vector<std::string>& extra_packages)
-{
-  return !tape_enabled
-         && std::any_of(extra_packages.begin(), extra_packages.end(),
-                        [](const auto& package) {
-                          return package == "bareos-storage-tape"
-                                 || package.starts_with("bareos-storage-tape.");
-                        });
 }
 
 std::string BuildRepoOsPath(const std::string& distro,

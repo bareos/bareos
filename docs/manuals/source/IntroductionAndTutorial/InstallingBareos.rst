@@ -154,9 +154,9 @@ Tape support and additional repositories
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Tape support is enabled by default. Use ``--without-tape-support`` to omit
-``bareos-storage-tape`` while retaining disk storage and the rest of the server.
-This does not remove tape packages already installed. Requesting that package
-explicitly with ``--extra-package`` conflicts with the opt-out.
+``bareos-storage-tape`` from the automatic package selection while retaining
+disk storage and the rest of the server. This does not remove tape packages
+already installed or prevent explicitly requesting them with ``--extra-package``.
 The terminal wizard offers a tape-support prompt; the web wizard has a
 corresponding checkbox.
 

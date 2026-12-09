@@ -924,6 +924,34 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
             Progress().tape.value_or(TapeSupportOptions{}).allow_repositories));
     return;
   }
+  if (action == "restore_admin_credentials") {
+    std::lock_guard operation_lock(SetupOperationMutex());
+    if (HttpServerShutdownRequested()) return;
+    std::string password;
+    {
+      std::lock_guard lock(Progress().mutex);
+      if (!Progress().completed.contains("admin")) {
+        Error(ws, "admin", "The admin setup step has not completed.");
+        return;
+      }
+      password = Progress().admin_password;
+    }
+    try {
+      VerifyWizardAdminConfig(context.admin_config_path, password);
+    } catch (const std::exception& error) {
+      Error(ws, "admin", error.what());
+      return;
+    }
+    if (context.peer_is_loopback) {
+      Send(ws, json_pack("{s:s,s:s,s:s}", "type", "admin_credentials",
+                         "username", "admin", "password", password.c_str()));
+    } else {
+      Send(ws,
+           json_pack("{s:s,s:s,s:b}", "type", "admin_credentials", "username",
+                     "admin", "password_printed_to_terminal", true));
+    }
+    return;
+  }
   if (action == "close") {
     Send(ws, json_pack("{s:s}", "type", "closed"));
     ws.SendClose();
@@ -1132,8 +1160,9 @@ void RunSetupSession(int fd,
 
 void RunSetupSessionForTests(int fd,
                              SetupContext& setup_context,
-                             std::filesystem::path admin_config_path)
+                             std::filesystem::path admin_config_path,
+                             bool peer_is_loopback)
 {
-  RunSetupSessionWithAdminConfigPath(fd, setup_context, true, {}, {},
-                                     std::move(admin_config_path));
+  RunSetupSessionWithAdminConfigPath(fd, setup_context, peer_is_loopback, {},
+                                     {}, std::move(admin_config_path));
 }

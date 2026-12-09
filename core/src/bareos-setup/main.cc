@@ -141,7 +141,7 @@ int main(int argc, char* argv[])
   bool without_tape_support = false;
   auto* without_tape_option
       = app.add_flag("--without-tape-support", without_tape_support,
-                     "Do not install tape storage support");
+                     "Do not automatically install tape storage support");
   without_tape_option->needs(unattended_option);
   app.add_flag("--allow-tape-repositories",
                unattended_options.tape.allow_repositories,
