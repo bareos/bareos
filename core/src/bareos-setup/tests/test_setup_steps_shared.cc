@@ -2657,12 +2657,19 @@ TEST(BareosSetupSessionOrchestration, SubscriptionUsesAuthenticatedDownloads)
     GTEST_SKIP() << "requires a recognised distribution";
   }
   for (const bool succeeds : {false, true}) {
-    FakeToolPath tools({"curl", "bash", PackageManagerName(os.pkg_mgr)});
+    FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper"});
+    const auto stdin_marker = tools.directory() / "stdin-received";
     tools.SetToolScript(
         "curl", "echo \"curl $*\" >> '"
                     + (tools.directory() / "log.txt").string()
                     + "'\ncase \" $* \" in *' --head '*) exit 1 ;; esac\n"
-                      "cat >/dev/null\n"
+                      "case \" $* \" in *' --config - '*) ;; *) exit 2 ;; esac\n"
+                      "credentials=$(cat)\n"
+                      "if [ \"$credentials\" != 'user = \"login:password\"' ]; "
+                      "then exit 3; fi\n"
+                      "echo received >> '"
+                    + stdin_marker.string()
+                    + "'\n"
                       "case \"$*\" in */bareos/release/) "
                       "echo '<a href=\"25/\">25</a>'; exit 0 ;; esac\n"
                     + (succeeds ? "exit 0\n" : "exit 1\n"));
@@ -2683,6 +2690,9 @@ TEST(BareosSetupSessionOrchestration, SubscriptionUsesAuthenticatedDownloads)
     ASSERT_GE(commands.size(), 2);
     EXPECT_NE(commands[0].find("/bareos/release/"), std::string::npos);
     EXPECT_NE(commands[1].find("/25/"), std::string::npos);
+    EXPECT_NE(commands[0].find("--config -"), std::string::npos);
+    EXPECT_NE(commands[1].find("--config -"), std::string::npos);
+    EXPECT_TRUE(std::filesystem::exists(stdin_marker));
     for (const auto& command : commands) {
       EXPECT_EQ(command.find("--head"), std::string::npos);
       EXPECT_EQ(command.find("password"), std::string::npos);
