@@ -679,18 +679,31 @@ SetupCommand BuildFileAbsentCheckCmd(const std::string& path)
 
 SetupCommand BuildExclusiveConfigWriteCmd(const std::string& path)
 {
-  // Open exclusively, then set the mode before writing even with default ACLs.
+  // Build the file privately, then publish it with a no-replace hard link.
   return {SetupTool::Sh,
           {"-c",
-           "if [ -z \"$3\" ] || [ -z \"$4\" ] || [ -z \"$5\" ]; then "
-           "echo 'mkdir, chmod, and cat are required to create the admin "
-           "configuration' >&2; exit 127; fi; "
-           "\"$3\" -p -- \"$2\" || exit; "
-           "umask 077; set -C; "
-           "(\"$4\" 0640 \"$1\" && \"$5\") > \"$1\"",
+           "if [ -z \"$3\" ] || [ -z \"$4\" ] || [ -z \"$5\" ] || "
+           "[ -z \"$6\" ] || [ -z \"$7\" ] || [ -z \"$8\" ]; then "
+           "echo 'mktemp, setfacl, chmod, cat, ln, and rm are required to "
+           "create the admin configuration' >&2; exit 127; fi; "
+           "temporary=$(\"$3\" \"$2/.bareos-setup.XXXXXX\") || exit; "
+           "trap '\"$8\" -f -- \"$temporary\"' 0; "
+           "trap 'exit 1' HUP INT TERM; "
+           "\"$4\" -b \"$temporary\" || exit; "
+           "\"$5\" 0600 \"$temporary\" || exit; "
+           "\"$6\" > \"$temporary\" || exit; "
+           "\"$5\" 0640 \"$temporary\" || exit; "
+           "\"$7\" \"$temporary\" \"$1\" || { "
+           "echo 'admin configuration already exists or could not be "
+           "published' >&2; exit 1; }; "
+           "\"$8\" -f -- \"$temporary\" || { "
+           "echo 'admin configuration was published but temporary cleanup "
+           "failed' >&2; exit 1; }; "
+           "trap - 0 HUP INT TERM",
            "bareos-setup", path,
            std::filesystem::path(path).parent_path().string()},
-          {SetupTool::Mkdir, SetupTool::Chmod, SetupTool::Cat}};
+          {SetupTool::Mktemp, SetupTool::Setfacl, SetupTool::Chmod,
+           SetupTool::Cat, SetupTool::Ln, SetupTool::Rm}};
 }
 
 std::string BuildExistingSetupConfigError(

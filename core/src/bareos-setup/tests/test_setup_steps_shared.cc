@@ -1936,10 +1936,15 @@ TEST(BareosSetupStepsShared, OwnsOnlyTheAdminConfigPath)
 
 TEST(BareosSetupStepsShared, CreatesAdminConfigWithoutClobbering)
 {
+  FakeToolPath tools({"setfacl"});
+  tools.SetToolScript("setfacl", "echo setfacl $* >> '"
+                                     + (tools.directory() / "log.txt").string()
+                                     + "'\nexit 0\n");
   SetupContext context;
   const auto temporary = context.CreateTemporaryFile("exclusive-config-test");
   const auto directory = temporary.parent_path();
   const auto target = directory / "nested" / "admin.conf";
+  std::filesystem::create_directory(target.parent_path());
   const auto output = [](std::string_view, std::string_view) {};
   const auto command = BuildExclusiveConfigWriteCmd(target.string());
   ASSERT_EQ(context.RunWithInput(command, "original\n", output), 0);
@@ -1953,6 +1958,12 @@ TEST(BareosSetupStepsShared, CreatesAdminConfigWithoutClobbering)
   EXPECT_EQ(std::string((std::istreambuf_iterator<char>(file)),
                         std::istreambuf_iterator<char>()),
             "original\n");
+  const auto commands = tools.LoggedCommands();
+  EXPECT_NE(std::find_if(commands.begin(), commands.end(),
+                         [](const auto& line) {
+                           return line.find("setfacl -b ") != std::string::npos;
+                         }),
+            commands.end());
 
   const auto link = directory / "dangling";
   std::filesystem::create_symlink(directory / "missing", link);
@@ -1966,8 +1977,32 @@ TEST(BareosSetupStepsShared, CreatesAdminConfigWithoutClobbering)
   context.Remove(temporary);
 }
 
+TEST(BareosSetupStepsShared, DoesNotPublishPartialAdminConfigAfterWriteFailure)
+{
+  FakeToolPath tools({"setfacl", "cat"});
+  tools.SetToolScript("setfacl", "exit 0\n");
+  tools.SetToolScript("cat", "head -c 2\nexit 1\n");
+  SetupContext context;
+  const auto temporary = context.CreateTemporaryFile("exclusive-config-fail");
+  const auto directory = temporary.parent_path();
+  const auto target = directory / "admin.conf";
+
+  EXPECT_NE(context.RunWithInput(BuildExclusiveConfigWriteCmd(target.string()),
+                                 "secret-that-must-not-be-published\n",
+                                 [](std::string_view, std::string_view) {}),
+            0);
+  EXPECT_FALSE(std::filesystem::exists(target));
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    EXPECT_FALSE(
+        entry.path().filename().string().starts_with(".bareos-setup."));
+  }
+  context.Remove(temporary);
+}
+
 TEST(BareosSetupStepsShared, ConcurrentAdminConfigCreationHasOneWinner)
 {
+  FakeToolPath tools({"setfacl"});
+  tools.SetToolScript("setfacl", "exit 0\n");
   SetupContext context;
   const auto temporary = context.CreateTemporaryFile("exclusive-config-race");
   const auto target = temporary.parent_path() / "admin.conf";
@@ -2015,7 +2050,7 @@ TEST(BareosSetupStepsShared, ReportsMissingAdminConfigWriteTools)
                              output += line;
                            }),
       0);
-  EXPECT_NE(output.find("mkdir, chmod, and cat are required"),
+  EXPECT_NE(output.find("mktemp, setfacl, chmod, cat, ln, and rm are required"),
             std::string::npos);
   EXPECT_FALSE(std::filesystem::exists(target));
   context.Remove(temporary);

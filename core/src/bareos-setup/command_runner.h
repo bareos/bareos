@@ -90,6 +90,9 @@ enum class SetupTool
   SubscriptionManager,
   SuseConnect,
   Mkdir,
+  Mktemp,
+  Setfacl,
+  Ln,
   Count
 };
 

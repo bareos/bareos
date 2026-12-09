@@ -144,6 +144,9 @@ constexpr std::array<ToolDefinition, static_cast<size_t>(SetupTool::Count)>
          ToolRequirement::Optional},
         {SetupTool::SuseConnect, "SUSEConnect", ToolRequirement::Optional},
         {SetupTool::Mkdir, "mkdir", ToolRequirement::Optional},
+        {SetupTool::Mktemp, "mktemp", ToolRequirement::Optional},
+        {SetupTool::Setfacl, "setfacl", ToolRequirement::Optional},
+        {SetupTool::Ln, "ln", ToolRequirement::Optional},
     }};
 
 static_assert([] {
