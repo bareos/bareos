@@ -652,7 +652,7 @@ function start(stepToRun = 'repository') {
   if (stepToRun === 'repository') {
     installStarted.value = true
     installFinished.value = false
-    store.admin = null
+    if (!done('admin')) store.admin = null
     installSteps.forEach(item => { stepLogs[item.id] = ''; expandedSteps[item.id] = false })
   }
   busy.value = true; error.value = ''; failed.value = false
@@ -696,6 +696,9 @@ watch(messages, list => {
   const message = list[list.length - 1]; if (!message) return
   if (message.type === 'state') {
     Object.assign(store.state, message)
+    if (store.state.completed.includes('admin') && !store.admin) {
+      send({ action: 'restore_admin_credentials' })
+    }
     if (store.state.completed.includes('packages')) {
       store.tapeSupport = message.tape_support
       store.allowTapeRepositories = message.allow_tape_repositories

@@ -126,6 +126,28 @@ test('Primary retry resumes the failed step without losing credentials', async t
   assert.deepEqual(state.store.admin, credentials)
 })
 
+test('Reload requests credentials for a completed admin step', async t => {
+  const { state, socket } = await mountWizard(t)
+  await socket.receive({
+    type: 'state', setup_version: 'test', completed: ['repository', 'packages', 'catalog', 'admin'],
+    platform_supported: true,
+  })
+  assert.equal(socket.sent.at(-1).action, 'restore_admin_credentials')
+  const credentials = { type: 'admin_credentials', username: 'admin', password: 'secret' }
+  await socket.receive(credentials)
+  assert.deepEqual(state.store.admin, credentials)
+  state.start()
+  assert.deepEqual(state.store.admin, credentials)
+  await socket.receive({ type: 'done', step: 'repository', exit_code: 0 })
+  assert.equal(socket.sent.at(-1).step, 'proxy')
+  assert.deepEqual(state.store.admin, credentials)
+  await socket.receive({
+    type: 'state', setup_version: 'test', completed: ['repository', 'packages', 'catalog', 'admin'],
+    platform_supported: true,
+  })
+  assert.equal(socket.sent.filter(message => message.action === 'restore_admin_credentials').length, 1)
+})
+
 test('A system without os-release can select a repository manually', async t => {
   const { state, socket } = await mountWizard(t)
   await socket.receive({

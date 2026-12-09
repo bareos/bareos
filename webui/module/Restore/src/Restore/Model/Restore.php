@@ -172,6 +172,14 @@ class Restore implements InputFilterAwareInterface
                             'min' => 1,
                             'max' => 4096
                         )
+                    ),
+                    array(
+                        'name' => 'Callback',
+                        'options' => array(
+                            'callback' => function ($value) {
+                                return strlen($value) <= 1000;
+                            }
+                        )
                     )
                 )
             ));

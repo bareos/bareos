@@ -93,6 +93,7 @@ enum class SetupTool
   Mktemp,
   Setfacl,
   Ln,
+  Id,
   Count
 };
 

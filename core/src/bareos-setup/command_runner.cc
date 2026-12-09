@@ -147,6 +147,7 @@ constexpr std::array<ToolDefinition, static_cast<size_t>(SetupTool::Count)>
         {SetupTool::Mktemp, "mktemp", ToolRequirement::Optional},
         {SetupTool::Setfacl, "setfacl", ToolRequirement::Optional},
         {SetupTool::Ln, "ln", ToolRequirement::Optional},
+        {SetupTool::Id, "id", ToolRequirement::Optional},
     }};
 
 static_assert([] {
@@ -666,7 +667,7 @@ std::filesystem::path SetupContext::CreateTemporaryFile(
     throw std::invalid_argument("Invalid temporary file prefix");
   }
 
-  struct stat directory_status {};
+  struct stat directory_status{};
   if (stat("/tmp", &directory_status) != 0 || !S_ISDIR(directory_status.st_mode)
       || directory_status.st_uid != 0
       || (directory_status.st_mode & S_ISVTX) == 0) {

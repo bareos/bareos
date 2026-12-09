@@ -483,12 +483,6 @@ static int RunWizard(SetupContext& context,
       != 0) {
     return 1;
   }
-  if (unattended
-      && HasTapePackageConflict(tape.enabled, unattended->extra_packages)) {
-    std::cerr << "--extra-package=bareos-storage-tape conflicts with tape "
-                 "support disabled after dependency checks.\n";
-    return 1;
-  }
   if (!tape.enabled) { std::erase(packages, "bareos-storage-tape"); }
   const bool webui = !unattended || unattended->webui;
   if (!webui) {
@@ -679,11 +673,6 @@ static int RunUnattendedSetupWithPaths(SetupContext& context,
   for (const auto& package : options.extra_packages) {
     if (!IsSafeSetupIdentifier(package) || package.starts_with('-')) {
       std::cerr << "Invalid extra package name.\n";
-      return 1;
-    }
-    if (!options.tape.enabled && package == "bareos-storage-tape") {
-      std::cerr << "--without-tape-support conflicts with extra package "
-                   "bareos-storage-tape.\n";
       return 1;
     }
   }

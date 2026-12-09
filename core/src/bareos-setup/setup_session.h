@@ -70,7 +70,8 @@ void ResetSetupProgressForTests();
 /** Run a full session with an isolated admin config path for tests. */
 void RunSetupSessionForTests(int fd,
                              SetupContext& context,
-                             std::filesystem::path admin_config_path);
+                             std::filesystem::path admin_config_path,
+                             bool peer_is_loopback = true);
 
 /** Read a terminal line through the production cancellation/echo handling. */
 std::string ReadTerminalLineForTests(int tty_fd, bool hide_input);

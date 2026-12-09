@@ -452,8 +452,16 @@ TEST(BareosSetupUnattended, CanDisableTapeWithoutChangingOtherPackages)
   }
   EXPECT_NE(output.find("bareos-storage-dedupable"), std::string::npos);
   EXPECT_NE(output.find("postgresql"), std::string::npos);
-  options.extra_packages = {"bareos-storage-tape"};
-  EXPECT_EQ(RunUnattendedSetup(context, options), 1);
+  for (const auto& package :
+       {"bareos-storage-tape", "bareos-storage-tape.x86_64",
+        "bareos-storage-tape-25.0.0-1.x86_64.rpm"}) {
+    options.extra_packages = {package};
+    testing::internal::CaptureStdout();
+    const int result = RunUnattendedSetup(context, options);
+    const auto explicit_output = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(result, 0);
+    EXPECT_NE(explicit_output.find(package), std::string::npos);
+  }
   options.extra_packages.clear();
   options.tape.allow_repositories = true;
   EXPECT_EQ(RunUnattendedSetup(context, options), 1);
@@ -596,7 +604,7 @@ TEST(BareosSetupTape, RetainsSuseFallbackOnlyWithoutRepositoryConsent)
   EXPECT_EQ(PrepareTapeSupport(context, os, options, output), 0);
 }
 
-TEST(BareosSetupTape, RejectsExtraTapePackageAfterSuseFallback)
+TEST(BareosSetupTape, DisablesTapeAfterSuseFallback)
 {
   FakeToolPath tools({"zypper", "SUSEConnect"});
   SetupContext context;
@@ -612,11 +620,6 @@ TEST(BareosSetupTape, RejectsExtraTapePackageAfterSuseFallback)
                                [](std::string_view, std::string_view) {}),
             0);
   EXPECT_FALSE(options.enabled);
-  EXPECT_TRUE(HasTapePackageConflict(options.enabled, {"bareos-storage-tape"}));
-  EXPECT_TRUE(
-      HasTapePackageConflict(options.enabled, {"bareos-storage-tape.x86_64"}));
-  EXPECT_FALSE(HasTapePackageConflict(options.enabled, {"bareos-storage"}));
-  EXPECT_FALSE(HasTapePackageConflict(true, {"bareos-storage-tape.x86_64"}));
 }
 
 TEST(BareosSetupTape, PreviewsRepositoryChangesWithoutExecution)
@@ -730,13 +733,19 @@ TEST(BareosSetupUnattended, RunsRepositoryPackagesCatalogAndDaemonSteps)
 
 TEST(BareosSetupUnattended, ValidatesCatalogBeforeWritingMarker)
 {
-  const bool has_scripts = !BuildCatalogInitScripts(DetectOs().pkg_mgr).empty();
+  const auto manager = DetectOs().pkg_mgr;
+  if (manager == PackageManager::Unknown) {
+    GTEST_SKIP() << "No unambiguous supported package manager";
+  }
+  const bool has_scripts = !BuildCatalogInitScripts(manager).empty();
   for (const bool initialize_success : {false, true}) {
     if (initialize_success && !has_scripts) continue;
     SCOPED_TRACE(initialize_success);
-    FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
-                        "systemctl", "su", "postgresql-setup", "bareos-dir",
-                        "install"});
+    const std::string manager_tool = manager == PackageManager::Apt
+                                         ? "apt-get"
+                                         : PackageManagerName(manager);
+    FakeToolPath tools({"curl", "bash", manager_tool, "systemctl", "su",
+                        "postgresql-setup", "bareos-dir", "install"});
     tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
     const auto initialized = tools.directory() / "initialized";
     const auto checks = tools.directory() / "checks";
@@ -1675,14 +1684,15 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
   const auto config_path = fake_tools.directory() / "admin.conf";
   SetupContext context;
 
-  const auto run_admin_session = [&](std::string& password) {
+  const auto run_admin_session = [&](std::string& password, bool restore,
+                                     bool loopback, bool expect_changed) {
     int sockets[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
       ADD_FAILURE() << "socketpair failed";
       return;
     }
     std::thread session([&] {
-      RunSetupSessionForTests(sockets[0], context, config_path);
+      RunSetupSessionForTests(sockets[0], context, config_path, loopback);
       close(sockets[0]);
     });
     bool received_credentials = false;
@@ -1690,11 +1700,13 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
     try {
       WsCodec client = WsCodec::FromUpgradedConnection(sockets[1], {},
                                                        std::chrono::seconds(2));
-      client.SendText(R"({"action":"run","step":"admin"})");
+      client.SendText(restore ? R"({"action":"restore_admin_credentials"})"
+                              : R"({"action":"run","step":"admin"})");
       while (!finished) {
         const auto message = client.RecvMessage();
         if (message.find("\"type\":\"admin_credentials\"")
             != std::string::npos) {
+          EXPECT_FALSE(expect_changed);
           json_error_t error{};
           std::unique_ptr<json_t, decltype(&json_decref)> credentials(
               json_loads(message.c_str(), 0, &error), &json_decref);
@@ -1703,15 +1715,27 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
           } else {
             const auto* value = json_string_value(
                 json_object_get(credentials.get(), "password"));
-            if (value) {
+            if (value && loopback) {
               password = value;
               received_credentials = true;
+            } else if (!loopback && !value
+                       && json_is_true(
+                           json_object_get(credentials.get(),
+                                           "password_printed_to_terminal"))) {
+              received_credentials = true;
             } else {
-              ADD_FAILURE() << "Admin credentials response omitted password";
+              ADD_FAILURE() << "Unexpected admin credentials response";
             }
           }
+          if (restore) finished = true;
         }
-        finished = message.find("\"type\":\"done\"") != std::string::npos;
+        if (message.find("\"type\":\"error\"") != std::string::npos) {
+          EXPECT_TRUE(expect_changed);
+          EXPECT_NE(message.find("configuration changed"), std::string::npos);
+          finished = true;
+          received_credentials = expect_changed;
+        }
+        finished |= message.find("\"type\":\"done\"") != std::string::npos;
       }
       client.SendClose();
     } catch (...) {
@@ -1726,12 +1750,26 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
   };
 
   std::string first_password;
-  run_admin_session(first_password);
+  run_admin_session(first_password, false, true, false);
   ASSERT_FALSE(first_password.empty());
 
   std::string resumed_password;
-  run_admin_session(resumed_password);
+  run_admin_session(resumed_password, false, true, false);
   EXPECT_EQ(resumed_password, first_password);
+  const auto commands = fake_tools.LoggedCommands();
+  std::string restored_password;
+  run_admin_session(restored_password, true, true, false);
+  EXPECT_EQ(restored_password, first_password);
+  EXPECT_EQ(fake_tools.LoggedCommands(), commands);
+  std::string remote_password;
+  run_admin_session(remote_password, true, false, false);
+  EXPECT_TRUE(remote_password.empty());
+  EXPECT_EQ(fake_tools.LoggedCommands(), commands);
+  std::ofstream(config_path, std::ios::trunc) << "changed";
+  std::string rejected_password;
+  run_admin_session(rejected_password, true, true, true);
+  EXPECT_TRUE(rejected_password.empty());
+  EXPECT_EQ(fake_tools.LoggedCommands(), commands);
   ResetSetupProgressForTests();
 }
 
@@ -2366,7 +2404,11 @@ TEST(BareosSetupSessionOrchestration,
 
 TEST(BareosSetupSessionOrchestration, ValidatesCatalogBeforeWritingMarker)
 {
-  const bool has_scripts = !BuildCatalogInitScripts(DetectOs().pkg_mgr).empty();
+  const auto manager = DetectOs().pkg_mgr;
+  if (manager == PackageManager::Unknown) {
+    GTEST_SKIP() << "No unambiguous supported package manager";
+  }
+  const bool has_scripts = !BuildCatalogInitScripts(manager).empty();
   for (const bool initialize_success : {false, true}) {
     if (initialize_success && !has_scripts) continue;
     SCOPED_TRACE(initialize_success);
@@ -2374,12 +2416,18 @@ TEST(BareosSetupSessionOrchestration, ValidatesCatalogBeforeWritingMarker)
                         "install", "bareos-dir"});
     const auto initialized = tools.directory() / "initialized";
     const auto checks = tools.directory() / "checks";
+    const auto sequence = tools.directory() / "sequence";
     tools.SetToolScript(
         "bareos-dir",
-        "echo check >> '" + checks.string() + "'\n"
+        "echo check >> '" + checks.string() + "'\n" + "echo probe >> '"
+            + sequence.string() + "'\n"
             + (initialize_success ? "test -e '" + initialized.string() + "'\n"
                                   : "exit 1\n"));
-    tools.SetToolScript("su", "touch '" + initialized.string() + "'\n");
+    tools.SetToolScript("su", "echo \"su $*\" >> '" + sequence.string()
+                                  + "'\ntouch '" + initialized.string()
+                                  + "'\n");
+    tools.SetToolScript(
+        "systemctl", "echo \"systemctl $*\" >> '" + sequence.string() + "'\n");
     tools.SetToolScript("install", "touch \"$5\"\n");
     const auto marker = tools.directory() / "catalog-marker";
     if (initialize_success) {
@@ -2395,6 +2443,19 @@ TEST(BareosSetupSessionOrchestration, ValidatesCatalogBeforeWritingMarker)
     EXPECT_EQ(std::count(std::istreambuf_iterator<char>(check_log),
                          std::istreambuf_iterator<char>(), '\n'),
               2);
+    if (initialize_success) {
+      std::ifstream sequence_log(sequence);
+      const std::string events((std::istreambuf_iterator<char>(sequence_log)),
+                               std::istreambuf_iterator<char>());
+      const auto grant = events.find("grant_bareos_privileges");
+      const auto probe = events.rfind("probe\n");
+      const auto enable = events.find("systemctl enable --now bareos-");
+      ASSERT_NE(grant, std::string::npos);
+      ASSERT_NE(probe, std::string::npos);
+      ASSERT_NE(enable, std::string::npos);
+      EXPECT_LT(grant, probe);
+      EXPECT_LT(probe, enable);
+    }
   }
 }
 
@@ -2450,14 +2511,30 @@ TEST(BareosSetupSessionOrchestration, ValidatesCatalogBeforeTrustingMarker)
 
 TEST(BareosSetupSessionOrchestration, RefusesUnverifiableDirectorServiceGroup)
 {
-  FakeToolPath tools({"systemctl", "bareos-dir"});
+  FakeToolPath tools({"systemctl", "bareos-dir", "id"});
   const auto marker = tools.directory() / "catalog-marker";
   std::ofstream(marker) << "marker";
   tools.SetToolScript(
       "systemctl", "case \"$*\" in *--property=User*) echo bareos ;; esac\n");
+  tools.SetToolScript("id", "exit 1\n");
   EXPECT_THROW(RunStepDiscardingOutput("catalog", "{}", true, false, marker),
                std::runtime_error);
   EXPECT_TRUE(tools.LoggedCommands().empty());
+}
+
+TEST(BareosSetupSessionOrchestration, UsesDirectorUsersPrimaryGroup)
+{
+  FakeToolPath tools({"systemctl", "bareos-dir", "id"});
+  const auto marker = tools.directory() / "catalog-marker";
+  std::ofstream(marker) << "marker";
+  tools.SetToolScript(
+      "systemctl", "case \"$*\" in *--property=User*) echo bareos ;; esac\n");
+  tools.SetToolScript("id", "printf 'primary-group\\n'\n");
+  EXPECT_EQ(RunStepDiscardingOutput("catalog", "{}", true, false, marker), 0);
+  const auto commands = tools.LoggedCommands();
+  EXPECT_NE(std::find(commands.begin(), commands.end(),
+                      "bareos-dir -t --user bareos --group primary-group"),
+            commands.end());
 }
 
 TEST(BareosSetupSessionOrchestration, RefusesUninspectableCatalogMarker)
