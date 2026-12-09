@@ -41,6 +41,17 @@ OS:
       ARCH:
         - x86_64
         - aarch64
+  BareosSetup:
+    "Static":
+      TYPE: scripted
+      IMAGE: alpine3.20
+      BUILD_SCRIPT: CD/bareos-setup/build-static.sh
+      FINISH_SCRIPT: CD/bareos-setup/finish-static.sh
+      CUSTOM_TEST_IMAGES: [ "Ubuntu-24.04" ]
+      BUILD_FOR_VERSIONS: [ "master" ]
+      ARCH:
+        - x86_64
+        - aarch64
   Ubuntu:
     "26.04":
       TYPE: deb
