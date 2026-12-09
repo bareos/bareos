@@ -412,7 +412,7 @@ TEST(WsCodec, DoesNotWriteAfterFrameWriteFails)
 {
   SocketPair sockets;
   auto codec = WsCodec::FromUpgradedConnection(sockets.local());
-  ASSERT_EQ(shutdown(sockets.peer(), SHUT_RDWR), 0);
+  ASSERT_EQ(shutdown(sockets.local(), SHUT_WR), 0);
 
   EXPECT_THROW(codec.SendText("first"), std::runtime_error);
   EXPECT_TRUE(codec.IsClosed());
