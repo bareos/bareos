@@ -114,11 +114,21 @@ class JobResult:  # pylint: disable=too-many-instance-attributes
 
 
 def parse_statefile(buffer):
+    if len(buffer) < HEADER_LEN:
+        raise StatefileParseException("statefile header is truncated")
+
     (magic, version, last_job_offset, _) = unpack(HEADER_FMT, buffer[:HEADER_LEN])
     if magic != b"Bareos State\n\x00":
         raise StatefileParseException("magic value does not match")
     if version != 4:
         raise StatefileParseException("only version 4 is supported")
+
+    # When the job history is empty, Bareos writes only the header and does
+    # not append a record count. An unset job offset is treated the same way.
+    if last_job_offset == 0 or last_job_offset == len(buffer):
+        return []
+    if last_job_offset + NUM_FMT_LEN > len(buffer):
+        raise StatefileParseException("statefile record count is missing")
 
     (num_recs,) = unpack(
         NUM_FMT, buffer[last_job_offset : last_job_offset + NUM_FMT_LEN]
@@ -145,26 +155,41 @@ if __name__ == "__main__":
         paths = [sys.argv[1]]
     else:
         paths = find_statefiles()
+        if not paths:
+            print(
+                "No state files found in /var/lib/bareos. "
+                "You can pass the path to a statefile as an argument.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
 
+    failed = False
     for path in paths:
         if path is not None:
             print(f"== {path} ==")
-            with open(path, "rb") as fp:
-                print(
-                    "   JobId  Level       Files     Bytes    Status  Finished             Name"
-                )
-                print("=" * 120)
-                for r in parse_statefile(fp.read()):
+            try:
+                with open(path, "rb") as fp:
                     print(
-                        "  ".join(
-                            (
-                                f"{r.id:8d}",
-                                f"{r.level:5s}",
-                                f"{r.files:10d}",
-                                f"{r.bytes/1000000000:8.3f} G",
-                                f"{r.status:6s}",
-                                f"{r.end_time:19s}",
-                                f"{r.name}",
+                        "   JobId  Level       Files     Bytes    Status  Finished             Name"
+                    )
+                    print("=" * 120)
+                    for r in parse_statefile(fp.read()):
+                        print(
+                            "  ".join(
+                                (
+                                    f"{r.id:8d}",
+                                    f"{r.level:5s}",
+                                    f"{r.files:10d}",
+                                    f"{r.bytes/1000000000:8.3f} G",
+                                    f"{r.status:6s}",
+                                    f"{r.end_time:19s}",
+                                    f"{r.name}",
+                                )
                             )
                         )
-                    )
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                print(f"error: {path}: {exc}", file=sys.stderr)
+                failed = True
+
+    if failed:
+        sys.exit(1)
