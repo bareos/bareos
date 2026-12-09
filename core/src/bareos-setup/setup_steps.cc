@@ -491,9 +491,11 @@ bool HasTapePackageConflict(bool tape_enabled,
                             const std::vector<std::string>& extra_packages)
 {
   return !tape_enabled
-         && std::find(extra_packages.begin(), extra_packages.end(),
-                      "bareos-storage-tape")
-                != extra_packages.end();
+         && std::any_of(extra_packages.begin(), extra_packages.end(),
+                        [](const auto& package) {
+                          return package == "bareos-storage-tape"
+                                 || package.starts_with("bareos-storage-tape.");
+                        });
 }
 
 std::string BuildRepoOsPath(const std::string& distro,
@@ -693,7 +695,7 @@ SetupCommand BuildExclusiveConfigWriteCmd(const std::string& path)
            "\"$5\" 0600 \"$temporary\" || exit; "
            "\"$6\" > \"$temporary\" || exit; "
            "\"$5\" 0640 \"$temporary\" || exit; "
-           "\"$7\" \"$temporary\" \"$1\" || { "
+           "\"$7\" -T -- \"$temporary\" \"$1\" || { "
            "echo 'admin configuration already exists or could not be "
            "published' >&2; exit 1; }; "
            "\"$8\" -f -- \"$temporary\" || { "

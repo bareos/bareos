@@ -368,7 +368,7 @@ TEST(BareosSetupHttpServer, ShutdownWakesAndJoinsConnectionWorkers)
   std::promise<void> cancel_watchdog;
   auto cancel_watchdog_future = cancel_watchdog.get_future();
   std::atomic_bool watchdog_fired{false};
-  std::thread watchdog(
+  std::jthread watchdog(
       [idle_client, &watchdog_fired,
        cancel_watchdog_future = std::move(cancel_watchdog_future)]() mutable {
         if (cancel_watchdog_future.wait_for(std::chrono::seconds(2))

@@ -545,6 +545,13 @@ static int RunWizard(SetupContext& context,
       for (const auto& script : BuildCatalogInitScripts(os.pkg_mgr)) {
         if (!Run(BuildRunAsPostgresCmd(script), context)) return 1;
       }
+      if (!context.dry_run()
+          && !Run(BuildDirectorCatalogCheckCmd(os.pkg_mgr), context)) {
+        std::cerr << "The configured catalog could not be validated. Check "
+                     "PostgreSQL and the Director catalog configuration "
+                     "before retrying.\n";
+        return 1;
+      }
     }
     if (!marker_exists
         && !Run(Install({"-D", "-m", "0640", "/dev/null", catalog_marker}),
@@ -555,7 +562,10 @@ static int RunWizard(SetupContext& context,
 
   if (webui && !context.dry_run()) {
     std::vector<std::string> existing_configs;
-    for (const auto& path : SetupOwnedConfigPaths()) {
+    for (const auto& owned_path : SetupOwnedConfigPaths()) {
+      const auto& path = owned_path == SetupAdminConfigPath()
+                             ? admin_config_path
+                             : owned_path;
       if (!Run(BuildFileAbsentCheckCmd(path), context)) {
         existing_configs.push_back(path);
       }

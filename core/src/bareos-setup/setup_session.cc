@@ -97,7 +97,7 @@ std::optional<AdminConfigSnapshot> ReadAdminConfig(
     ~DescriptorGuard() { close(fd); }
   } guard{fd};
 
-  struct stat metadata {};
+  struct stat metadata{};
   if (fstat(fd, &metadata) != 0) {
     throw std::runtime_error("Cannot inspect the admin configuration: "
                              + std::string(strerror(errno)));
@@ -674,6 +674,12 @@ int InitializeCatalog(WsCodec& ws, const SessionContext& context)
       // packages run dbconfig-common during package configuration instead.
       for (const auto& script : BuildCatalogInitScripts(os.pkg_mgr)) {
         if (Run(BuildRunAsPostgresCmd(script), ws, context) != 0) return 1;
+      }
+      if (!context.setup.dry_run()
+          && Run(BuildDirectorCatalogCheckCmd(os.pkg_mgr), ws, context) != 0) {
+        throw std::runtime_error(
+            "The configured catalog could not be validated. Check PostgreSQL "
+            "and the Director catalog configuration before retrying.");
       }
     }
     const int marker_result

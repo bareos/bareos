@@ -613,7 +613,10 @@ TEST(BareosSetupTape, RejectsExtraTapePackageAfterSuseFallback)
             0);
   EXPECT_FALSE(options.enabled);
   EXPECT_TRUE(HasTapePackageConflict(options.enabled, {"bareos-storage-tape"}));
+  EXPECT_TRUE(
+      HasTapePackageConflict(options.enabled, {"bareos-storage-tape.x86_64"}));
   EXPECT_FALSE(HasTapePackageConflict(options.enabled, {"bareos-storage"}));
+  EXPECT_FALSE(HasTapePackageConflict(true, {"bareos-storage-tape.x86_64"}));
 }
 
 TEST(BareosSetupTape, PreviewsRepositoryChangesWithoutExecution)
@@ -696,7 +699,7 @@ TEST(BareosSetupUnattended, StopsIfRepositoryHelperCannotBeRewritten)
 TEST(BareosSetupUnattended, RunsRepositoryPackagesCatalogAndDaemonSteps)
 {
   FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
-                      "systemctl", "su", "postgresql-setup"});
+                      "systemctl", "su", "postgresql-setup", "bareos-dir"});
   tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
   SetupContext context;
   UnattendedSetupOptions options;
@@ -725,13 +728,52 @@ TEST(BareosSetupUnattended, RunsRepositoryPackagesCatalogAndDaemonSteps)
   EXPECT_FALSE(std::filesystem::exists(commands.front().substr(5)));
 }
 
+TEST(BareosSetupUnattended, ValidatesCatalogBeforeWritingMarker)
+{
+  const bool has_scripts = !BuildCatalogInitScripts(DetectOs().pkg_mgr).empty();
+  for (const bool initialize_success : {false, true}) {
+    if (initialize_success && !has_scripts) continue;
+    SCOPED_TRACE(initialize_success);
+    FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
+                        "systemctl", "su", "postgresql-setup", "bareos-dir",
+                        "install"});
+    tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
+    const auto initialized = tools.directory() / "initialized";
+    const auto checks = tools.directory() / "checks";
+    tools.SetToolScript(
+        "bareos-dir",
+        "echo check >> '" + checks.string() + "'\n"
+            + (initialize_success ? "test -e '" + initialized.string() + "'\n"
+                                  : "exit 1\n"));
+    tools.SetToolScript("su", "touch '" + initialized.string() + "'\n");
+    tools.SetToolScript("install", "touch \"$5\"\n");
+    SetupContext context;
+    UnattendedSetupOptions options;
+    options.override_repository_urls = {"https://ci.example/build/EL_9"};
+    options.webui = false;
+    const auto marker = tools.directory() / "catalog-marker";
+    const int result = RunUnattendedSetupForTests(
+        context, options, marker.string(),
+        (tools.directory() / "admin.conf").string());
+    EXPECT_EQ(result, initialize_success ? 0 : 1);
+    EXPECT_EQ(std::filesystem::exists(marker), initialize_success);
+    std::ifstream check_log(checks);
+    EXPECT_EQ(std::count(std::istreambuf_iterator<char>(check_log),
+                         std::istreambuf_iterator<char>(), '\n'),
+              2);
+  }
+}
+
 TEST(BareosSetupUnattended, ConfiguresWebUiWithoutPrintingAdminPassword)
 {
   FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
                       "systemctl", "su", "postgresql-setup", "install", "chown",
                       "a2enmod", "a2ensite", "a2enflag", "openssl", "chmod",
-                      "setfacl"});
+                      "setfacl", "bareos-dir", "sh"});
   tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
+  tools.SetToolScript("sh", "echo \"$*\" >> '"
+                                + (tools.directory() / "shell.log").string()
+                                + "'\nexec /bin/sh \"$@\"\n");
   SetupContext context;
   const auto config_path = tools.directory() / "admin.conf";
   UnattendedSetupOptions options;
@@ -757,12 +799,19 @@ TEST(BareosSetupUnattended, ConfiguresWebUiWithoutPrintingAdminPassword)
                             std::istreambuf_iterator<char>());
   EXPECT_NE(content.find("Profile = \"webui-admin\""), std::string::npos)
       << output << error_output;
+  std::ifstream shell_log(tools.directory() / "shell.log");
+  const std::string shell_commands((std::istreambuf_iterator<char>(shell_log)),
+                                   std::istreambuf_iterator<char>());
+  EXPECT_NE(shell_commands.find("test ! -e \"$1\" bareos-setup "
+                                + config_path.string()),
+            std::string::npos);
+  EXPECT_EQ(shell_commands.find(SetupAdminConfigPath()), std::string::npos);
 }
 
 TEST(BareosSetupUnattended, PropagatesServiceVerificationFailure)
 {
   FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
-                      "systemctl", "su", "postgresql-setup"});
+                      "systemctl", "su", "postgresql-setup", "bareos-dir"});
   tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
   tools.SetToolScript("systemctl",
                       "if [ \"$1\" = is-active ]; then exit 9; fi\nexit 0\n");
@@ -786,10 +835,11 @@ TEST(BareosSetupUnattended, ReportsAdminConfigurationWriteFailure)
   FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
                       "systemctl", "su", "postgresql-setup", "sh", "install",
                       "chown", "a2enmod", "a2ensite", "a2enflag", "openssl",
-                      "chmod", "cat"});
+                      "chmod", "cat", "bareos-dir"});
   tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
   tools.SetToolScript("sh",
                       "if [ \"$2\" = 'test ! -e \"$1\"' ]; then exit 0; fi\n"
+                      "case \"$2\" in *'service=$1'*) exit 0 ;; esac\n"
                       "while IFS= read -r line; do :; done\nexit 19\n");
   SetupContext context;
   UnattendedSetupOptions options;
@@ -812,7 +862,7 @@ TEST(BareosSetupUnattended, ExplainsRecoveryAfterWebUiSetupFailure)
   FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
                       "systemctl", "su", "postgresql-setup", "install", "chown",
                       "a2enmod", "a2ensite", "a2enflag", "openssl", "chmod",
-                      "setfacl"});
+                      "setfacl", "bareos-dir"});
   tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
   tools.SetToolScript("systemctl",
                       "if [ \"$1\" = is-active ]; then exit 9; fi\nexit 0\n");
@@ -1703,26 +1753,41 @@ TEST(BareosSetupSession, CancelsHiddenTerminalPromptAndRestoresEcho)
   auto prompt = std::async(std::launch::async, [slave] {
     return ReadTerminalLineForTests(slave, true);
   });
-  std::this_thread::sleep_for(std::chrono::milliseconds(50));
   termios hidden{};
-  ASSERT_EQ(tcgetattr(slave, &hidden), 0);
-  EXPECT_EQ(hidden.c_lflag & ECHO, 0);
+  const auto deadline
+      = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  bool echo_disabled = false;
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (tcgetattr(slave, &hidden) != 0) break;
+    if ((hidden.c_lflag & ECHO) == 0) {
+      echo_disabled = true;
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_TRUE(echo_disabled);
 
   RequestHttpServerShutdown();
-  ASSERT_EQ(prompt.wait_for(std::chrono::seconds(1)),
-            std::future_status::ready);
+  const bool cancelled
+      = prompt.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+  if (!cancelled) close(master);
+  EXPECT_TRUE(cancelled);
   try {
     (void)prompt.get();
     FAIL() << "Expected terminal prompt cancellation";
   } catch (const std::runtime_error& error) {
-    EXPECT_NE(std::string(error.what()).find("cancelled"), std::string::npos);
+    if (cancelled) {
+      EXPECT_NE(std::string(error.what()).find("cancelled"), std::string::npos);
+    }
   }
-  termios restored{};
-  EXPECT_EQ(tcgetattr(slave, &restored), 0);
-  EXPECT_NE(restored.c_lflag & ECHO, 0);
+  if (cancelled) {
+    termios restored{};
+    EXPECT_EQ(tcgetattr(slave, &restored), 0);
+    EXPECT_NE(restored.c_lflag & ECHO, 0);
+  }
   ResetHttpServerShutdownForTests();
   close(slave);
-  close(master);
+  if (cancelled) close(master);
 }
 
 TEST(BareosSetupCommandRunner, ReportsNoMissingToolsWhenAllPresent)
@@ -2128,6 +2193,14 @@ TEST(BareosSetupStepsShared, CreatesAdminConfigWithoutClobbering)
                                  "", output),
             0);
   EXPECT_FALSE(std::filesystem::exists(directory / "missing"));
+  const auto existing_directory = directory / "existing-directory";
+  std::filesystem::create_directory(existing_directory);
+  EXPECT_NE(context.RunWithInput(
+                BuildExclusiveConfigWriteCmd(existing_directory.string()),
+                "secret\n", output),
+            0);
+  EXPECT_TRUE(std::filesystem::is_empty(existing_directory));
+  std::filesystem::remove(existing_directory);
   std::filesystem::remove(link);
   std::filesystem::remove(target);
   std::filesystem::remove(target.parent_path());
@@ -2268,7 +2341,7 @@ TEST(BareosSetupSessionOrchestration,
     GTEST_SKIP() << "bareos-setup orchestration is Linux-only";
   }
   FakeToolPath fake_tools(
-      {"bash", "postgresql-setup", "systemctl", "su", "install"});
+      {"bash", "postgresql-setup", "systemctl", "su", "install", "bareos-dir"});
   const auto marker = fake_tools.directory() / "catalog-marker";
   ASSERT_EQ(RunStepDiscardingOutput("catalog", "{}", true, false, marker), 0);
   const auto commands = fake_tools.LoggedCommands();
@@ -2283,22 +2356,45 @@ TEST(BareosSetupSessionOrchestration,
                               });
       });
   ASSERT_NE(enable_it, commands.end());
-  // The daemons must be enabled only after the catalog scripts have run,
-  // not before.
-  if (BuildCatalogInitScripts(os.pkg_mgr).empty()) {
-    const auto marker_it
-        = std::find_if(commands.begin(), commands.end(), [&](const auto& line) {
-            return line.find(marker.string()) != std::string::npos;
-          });
-    ASSERT_NE(marker_it, commands.end());
-    EXPECT_LT(marker_it - commands.begin(), enable_it - commands.begin());
-  } else {
-    const auto grant_it
-        = std::find_if(commands.begin(), commands.end(), [](const auto& line) {
-            return line.find("grant_bareos_privileges") != std::string::npos;
-          });
-    ASSERT_NE(grant_it, commands.end());
-    EXPECT_LT(grant_it - commands.begin(), enable_it - commands.begin());
+  const auto marker_it
+      = std::find_if(commands.begin(), commands.end(), [&](const auto& line) {
+          return line.find(marker.string()) != std::string::npos;
+        });
+  ASSERT_NE(marker_it, commands.end());
+  EXPECT_LT(marker_it - commands.begin(), enable_it - commands.begin());
+}
+
+TEST(BareosSetupSessionOrchestration, ValidatesCatalogBeforeWritingMarker)
+{
+  const bool has_scripts = !BuildCatalogInitScripts(DetectOs().pkg_mgr).empty();
+  for (const bool initialize_success : {false, true}) {
+    if (initialize_success && !has_scripts) continue;
+    SCOPED_TRACE(initialize_success);
+    FakeToolPath tools({"bash", "postgresql-setup", "systemctl", "su",
+                        "install", "bareos-dir"});
+    const auto initialized = tools.directory() / "initialized";
+    const auto checks = tools.directory() / "checks";
+    tools.SetToolScript(
+        "bareos-dir",
+        "echo check >> '" + checks.string() + "'\n"
+            + (initialize_success ? "test -e '" + initialized.string() + "'\n"
+                                  : "exit 1\n"));
+    tools.SetToolScript("su", "touch '" + initialized.string() + "'\n");
+    tools.SetToolScript("install", "touch \"$5\"\n");
+    const auto marker = tools.directory() / "catalog-marker";
+    if (initialize_success) {
+      EXPECT_EQ(RunStepDiscardingOutput("catalog", "{}", true, false, marker),
+                0);
+    } else {
+      EXPECT_THROW(
+          RunStepDiscardingOutput("catalog", "{}", true, false, marker),
+          std::runtime_error);
+    }
+    EXPECT_EQ(std::filesystem::exists(marker), initialize_success);
+    std::ifstream check_log(checks);
+    EXPECT_EQ(std::count(std::istreambuf_iterator<char>(check_log),
+                         std::istreambuf_iterator<char>(), '\n'),
+              2);
   }
 }
 
@@ -2692,7 +2788,10 @@ TEST(BareosSetupSessionOrchestration, SubscriptionUsesAuthenticatedDownloads)
     EXPECT_NE(commands[1].find("/25/"), std::string::npos);
     EXPECT_NE(commands[0].find("--config -"), std::string::npos);
     EXPECT_NE(commands[1].find("--config -"), std::string::npos);
-    EXPECT_TRUE(std::filesystem::exists(stdin_marker));
+    std::ifstream received(stdin_marker);
+    const std::string records((std::istreambuf_iterator<char>(received)),
+                              std::istreambuf_iterator<char>());
+    EXPECT_EQ(records, "received\nreceived\n");
     for (const auto& command : commands) {
       EXPECT_EQ(command.find("--head"), std::string::npos);
       EXPECT_EQ(command.find("password"), std::string::npos);
