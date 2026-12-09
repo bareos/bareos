@@ -47,7 +47,6 @@ OS:
       IMAGE: alpine3.20
       BUILD_SCRIPT: CD/bareos-setup/build-static.sh
       FINISH_SCRIPT: CD/bareos-setup/finish-static.sh
-      CUSTOM_TEST_IMAGES: [ "Ubuntu-24.04" ]
       ARCH:
         - x86_64
         - aarch64
