@@ -1105,6 +1105,7 @@ TEST(BareosSetupCommandRunner, ReapsChildAfterOutputCallbackThrows)
           "done\n";
     }
     script += "printf finished > '" + finished_file.string() + "'\n";
+    if (partial_line) { script += "exit 23\n"; }
     tools.SetToolScript("sh", script);
     SetupContext context;
     const int first_free_fd = dup(STDERR_FILENO);
@@ -1144,7 +1145,6 @@ TEST(BareosSetupCommandRunner, ReapsChildAfterOutputCallbackThrows)
 }
 
 TEST(BareosSetupCommandRunner, DeliversBoundedStandardInput)
-    if (partial_line) { script += "exit 23\n"; }
 {
   std::string output;
   SetupContext context;
