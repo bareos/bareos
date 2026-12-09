@@ -51,16 +51,19 @@ struct SetupProgress {
   bool finished = false;
   std::string admin_password;
   bool admin_config_created = false;
+  dev_t admin_config_device = 0;
+  ino_t admin_config_inode = 0;
   std::optional<TapeSupportOptions> tape;
 };
+
+const std::string kAdminConfigPath = SetupAdminConfigPath();
 
 struct SessionContext {
   SetupContext& setup;
   bool peer_is_loopback = true;
   std::filesystem::path catalog_marker = "/var/lib/bareos/.catalog-initialized";
+  std::filesystem::path admin_config_path = kAdminConfigPath;
 };
-
-const std::string kAdminConfigPath = SetupAdminConfigPath();
 
 std::mutex& TerminalCredentialPromptMutex()
 {
@@ -72,6 +75,98 @@ SetupProgress& Progress()
 {
   static SetupProgress progress;
   return progress;
+}
+
+struct AdminConfigSnapshot {
+  std::string contents;
+  dev_t device;
+  ino_t inode;
+};
+
+std::optional<AdminConfigSnapshot> ReadAdminConfig(
+    const std::filesystem::path& path)
+{
+  const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) {
+    if (errno == ENOENT) return std::nullopt;
+    throw std::runtime_error("Cannot verify the admin configuration: "
+                             + std::string(strerror(errno)));
+  }
+  struct DescriptorGuard {
+    int fd;
+    ~DescriptorGuard() { close(fd); }
+  } guard{fd};
+
+  struct stat metadata {};
+  if (fstat(fd, &metadata) != 0) {
+    throw std::runtime_error("Cannot inspect the admin configuration: "
+                             + std::string(strerror(errno)));
+  }
+  if (!S_ISREG(metadata.st_mode)) {
+    throw std::runtime_error(
+        "The admin configuration is no longer a regular "
+        "file.");
+  }
+
+  std::string contents;
+  std::array<char, 4096> buffer{};
+  while (true) {
+    const ssize_t count = read(fd, buffer.data(), buffer.size());
+    if (count < 0) {
+      if (errno == EINTR) continue;
+      throw std::runtime_error("Cannot read the admin configuration: "
+                               + std::string(strerror(errno)));
+    }
+    if (count == 0) break;
+    if (contents.size() + static_cast<size_t>(count) > 65536) {
+      throw std::runtime_error(
+          "The admin configuration is unexpectedly large.");
+    }
+    contents.append(buffer.data(), static_cast<size_t>(count));
+  }
+  return AdminConfigSnapshot{std::move(contents), metadata.st_dev,
+                             metadata.st_ino};
+}
+
+std::string AdminConfigContents(std::string_view password)
+{
+  return "Console {\n"
+         "  Name = admin\n"
+         "  Password = \"" + std::string(password)
+         + "\"\n"
+           "  Profile = \"webui-admin\"\n"
+           "  TLS Enable = No\n"
+           "}\n";
+}
+
+void RememberAdminConfig(std::string password,
+                         const AdminConfigSnapshot& snapshot)
+{
+  std::lock_guard lock(Progress().mutex);
+  Progress().admin_config_created = true;
+  Progress().admin_password = std::move(password);
+  Progress().admin_config_device = snapshot.device;
+  Progress().admin_config_inode = snapshot.inode;
+}
+
+void VerifyWizardAdminConfig(const std::filesystem::path& path,
+                             std::string_view password)
+{
+  const auto snapshot = ReadAdminConfig(path);
+  if (!snapshot) {
+    throw std::runtime_error(
+        "The wizard-created admin configuration is missing; refusing to "
+        "resume.");
+  }
+  std::lock_guard lock(Progress().mutex);
+  if (!Progress().admin_config_created || Progress().admin_password.empty()
+      || snapshot->device != Progress().admin_config_device
+      || snapshot->inode != Progress().admin_config_inode
+      || snapshot->contents != AdminConfigContents(password)) {
+    throw std::runtime_error(
+        "The wizard-created admin configuration changed; refusing to chown, "
+        "restart, or return its saved password.");
+  }
 }
 
 std::mutex& SetupOperationMutex()
@@ -565,10 +660,21 @@ int InitializeCatalog(WsCodec& ws, const SessionContext& context)
     if (Run(Systemctl({"enable", "--now", "postgresql"}), ws, context) != 0) {
       return 1;
     }
-    // Non-Debian packages need the manual catalog scripts. Debian/Ubuntu
-    // packages run dbconfig-common during package configuration instead.
-    for (const auto& script : BuildCatalogInitScripts(os.pkg_mgr)) {
-      if (Run(BuildRunAsPostgresCmd(script), ws, context) != 0) return 1;
+    bool catalog_ready = false;
+    if (!context.setup.dry_run()) {
+      catalog_ready
+          = context.setup.Run(BuildDirectorCatalogCheckCmd(os.pkg_mgr),
+                              [](std::string_view, std::string_view) {})
+            == 0;
+    }
+    if (catalog_ready) {
+      Output(ws, "Reusing the existing configured Bareos catalog.");
+    } else {
+      // Non-Debian packages need the manual catalog scripts. Debian/Ubuntu
+      // packages run dbconfig-common during package configuration instead.
+      for (const auto& script : BuildCatalogInitScripts(os.pkg_mgr)) {
+        if (Run(BuildRunAsPostgresCmd(script), ws, context) != 0) return 1;
+      }
     }
     const int marker_result
         = Run(Install({"-D", "-m", "0640", "/dev/null", marker.string()}), ws,
@@ -633,38 +739,25 @@ int CreateAdmin(WsCodec& ws, const SessionContext& context)
     throw std::runtime_error(
         "Cannot resume admin configuration without its generated password.");
   }
-  const std::string path{kAdminConfigPath};
+  const std::string path = context.admin_config_path.string();
   if (!resume) {
-    EnsureNoExistingSetupConfigs(ws, context, {kAdminConfigPath});
+    EnsureNoExistingSetupConfigs(ws, context, {path});
     password = GenerateSetupSecret();
-    const std::string resource =
-        "Console {\n"
-        "  Name = admin\n"
-        "  Password = \"" + password
-        + "\"\n"
-          "  Profile = \"webui-admin\"\n"
-        "  TLS Enable = No\n"
-          "}\n";
+    const std::string resource = AdminConfigContents(password);
     const auto write_command = BuildExclusiveConfigWriteCmd(path);
-    const int write_result = context.setup.RunWithInput(
-        write_command, resource,
-        [&ws, &password](std::string_view line, std::string_view) {
-          Output(ws, line, {password});
-        },
-        [&ws, &password](const SetupCommand& logged_command, bool, bool) {
-          Output(ws, "$ " + JoinCommandForDisplay(logged_command), {password});
-        },
-        [&ws](bool) {
-          Output(ws,
-                 "[preview] dry run: command not executed; stdin redacted.");
-        });
+    const int write_result
+        = RunWithInput(write_command, resource, ws, context, {password});
+    const auto snapshot = ReadAdminConfig(path);
+    if (snapshot && snapshot->contents == resource) {
+      RememberAdminConfig(password, *snapshot);
+    }
     if (write_result != 0) return write_result;
-    {
-      std::lock_guard lock(Progress().mutex);
-      Progress().admin_config_created = true;
-      Progress().admin_password = password;
+    if (!snapshot || snapshot->contents != resource) {
+      throw std::runtime_error(
+          "The admin configuration was not written as expected.");
     }
   } else {
+    VerifyWizardAdminConfig(path, password);
     Output(ws, "Resuming wizard-created admin configuration.");
   }
   if (Run(Chown({"root:bareos", path}), ws, context, {password}) != 0) {
@@ -845,7 +938,14 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
       if (remove_admin) {
         int result;
         try {
-          result = Run(Rm({"-f", std::string{kAdminConfigPath}}), ws, context);
+          std::string password;
+          {
+            std::lock_guard lock(Progress().mutex);
+            password = Progress().admin_password;
+          }
+          VerifyWizardAdminConfig(context.admin_config_path, password);
+          result = Run(Rm({"-f", context.admin_config_path.string()}), ws,
+                       context);
         } catch (const std::exception& error) {
           Error(ws, "rollback",
                 "Could not remove the wizard-created admin configuration: "
@@ -867,6 +967,8 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
       Progress().finished = false;
       Progress().admin_password.clear();
       Progress().admin_config_created = false;
+      Progress().admin_config_device = 0;
+      Progress().admin_config_inode = 0;
       Progress().tape.reset();
     }
     Send(ws, json_pack("{s:s}", "type", "rollback_complete"));
@@ -888,7 +990,8 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
   if (HttpServerShutdownRequested()) return;
   {
     std::lock_guard lock(Progress().mutex);
-    if (!context.setup.dry_run() && Progress().completed.contains(step)) {
+    if (!context.setup.dry_run() && Progress().completed.contains(step)
+        && step != "admin") {
       if (step == "packages") {
         try {
           const auto options = TapeOptions(message);
@@ -913,6 +1016,7 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
   try {
     result = RunStep(ws, step, message, context);
   } catch (const std::exception& error) {
+    if (ws.WriteFailed()) return;
     Error(ws, step, error.what());
     return;
   }
@@ -938,12 +1042,15 @@ int RunSetupStepForTests(int fd,
                          const std::string& json_message,
                          bool peer_is_loopback,
                          bool dry_run,
-                         std::filesystem::path catalog_marker)
+                         std::filesystem::path catalog_marker,
+                         std::filesystem::path admin_config_path)
 {
   WsCodec ws = WsCodec::FromUpgradedConnection(fd);
   SetupContext setup_context(dry_run);
-  const SessionContext context{setup_context, peer_is_loopback,
-                               std::move(catalog_marker)};
+  const SessionContext context{
+      setup_context, peer_is_loopback, std::move(catalog_marker),
+      admin_config_path.empty() ? std::filesystem::path{kAdminConfigPath}
+                                : std::move(admin_config_path)};
   json_error_t error{};
   std::unique_ptr<json_t, decltype(&json_decref)> message(
       json_loads(json_message.c_str(), 0, &error), &json_decref);
@@ -951,11 +1058,25 @@ int RunSetupStepForTests(int fd,
   return RunStep(ws, step, message.get(), context);
 }
 
-void RunSetupSession(int fd,
-                     SetupContext& setup_context,
-                     bool peer_is_loopback,
-                     std::string request_headers,
-                     std::string pending_input)
+void ResetSetupProgressForTests()
+{
+  std::lock_guard lock(Progress().mutex);
+  Progress().completed.clear();
+  Progress().finished = false;
+  Progress().admin_password.clear();
+  Progress().admin_config_created = false;
+  Progress().admin_config_device = 0;
+  Progress().admin_config_inode = 0;
+  Progress().tape.reset();
+}
+
+static void RunSetupSessionWithAdminConfigPath(
+    int fd,
+    SetupContext& setup_context,
+    bool peer_is_loopback,
+    std::string request_headers,
+    std::string pending_input,
+    std::filesystem::path admin_config_path)
 {
   WsCodec ws = [&] {
     if (request_headers.empty()) {
@@ -968,9 +1089,11 @@ void RunSetupSession(int fd,
                            kSetupMaxWebSocketSize);
   }();
   ws.SetWriteTimeout(std::chrono::seconds(30));
-  const SessionContext context{setup_context, peer_is_loopback};
+  const SessionContext context{setup_context, peer_is_loopback,
+                               "/var/lib/bareos/.catalog-initialized",
+                               std::move(admin_config_path)};
   try {
-    while (!ws.IsClosed()) {
+    while (!ws.IsClosed() && !HttpServerShutdownRequested()) {
       const auto text = ws.RecvMessage();
       if (text.empty()) break;
       json_error_t error{};
@@ -984,6 +1107,27 @@ void RunSetupSession(int fd,
       json_decref(message);
     }
   } catch (const std::exception& error) {
-    std::cerr << "Setup session stopped: " << error.what() << "\n";
+    if (!HttpServerShutdownRequested()) {
+      std::cerr << "Setup session stopped: " << error.what() << "\n";
+    }
   }
+}
+
+void RunSetupSession(int fd,
+                     SetupContext& setup_context,
+                     bool peer_is_loopback,
+                     std::string request_headers,
+                     std::string pending_input)
+{
+  RunSetupSessionWithAdminConfigPath(
+      fd, setup_context, peer_is_loopback, std::move(request_headers),
+      std::move(pending_input), kAdminConfigPath);
+}
+
+void RunSetupSessionForTests(int fd,
+                             SetupContext& setup_context,
+                             std::filesystem::path admin_config_path)
+{
+  RunSetupSessionWithAdminConfigPath(fd, setup_context, true, {}, {},
+                                     std::move(admin_config_path));
 }

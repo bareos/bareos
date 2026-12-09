@@ -49,4 +49,10 @@ int RunTuiWizard(SetupContext& context);
 int RunUnattendedSetup(SetupContext& context,
                        const UnattendedSetupOptions& options);
 
+/** Run unattended setup with isolated state paths for unit tests. */
+int RunUnattendedSetupForTests(SetupContext& context,
+                               const UnattendedSetupOptions& options,
+                               std::string catalog_marker,
+                               std::string admin_config_path);
+
 #endif  // BAREOS_BAREOS_SETUP_TUI_WIZARD_H_

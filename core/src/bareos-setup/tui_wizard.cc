@@ -121,6 +121,7 @@ bool RunWithInput(const SetupCommand& command,
 }
 
 struct AdminConfigRecoveryNotice {
+  std::string config_path;
   bool write_attempted = false;
   bool setup_complete = false;
 
@@ -130,7 +131,7 @@ struct AdminConfigRecoveryNotice {
     std::cerr
         << "Setup did not complete. An admin configuration may have been "
            "created at "
-        << SetupAdminConfigPath()
+        << config_path
         << ".\nIf it exists, inspect and securely back it up before moving it "
            "out of the Bareos configuration directory to retry; setup will "
            "not overwrite it.\nInstalled packages and other changes were not "
@@ -285,7 +286,9 @@ std::string_view BorisArtwork(std::string_view lc_all,
 }
 
 static int RunWizard(SetupContext& context,
-                     const UnattendedSetupOptions* unattended)
+                     const UnattendedSetupOptions* unattended,
+                     const std::string& catalog_marker,
+                     const std::string& admin_config_path)
 {
   const char* lc_all = std::getenv("LC_ALL");
   const char* lc_ctype = std::getenv("LC_CTYPE");
@@ -512,15 +515,41 @@ static int RunWizard(SetupContext& context,
     }
   }
   std::string admin_password;
-  AdminConfigRecoveryNotice admin_recovery;
+  AdminConfigRecoveryNotice admin_recovery{admin_config_path};
   if (!context.dry_run() || unattended) {
+    const bool marker_exists
+        = !context.dry_run()
+          && !Run(BuildFileAbsentCheckCmd(catalog_marker), context);
     const auto init_cmd = BuildPostgresInitCmd(context);
     if (init_cmd && !Run(*init_cmd, context)) return 1;
     if (!Run(Systemctl({"enable", "--now", "postgresql"}), context)) return 1;
-    // Non-Debian packages need the manual catalog scripts. Debian/Ubuntu
-    // packages run dbconfig-common during package configuration instead.
-    for (const auto& script : BuildCatalogInitScripts(os.pkg_mgr)) {
-      if (!Run(BuildRunAsPostgresCmd(script), context)) return 1;
+    bool catalog_ready = false;
+    if (marker_exists) {
+      catalog_ready = Run(BuildDirectorCatalogCheckCmd(os.pkg_mgr), context);
+      if (!catalog_ready) {
+        std::cerr << "The catalog marker exists but the configured catalog "
+                     "could not be validated. Check PostgreSQL and the "
+                     "Director catalog configuration before retrying.\n";
+        return 1;
+      }
+    } else if (!context.dry_run()) {
+      catalog_ready = context.Run(BuildDirectorCatalogCheckCmd(os.pkg_mgr),
+                                  [](std::string_view, std::string_view) {})
+                      == 0;
+    }
+    if (catalog_ready) {
+      std::cout << "Reusing the existing configured Bareos catalog.\n";
+    } else {
+      // Non-Debian packages need the manual catalog scripts. Debian/Ubuntu
+      // packages run dbconfig-common during package configuration instead.
+      for (const auto& script : BuildCatalogInitScripts(os.pkg_mgr)) {
+        if (!Run(BuildRunAsPostgresCmd(script), context)) return 1;
+      }
+    }
+    if (!marker_exists
+        && !Run(Install({"-D", "-m", "0640", "/dev/null", catalog_marker}),
+                context)) {
+      return 1;
     }
   }
 
@@ -540,25 +569,21 @@ static int RunWizard(SetupContext& context,
         = "Console {\n  Name = admin\n  Password = \"" + admin_password
           + "\"\n  Profile = \"webui-admin\"\n  TLS Enable = No\n}\n";
     admin_recovery.write_attempted = true;
-    if (!RunWithInput(BuildExclusiveConfigWriteCmd(SetupAdminConfigPath()),
-                      resource, context, {admin_password})) {
+    if (!RunWithInput(BuildExclusiveConfigWriteCmd(admin_config_path), resource,
+                      context, {admin_password})) {
       return 1;
     }
-    if (!Run(Chown({"root:bareos",
-                    "/etc/bareos/bareos-dir.d/console/admin.conf"}),
-             context)) {
-      return 1;
-    }
+    if (!Run(Chown({"root:bareos", admin_config_path}), context)) { return 1; }
     if (!Run(Systemctl({"restart", "bareos-dir"}), context)) return 1;
     // No bareos-webui-proxy.ini is written: the proxy's built-in defaults
     // already match this layout and are used when no file exists.
   } else if (webui) {
-    const std::string admin_path
-        = "/etc/bareos/bareos-dir.d/console/admin.conf";
-    if (!Run(BuildExclusiveConfigWriteCmd(admin_path), context)) { return 1; }
+    if (!Run(BuildExclusiveConfigWriteCmd(admin_config_path), context)) {
+      return 1;
+    }
     std::cout << "[preview] dry run: would create initial admin console "
                  "configuration with a generated password.\n";
-    if (!Run(Chown({"root:bareos", admin_path}), context)) return 1;
+    if (!Run(Chown({"root:bareos", admin_config_path}), context)) return 1;
     if (!Run(Systemctl({"restart", "bareos-dir"}), context)) return 1;
   }
   auto enable_services = Systemctl({"enable", "--now"});
@@ -605,7 +630,7 @@ static int RunWizard(SetupContext& context,
     std::cout << "Initial WebUI password: " << admin_password << "\n";
   } else {
     std::cout << "The generated admin password is stored in "
-              << SetupAdminConfigPath()
+              << admin_config_path
               << "; it is not printed in unattended logs.\n";
   }
   return 0;
@@ -614,15 +639,18 @@ static int RunWizard(SetupContext& context,
 int RunTuiWizard(SetupContext& context)
 {
   try {
-    return RunWizard(context, nullptr);
+    return RunWizard(context, nullptr, "/var/lib/bareos/.catalog-initialized",
+                     SetupAdminConfigPath());
   } catch (const std::exception& error) {
     std::cerr << "Setup failed: " << error.what() << "\n";
     return 1;
   }
 }
 
-int RunUnattendedSetup(SetupContext& context,
-                       const UnattendedSetupOptions& options)
+static int RunUnattendedSetupWithPaths(SetupContext& context,
+                                       const UnattendedSetupOptions& options,
+                                       const std::string& catalog_marker,
+                                       const std::string& admin_config_path)
 {
   if (options.override_repository_urls.size() > 1) {
     std::cerr << "Unattended setup accepts at most one --override-repo-url. "
@@ -654,9 +682,26 @@ int RunUnattendedSetup(SetupContext& context,
     return 1;
   }
   try {
-    return RunWizard(context, &options);
+    return RunWizard(context, &options, catalog_marker, admin_config_path);
   } catch (const std::exception& error) {
     std::cerr << "Setup failed: " << error.what() << "\n";
     return 1;
   }
+}
+
+int RunUnattendedSetup(SetupContext& context,
+                       const UnattendedSetupOptions& options)
+{
+  return RunUnattendedSetupWithPaths(context, options,
+                                     "/var/lib/bareos/.catalog-initialized",
+                                     SetupAdminConfigPath());
+}
+
+int RunUnattendedSetupForTests(SetupContext& context,
+                               const UnattendedSetupOptions& options,
+                               std::string catalog_marker,
+                               std::string admin_config_path)
+{
+  return RunUnattendedSetupWithPaths(context, options, catalog_marker,
+                                     admin_config_path);
 }

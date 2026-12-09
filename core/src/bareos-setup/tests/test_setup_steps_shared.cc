@@ -702,7 +702,11 @@ TEST(BareosSetupUnattended, RunsRepositoryPackagesCatalogAndDaemonSteps)
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   options.webui = false;
-  EXPECT_EQ(RunUnattendedSetup(context, options), 0);
+  EXPECT_EQ(
+      RunUnattendedSetupForTests(
+          context, options, (tools.directory() / "catalog-marker").string(),
+          (tools.directory() / "admin.conf").string()),
+      0);
   const auto commands = tools.LoggedCommands();
   ASSERT_FALSE(commands.empty());
   EXPECT_TRUE(commands.front().starts_with("bash "));
@@ -733,10 +737,12 @@ TEST(BareosSetupUnattended, ConfiguresWebUiWithoutPrintingAdminPassword)
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   testing::internal::CaptureStdout();
   testing::internal::CaptureStderr();
-  const int result = RunUnattendedSetup(context, options);
+  const int result = RunUnattendedSetupForTests(
+      context, options, (tools.directory() / "catalog-marker").string(),
+      config_path.string());
   const auto output = testing::internal::GetCapturedStdout();
   const auto error_output = testing::internal::GetCapturedStderr();
-  EXPECT_EQ(result, 0);
+  EXPECT_EQ(result, 0) << output << error_output;
   EXPECT_EQ(error_output.find("Setup did not complete"), std::string::npos);
   EXPECT_EQ(output.find("Initial WebUI password:"), std::string::npos);
   EXPECT_EQ(output.find("Password ="), std::string::npos);
@@ -764,8 +770,11 @@ TEST(BareosSetupUnattended, PropagatesServiceVerificationFailure)
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   options.webui = false;
+  const auto catalog_marker = (tools.directory() / "catalog-marker").string();
   testing::internal::CaptureStderr();
-  const int result = RunUnattendedSetup(context, options);
+  const int result
+      = RunUnattendedSetupForTests(context, options, catalog_marker,
+                                   (tools.directory() / "admin.conf").string());
   const auto output = testing::internal::GetCapturedStderr();
   EXPECT_EQ(result, 1);
   EXPECT_NE(output.find("Command failed (exit 9): systemctl is-active"),
@@ -785,8 +794,11 @@ TEST(BareosSetupUnattended, ReportsAdminConfigurationWriteFailure)
   SetupContext context;
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
+  const auto config_path = (tools.directory() / "admin.conf").string();
   testing::internal::CaptureStderr();
-  const int result = RunUnattendedSetup(context, options);
+  const int result = RunUnattendedSetupForTests(
+      context, options, (tools.directory() / "catalog-marker").string(),
+      config_path);
   const auto output = testing::internal::GetCapturedStderr();
   EXPECT_EQ(result, 1);
   EXPECT_NE(output.find("Command failed (exit 19): sh"), std::string::npos);
@@ -815,11 +827,13 @@ TEST(BareosSetupUnattended, ExplainsRecoveryAfterWebUiSetupFailure)
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   testing::internal::CaptureStdout();
   testing::internal::CaptureStderr();
-  const int result = RunUnattendedSetup(context, options);
+  const int result = RunUnattendedSetupForTests(
+      context, options, (tools.directory() / "catalog-marker").string(),
+      config_path.string());
   const auto output = testing::internal::GetCapturedStdout();
   const auto errors = testing::internal::GetCapturedStderr();
-  EXPECT_EQ(result, 1);
-  EXPECT_NE(errors.find(SetupAdminConfigPath()), std::string::npos);
+  EXPECT_EQ(result, 1) << output << errors;
+  EXPECT_NE(errors.find(config_path.string()), std::string::npos);
   EXPECT_NE(errors.find("securely back it up"), std::string::npos);
   EXPECT_NE(errors.find("not overwrite it"), std::string::npos);
   EXPECT_NE(errors.find("not rolled back"), std::string::npos);
@@ -1279,6 +1293,7 @@ TEST(BareosSetupCommandRunner, CreatesTemporaryFilesInProtectedDirectory)
 
 TEST(BareosSetupSession, ReportsDryRunStateOverWebSocket)
 {
+  ResetSetupProgressForTests();
   int sockets[2];
   ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
   SetupContext context(true);
@@ -1304,10 +1319,12 @@ TEST(BareosSetupSession, ReportsDryRunStateOverWebSocket)
   }
   close(sockets[1]);
   session.join();
+  ResetSetupProgressForTests();
 }
 
 TEST(BareosSetupSession, PreviewsActionsWithoutChangingState)
 {
+  ResetSetupProgressForTests();
   FakeToolPath fake_tools({"install", "chown", "systemctl"}, false);
   int sockets[2];
   ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
@@ -1353,21 +1370,24 @@ TEST(BareosSetupSession, PreviewsActionsWithoutChangingState)
   }
   close(sockets[1]);
   session.join();
+  ResetSetupProgressForTests();
 }
 
 TEST(BareosSetupSession, FailedRollbackPreservesProgressForRetry)
 {
-  FakeToolPath fake_tools({"sh", "install", "chown", "systemctl", "rm"}, false);
+  ResetSetupProgressForTests();
+  FakeToolPath fake_tools({"chown", "systemctl", "setfacl", "rm"});
+  fake_tools.SetToolScript("setfacl", "exit 0\n");
   fake_tools.SetToolScript(
-      "sh",
-      "if [ \"$2\" = 'test ! -e \"$1\"' ]; then exit 0; fi\n"
-      "while IFS= read -r line; do :; done\nexit 0\n");
-  fake_tools.SetToolScript("rm", "echo remove-attempt\nexit 17\n");
+      "rm",
+      "if [ \"$2\" = -- ]; then /bin/rm \"$@\"; exit $?; fi\n"
+      "echo remove-attempt\nexit 17\n");
+  const auto config_path = fake_tools.directory() / "admin.conf";
   int sockets[2];
   ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
   SetupContext context;
   std::thread session([&] {
-    RunSetupSession(sockets[0], context);
+    RunSetupSessionForTests(sockets[0], context, config_path);
     close(sockets[0]);
   });
 
@@ -1421,30 +1441,203 @@ TEST(BareosSetupSession, FailedRollbackPreservesProgressForRetry)
   }
   close(sockets[1]);
   session.join();
+  ResetSetupProgressForTests();
 }
 
 TEST(BareosSetupSession, RetriesPartiallyCreatedAdminConfiguration)
 {
   for (const std::string failing_tool : {"chown", "systemctl"}) {
     SCOPED_TRACE(failing_tool);
-    FakeToolPath fake_tools({"sh", "install", "chown", "systemctl", "rm"},
-                            false);
+    ResetSetupProgressForTests();
+    FakeToolPath fake_tools({"chown", "systemctl", "setfacl"});
+    fake_tools.SetToolScript("setfacl", "exit 0\n");
     const auto config_path = fake_tools.directory() / "admin.conf";
-    fake_tools.SetToolScript(
-        "sh",
-        "if [ \"$2\" = 'test ! -e \"$1\"' ]; then exit 0; fi\n"
-        "while IFS= read -r line; do printf '%s\\n' \"$line\"; "
-        "done > '"
-            + config_path.string() + "'\n");
     fake_tools.SetToolScript(failing_tool, "exit 17\n");
     int sockets[2];
     ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
-    SetupContext context;
+    WsCodec client = WsCodec::FromUpgradedConnection(
+        sockets[1], {}, std::chrono::milliseconds(50));
+    const auto receive_messages = [&] {
+      std::vector<std::string> messages;
+      while (true) {
+        try {
+          messages.push_back(client.RecvMessage());
+        } catch (const std::runtime_error&) {
+          break;
+        }
+      }
+      return messages;
+    };
+
+    EXPECT_EQ(
+        RunSetupStepForTests(sockets[0], "admin", "{}", true, false,
+                             "/tmp/bareos-test-catalog-marker", config_path),
+        1);
+    auto messages = receive_messages();
+    EXPECT_TRUE(
+        std::none_of(messages.begin(), messages.end(), [](const auto& m) {
+          return m.find("\"type\":\"admin_credentials\"") != std::string::npos;
+        }));
+    std::ifstream config(config_path);
+    const std::string content((std::istreambuf_iterator<char>(config)),
+                              std::istreambuf_iterator<char>());
+
+    fake_tools.SetToolScript(failing_tool, "exit 0\n");
+    EXPECT_EQ(
+        RunSetupStepForTests(sockets[0], "admin", "{}", true, false,
+                             "/tmp/bareos-test-catalog-marker", config_path),
+        0);
+    messages = receive_messages();
+    const auto credential = std::find_if(
+        messages.begin(), messages.end(), [](const auto& message) {
+          return message.find("\"type\":\"admin_credentials\"")
+                 != std::string::npos;
+        });
+    ASSERT_NE(credential, messages.end());
+    EXPECT_FALSE(
+        std::any_of(messages.begin(), messages.end(), [](const auto& m) {
+          return m.find(".bareos-setup.") != std::string::npos;
+        }));
+    json_error_t error{};
+    json_t* credentials = json_loads(credential->c_str(), 0, &error);
+    const char* password
+        = credentials
+              ? json_string_value(json_object_get(credentials, "password"))
+              : nullptr;
+    ASSERT_NE(password, nullptr);
+    EXPECT_NE(content.find("Password = \"" + std::string(password) + "\""),
+              std::string::npos);
+    if (credentials) json_decref(credentials);
+
+    close(sockets[0]);
+    close(sockets[1]);
+    std::filesystem::remove(config_path);
+    ResetSetupProgressForTests();
+  }
+}
+
+TEST(BareosSetupSession, RefusesToResumeChangedAdminConfiguration)
+{
+  ResetSetupProgressForTests();
+  FakeToolPath fake_tools({"chown", "systemctl", "setfacl"});
+  fake_tools.SetToolScript("setfacl", "exit 0\n");
+  fake_tools.SetToolScript("chown", "exit 17\n");
+  const auto config_path = fake_tools.directory() / "admin.conf";
+  int sockets[2];
+  ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
+
+  EXPECT_EQ(
+      RunSetupStepForTests(sockets[0], "admin", "{}", true, false,
+                           "/tmp/bareos-test-catalog-marker", config_path),
+      1);
+  const auto previous_commands = fake_tools.LoggedCommands();
+  {
+    std::ofstream config(config_path, std::ios::trunc);
+    config << "administrator changed this file\n";
+  }
+  fake_tools.SetToolScript("chown", "exit 0\n");
+  try {
+    (void)RunSetupStepForTests(sockets[0], "admin", "{}", true, false,
+                               "/tmp/bareos-test-catalog-marker", config_path);
+    FAIL() << "Expected changed admin config to be rejected";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string(error.what()).find("configuration changed"),
+              std::string::npos);
+  }
+  EXPECT_EQ(fake_tools.LoggedCommands().size(), previous_commands.size());
+
+  close(sockets[0]);
+  close(sockets[1]);
+  std::filesystem::remove(config_path);
+  ResetSetupProgressForTests();
+}
+
+TEST(BareosSetupSession, RemoteAdminRetryKeepsSavedPasswordOffWebSocket)
+{
+  ResetSetupProgressForTests();
+  FakeToolPath fake_tools({"chown", "systemctl", "setfacl"});
+  fake_tools.SetToolScript("setfacl", "exit 0\n");
+  fake_tools.SetToolScript("chown", "exit 17\n");
+  const auto config_path = fake_tools.directory() / "admin.conf";
+  int sockets[2];
+  ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
+  WsCodec client = WsCodec::FromUpgradedConnection(
+      sockets[1], {}, std::chrono::milliseconds(30));
+  const auto receive_messages = [&] {
+    std::vector<std::string> messages;
+    while (true) {
+      try {
+        messages.push_back(client.RecvMessage());
+      } catch (const std::runtime_error&) {
+        break;
+      }
+    }
+    return messages;
+  };
+
+  EXPECT_EQ(
+      RunSetupStepForTests(sockets[0], "admin", "{}", false, false,
+                           "/tmp/bareos-test-catalog-marker", config_path),
+      1);
+  auto messages = receive_messages();
+  fake_tools.SetToolScript("chown", "exit 0\n");
+  testing::internal::CaptureStderr();
+  EXPECT_EQ(
+      RunSetupStepForTests(sockets[0], "admin", "{}", false, false,
+                           "/tmp/bareos-test-catalog-marker", config_path),
+      0);
+  const auto terminal_output = testing::internal::GetCapturedStderr();
+  messages = receive_messages();
+  const auto credential
+      = std::find_if(messages.begin(), messages.end(), [](const auto& message) {
+          return message.find("\"type\":\"admin_credentials\"")
+                 != std::string::npos;
+        });
+  ASSERT_NE(credential, messages.end());
+  json_error_t error{};
+  std::unique_ptr<json_t, decltype(&json_decref)> credentials(
+      json_loads(credential->c_str(), 0, &error), &json_decref);
+  ASSERT_TRUE(credentials);
+  EXPECT_TRUE(json_is_true(
+      json_object_get(credentials.get(), "password_printed_to_terminal")));
+  EXPECT_EQ(json_object_get(credentials.get(), "password"), nullptr);
+  const auto password_start = terminal_output.find("Password: ");
+  ASSERT_NE(password_start, std::string::npos);
+  const auto password_end = terminal_output.find('\n', password_start);
+  ASSERT_NE(password_end, std::string::npos);
+  const auto password = terminal_output.substr(
+      password_start + 10, password_end - password_start - 10);
+  ASSERT_FALSE(password.empty());
+  for (const auto& message : messages) {
+    EXPECT_EQ(message.find(password), std::string::npos);
+  }
+
+  close(sockets[0]);
+  close(sockets[1]);
+  std::filesystem::remove(config_path);
+  ResetSetupProgressForTests();
+}
+
+TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
+{
+  ResetSetupProgressForTests();
+  FakeToolPath fake_tools({"chown", "systemctl", "setfacl"});
+  fake_tools.SetToolScript("setfacl", "exit 0\n");
+  const auto config_path = fake_tools.directory() / "admin.conf";
+  SetupContext context;
+
+  const auto run_admin_session = [&](std::string& password) {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
+      ADD_FAILURE() << "socketpair failed";
+      return;
+    }
     std::thread session([&] {
-      RunSetupSession(sockets[0], context);
+      RunSetupSessionForTests(sockets[0], context, config_path);
       close(sockets[0]);
     });
-
+    bool received_credentials = false;
+    bool finished = false;
     try {
       WsCodec client = WsCodec::FromUpgradedConnection(sockets[1], {},
                                                        std::chrono::seconds(2));
@@ -1525,7 +1718,17 @@ TEST(BareosSetupSession, RetriesPartiallyCreatedAdminConfiguration)
     }
     close(sockets[1]);
     session.join();
-  }
+    EXPECT_TRUE(received_credentials);
+  };
+
+  std::string first_password;
+  run_admin_session(first_password);
+  ASSERT_FALSE(first_password.empty());
+
+  std::string resumed_password;
+  run_admin_session(resumed_password);
+  EXPECT_EQ(resumed_password, first_password);
+  ResetSetupProgressForTests();
 }
 
 TEST(BareosSetupSession, CancelsHiddenTerminalPromptAndRestoresEcho)
@@ -2067,7 +2270,8 @@ int RunStepDiscardingOutput(const std::string& step,
                             bool peer_is_loopback = true,
                             bool dry_run = false,
                             const std::filesystem::path& catalog_marker
-                            = "/var/lib/bareos/.catalog-initialized")
+                            = "/var/lib/bareos/.catalog-initialized",
+                            const std::filesystem::path& admin_config_path = {})
 {
   int sockets[2];
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
@@ -2084,7 +2288,7 @@ int RunStepDiscardingOutput(const std::string& step,
   try {
     const int result
         = RunSetupStepForTests(sockets[0], step, json_message, peer_is_loopback,
-                               dry_run, catalog_marker);
+                               dry_run, catalog_marker, admin_config_path);
     close(sockets[0]);
     drain.join();
     return result;
@@ -2233,6 +2437,7 @@ TEST(BareosSetupSessionOrchestration, ValidatesTapeChoicesBeforeCommands)
 }
 TEST(BareosSetupSessionOrchestration, AdminStepWritesWebuiTlsPskConsole)
 {
+  ResetSetupProgressForTests();
   const std::string dir_path = (std::filesystem::temp_directory_path()
                                 / "bareos-setup-test-admin-conf-XXXXXX")
                                    .string();
@@ -2256,10 +2461,7 @@ TEST(BareosSetupSessionOrchestration, AdminStepWritesWebuiTlsPskConsole)
                         | std::filesystem::perms::others_read
                         | std::filesystem::perms::others_exec);
         };
-  write_shim("sh",
-             "if [ \"$2\" = 'test ! -e \"$1\"' ]; then exit 0; fi\n"
-             "cat > '" + resource_path.string() + "'\n"
-             "exit 0\n");
+  write_shim("setfacl", "exit 0\n");
   write_shim("chown",
              "echo \"chown $*\" >> '" + log_path.string() + "'\nexit 0\n");
   write_shim("systemctl",
@@ -2269,7 +2471,9 @@ TEST(BareosSetupSessionOrchestration, AdminStepWritesWebuiTlsPskConsole)
   const std::string old_path = current_path != nullptr ? current_path : "";
   setenv("PATH", (fake_dir.string() + ":" + old_path).c_str(), 1);
 
-  const int result = RunStepDiscardingOutput("admin");
+  const int result = RunStepDiscardingOutput("admin", "{}", true, false,
+                                             "/tmp/bareos-test-catalog-marker",
+                                             resource_path);
 
   setenv("PATH", old_path.c_str(), 1);
   std::ifstream resource(resource_path);
@@ -2286,6 +2490,7 @@ TEST(BareosSetupSessionOrchestration, AdminStepWritesWebuiTlsPskConsole)
   EXPECT_NE(content.find("TLS Enable = No"), std::string::npos);
   EXPECT_EQ(content.find("TLS Enable = yes"), std::string::npos);
   EXPECT_NE(commands.find("systemctl restart bareos-dir"), std::string::npos);
+  ResetSetupProgressForTests();
 }
 
 TEST(BareosSetupSessionOrchestration,
@@ -2321,7 +2526,10 @@ TEST(BareosSetupSessionOrchestration,
   const std::string old_path = current_path != nullptr ? current_path : "";
   setenv("PATH", (fake_dir.string() + ":" + old_path).c_str(), 1);
 
-  EXPECT_THROW(RunStepDiscardingOutput("admin"), std::runtime_error);
+  EXPECT_THROW(RunStepDiscardingOutput("admin", "{}", true, false,
+                                       "/tmp/bareos-test-catalog-marker",
+                                       fake_dir / "admin.conf"),
+               std::runtime_error);
 
   setenv("PATH", old_path.c_str(), 1);
   std::ifstream log(log_path);

@@ -61,7 +61,16 @@ int RunSetupStepForTests(int fd,
                          bool peer_is_loopback = true,
                          bool dry_run = false,
                          std::filesystem::path catalog_marker
-                         = "/var/lib/bareos/.catalog-initialized");
+                         = "/var/lib/bareos/.catalog-initialized",
+                         std::filesystem::path admin_config_path = {});
+
+/** Reset process-wide setup state between isolated unit-test scenarios. */
+void ResetSetupProgressForTests();
+
+/** Run a full session with an isolated admin config path for tests. */
+void RunSetupSessionForTests(int fd,
+                             SetupContext& context,
+                             std::filesystem::path admin_config_path);
 
 /** Read a terminal line through the production cancellation/echo handling. */
 std::string ReadTerminalLineForTests(int tty_fd, bool hide_input);
