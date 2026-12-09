@@ -191,15 +191,22 @@ int Run(const SetupCommand& command,
         const SessionContext& context,
         const std::vector<std::string>& secrets = {})
 {
-  return context.setup.Run(
-      command,
-      [&ws, &secrets](std::string_view line, std::string_view) {
-        Output(ws, line, secrets);
-      },
-      [&ws, &secrets](const SetupCommand& logged_command, bool, bool) {
-        Output(ws, "$ " + JoinCommandForDisplay(logged_command), secrets);
-      },
-      [&ws](bool) { Output(ws, "[preview] dry run: command not executed."); });
+  try {
+    return context.setup.Run(
+        command,
+        [&ws, &secrets](std::string_view line, std::string_view) {
+          Output(ws, line, secrets);
+        },
+        [&ws, &secrets](const SetupCommand& logged_command, bool, bool) {
+          Output(ws, "$ " + JoinCommandForDisplay(logged_command), secrets);
+        },
+        [&ws](bool) {
+          Output(ws, "[preview] dry run: command not executed.");
+        });
+  } catch (const CommandOutputError& error) {
+    if (ws.WriteFailed()) return error.command_exit_status();
+    std::rethrow_exception(error.callback_error());
+  }
 }
 
 int RunWithInput(const SetupCommand& command,
@@ -208,17 +215,23 @@ int RunWithInput(const SetupCommand& command,
                  const SessionContext& context,
                  const std::vector<std::string>& secrets = {})
 {
-  return context.setup.RunWithInput(
-      command, input,
-      [&ws, &secrets](std::string_view line, std::string_view) {
-        Output(ws, line, secrets);
-      },
-      [&ws, &secrets](const SetupCommand& logged_command, bool, bool) {
-        Output(ws, "$ " + JoinCommandForDisplay(logged_command), secrets);
-      },
-      [&ws](bool) {
-        Output(ws, "[preview] dry run: command not executed; stdin redacted.");
-      });
+  try {
+    return context.setup.RunWithInput(
+        command, input,
+        [&ws, &secrets](std::string_view line, std::string_view) {
+          Output(ws, line, secrets);
+        },
+        [&ws, &secrets](const SetupCommand& logged_command, bool, bool) {
+          Output(ws, "$ " + JoinCommandForDisplay(logged_command), secrets);
+        },
+        [&ws](bool) {
+          Output(ws,
+                 "[preview] dry run: command not executed; stdin redacted.");
+        });
+  } catch (const CommandOutputError& error) {
+    if (ws.WriteFailed()) return error.command_exit_status();
+    std::rethrow_exception(error.callback_error());
+  }
 }
 
 std::string DiscoverSubscriptionRelease(WsCodec& ws,

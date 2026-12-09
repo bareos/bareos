@@ -1093,8 +1093,14 @@ TEST(BareosSetupCommandRunner, ReapsChildAfterOutputCallbackThrows)
         throw std::runtime_error("output consumer disconnected");
       });
       ADD_FAILURE() << "Expected output callback failure";
-    } catch (const std::runtime_error& error) {
-      EXPECT_STREQ(error.what(), "output consumer disconnected");
+    } catch (const CommandOutputError& error) {
+      EXPECT_EQ(error.command_exit_status(), partial_line ? 23 : 0);
+      ASSERT_TRUE(error.callback_error());
+      try {
+        std::rethrow_exception(error.callback_error());
+      } catch (const std::runtime_error& callback_error) {
+        EXPECT_STREQ(callback_error.what(), "output consumer disconnected");
+      }
     }
     EXPECT_EQ(calls, 1);
     const int next_free_fd = dup(STDERR_FILENO);
@@ -1114,6 +1120,7 @@ TEST(BareosSetupCommandRunner, ReapsChildAfterOutputCallbackThrows)
 }
 
 TEST(BareosSetupCommandRunner, DeliversBoundedStandardInput)
+    if (partial_line) { script += "exit 23\n"; }
 {
   std::string output;
   SetupContext context;

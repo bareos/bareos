@@ -27,12 +27,14 @@
 #define BAREOS_BAREOS_SETUP_COMMAND_RUNNER_H_
 
 #include <array>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,6 +44,19 @@
 /** Called for each output line.  stream is "stdout" or "stderr". */
 using OutputCallback
     = std::function<void(std::string_view line, std::string_view stream)>;
+
+class CommandOutputError : public std::runtime_error {
+ public:
+  CommandOutputError(int command_exit_status,
+                     std::exception_ptr callback_error);
+
+  int command_exit_status() const noexcept;
+  const std::exception_ptr& callback_error() const noexcept;
+
+ private:
+  int command_exit_status_;
+  std::exception_ptr callback_error_;
+};
 
 enum class SetupTool
 {

@@ -50,6 +50,24 @@
 
 extern char** environ;
 
+CommandOutputError::CommandOutputError(int command_exit_status,
+                                       std::exception_ptr callback_error)
+    : std::runtime_error("command output callback failed")
+    , command_exit_status_(command_exit_status)
+    , callback_error_(std::move(callback_error))
+{
+}
+
+int CommandOutputError::command_exit_status() const noexcept
+{
+  return command_exit_status_;
+}
+
+const std::exception_ptr& CommandOutputError::callback_error() const noexcept
+{
+  return callback_error_;
+}
+
 namespace {
 
 constexpr int kExecFailureExitCode = 127;
@@ -518,7 +536,10 @@ static int RunCommandImpl(
   if (err_open) process.Close(pipe_err[0]);
 
   const int status = process.Wait();
-  if (callback_error) std::rethrow_exception(callback_error);
+  if (callback_error) {
+    const int exit_status = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    throw CommandOutputError(exit_status, std::move(callback_error));
+  }
   if (write_error != 0) {
     std::string message = std::string("write stdin: ") + strerror(write_error);
     if (WIFEXITED(status)) {
@@ -642,7 +663,7 @@ std::filesystem::path SetupContext::CreateTemporaryFile(
     throw std::invalid_argument("Invalid temporary file prefix");
   }
 
-  struct stat directory_status{};
+  struct stat directory_status {};
   if (stat("/tmp", &directory_status) != 0 || !S_ISDIR(directory_status.st_mode)
       || directory_status.st_uid != 0
       || (directory_status.st_mode & S_ISVTX) == 0) {
