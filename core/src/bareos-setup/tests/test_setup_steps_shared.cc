@@ -2635,7 +2635,7 @@ TEST(BareosSetupSessionOrchestration, RepositoryDownloadDoesNotRequireHead)
   if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
     GTEST_SKIP() << "requires a recognised distribution";
   }
-  FakeToolPath tools({"curl", "bash", PackageManagerName(os.pkg_mgr)});
+  FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper"});
   tools.SetToolScript("curl", "echo \"curl $*\" >> '"
                                   + (tools.directory() / "log.txt").string()
                                   + "'\ncase \" $* \" in *' --head '*) exit 1 ;; esac\n"
