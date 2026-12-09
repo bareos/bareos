@@ -294,7 +294,7 @@ if [ -n "$user" ]; then set -- "$@" --user "$user"; fi
 if [ -n "$group" ]; then set -- "$@" --group "$group"; fi
 exec "$@"
 )check",
-                       "bareos-setup"},
+                       "bareos-setup", director_service},
                       {SetupTool::Systemctl, SetupTool::BareosDir}};
 }
 
