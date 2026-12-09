@@ -60,4 +60,7 @@ void RequestHttpServerShutdown();
 /** Whether shutdown has been requested for the active setup server. */
 bool HttpServerShutdownRequested();
 
+/** Reset the server-shutdown flag between isolated unit-test scenarios. */
+void ResetHttpServerShutdownForTests();
+
 #endif  // BAREOS_BAREOS_SETUP_HTTP_SERVER_H_

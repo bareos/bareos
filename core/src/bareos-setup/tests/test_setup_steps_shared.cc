@@ -29,15 +29,18 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <gtest/gtest.h>
 #include <iostream>
 #include <jansson.h>
 #include <optional>
+#include <fcntl.h>
 #include <signal.h>
 #include <sstream>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <thread>
 #include <unistd.h>
 
@@ -45,6 +48,7 @@
 #include "command_runner_internal.h"
 #include "browser_launcher.h"
 #include "executable_path.h"
+#include "http_server.h"
 #include "os_detector.h"
 #include "setup_session.h"
 #include "tui_wizard.h"
@@ -1502,6 +1506,46 @@ TEST(BareosSetupSession, RetriesPartiallyCreatedAdminConfiguration)
     close(sockets[1]);
     session.join();
   }
+}
+
+TEST(BareosSetupSession, CancelsHiddenTerminalPromptAndRestoresEcho)
+{
+  ResetHttpServerShutdownForTests();
+  const int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+  ASSERT_GE(master, 0);
+  ASSERT_EQ(grantpt(master), 0);
+  ASSERT_EQ(unlockpt(master), 0);
+  const char* slave_path = ptsname(master);
+  ASSERT_NE(slave_path, nullptr);
+  const int slave = open(slave_path, O_RDWR | O_NOCTTY | O_CLOEXEC);
+  ASSERT_GE(slave, 0);
+
+  termios original{};
+  ASSERT_EQ(tcgetattr(slave, &original), 0);
+  ASSERT_NE(original.c_lflag & ECHO, 0);
+  auto prompt = std::async(std::launch::async, [slave] {
+    return ReadTerminalLineForTests(slave, true);
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  termios hidden{};
+  ASSERT_EQ(tcgetattr(slave, &hidden), 0);
+  EXPECT_EQ(hidden.c_lflag & ECHO, 0);
+
+  RequestHttpServerShutdown();
+  ASSERT_EQ(prompt.wait_for(std::chrono::seconds(1)),
+            std::future_status::ready);
+  try {
+    (void)prompt.get();
+    FAIL() << "Expected terminal prompt cancellation";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string(error.what()).find("cancelled"), std::string::npos);
+  }
+  termios restored{};
+  EXPECT_EQ(tcgetattr(slave, &restored), 0);
+  EXPECT_NE(restored.c_lflag & ECHO, 0);
+  ResetHttpServerShutdownForTests();
+  close(slave);
+  close(master);
 }
 
 TEST(BareosSetupCommandRunner, ReportsNoMissingToolsWhenAllPresent)

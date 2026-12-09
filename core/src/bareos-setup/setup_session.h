@@ -63,4 +63,7 @@ int RunSetupStepForTests(int fd,
                          std::filesystem::path catalog_marker
                          = "/var/lib/bareos/.catalog-initialized");
 
+/** Read a terminal line through the production cancellation/echo handling. */
+std::string ReadTerminalLineForTests(int tty_fd, bool hide_input);
+
 #endif  // BAREOS_BAREOS_SETUP_SETUP_SESSION_H_

@@ -322,3 +322,5 @@ void RequestHttpServerShutdown()
 }
 
 bool HttpServerShutdownRequested() { return g_shutdown_requested; }
+
+void ResetHttpServerShutdownForTests() { g_shutdown_requested = false; }

@@ -12,13 +12,16 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdlib>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <poll.h>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -116,27 +119,112 @@ std::string LocalHostname()
   return hostname.data();
 }
 
-std::string ReadTerminalLine(int tty_fd, bool hide_input)
-{
-  termios old_term{};
-  bool restore_term = false;
-  if (hide_input && tcgetattr(tty_fd, &old_term) == 0) {
-    termios new_term = old_term;
+class TerminalEchoGuard {
+ public:
+  explicit TerminalEchoGuard(int tty_fd) : tty_fd_(tty_fd)
+  {
+    if (tcgetattr(tty_fd_, &old_term_) != 0) {
+      throw std::runtime_error("Cannot inspect terminal settings: "
+                               + std::string(strerror(errno)));
+    }
+    termios new_term = old_term_;
     new_term.c_lflag &= ~static_cast<tcflag_t>(ECHO);
-    if (tcsetattr(tty_fd, TCSAFLUSH, &new_term) == 0) restore_term = true;
+    if (tcsetattr(tty_fd_, TCSAFLUSH, &new_term) != 0) {
+      throw std::runtime_error("Cannot hide terminal input: "
+                               + std::string(strerror(errno)));
+    }
+    active_ = true;
   }
 
+  ~TerminalEchoGuard()
+  {
+    if (active_ && tcsetattr(tty_fd_, TCSAFLUSH, &old_term_) != 0) {
+      std::cerr << "Failed to restore terminal echo: " << strerror(errno)
+                << "\n";
+    }
+  }
+
+  TerminalEchoGuard(const TerminalEchoGuard&) = delete;
+  TerminalEchoGuard& operator=(const TerminalEchoGuard&) = delete;
+
+  void Restore()
+  {
+    if (!active_) return;
+    if (tcsetattr(tty_fd_, TCSAFLUSH, &old_term_) != 0) {
+      throw std::runtime_error("Cannot restore terminal echo: "
+                               + std::string(strerror(errno)));
+    }
+    active_ = false;
+    Write("\n");
+  }
+
+ private:
+  void Write(std::string_view text);
+
+  int tty_fd_;
+  termios old_term_{};
+  bool active_ = false;
+};
+
+void WriteTerminal(int tty_fd, std::string_view text)
+{
+  size_t offset = 0;
+  while (offset < text.size()) {
+    const ssize_t written
+        = write(tty_fd, text.data() + offset, text.size() - offset);
+    if (written < 0 && errno == EINTR) continue;
+    if (written <= 0) {
+      throw std::runtime_error("Cannot write to terminal: "
+                               + std::string(strerror(errno)));
+    }
+    offset += static_cast<size_t>(written);
+  }
+}
+
+void TerminalEchoGuard::Write(std::string_view text)
+{
+  WriteTerminal(tty_fd_, text);
+}
+
+std::string ReadTerminalLine(int tty_fd, bool hide_input)
+{
+  std::unique_ptr<TerminalEchoGuard> echo_guard;
+  if (hide_input) echo_guard = std::make_unique<TerminalEchoGuard>(tty_fd);
   std::string value;
-  char ch = '\0';
-  while (read(tty_fd, &ch, 1) == 1) {
+  while (true) {
+    if (HttpServerShutdownRequested()) {
+      throw std::runtime_error(
+          "Terminal credential prompt cancelled by "
+          "server shutdown.");
+    }
+    pollfd descriptor{tty_fd, POLLIN, 0};
+    const int ready = poll(&descriptor, 1, 100);
+    if (ready < 0) {
+      if (errno == EINTR) continue;
+      throw std::runtime_error("Cannot wait for terminal input: "
+                               + std::string(strerror(errno)));
+    }
+    if (ready == 0) continue;
+    if (descriptor.revents & (POLLERR | POLLNVAL)) {
+      throw std::runtime_error("Terminal input became unavailable.");
+    }
+    if (!(descriptor.revents & (POLLIN | POLLHUP))) continue;
+    char ch = '\0';
+    const ssize_t count = read(tty_fd, &ch, 1);
+    if (count < 0 && errno == EINTR) continue;
+    if (count < 0) {
+      throw std::runtime_error("Cannot read terminal input: "
+                               + std::string(strerror(errno)));
+    }
+    if (count == 0) {
+      throw std::runtime_error(
+          "Terminal input closed before credentials were "
+          "complete.");
+    }
     if (ch == '\n' || ch == '\r') break;
     value += ch;
   }
-
-  if (restore_term) {
-    tcsetattr(tty_fd, TCSAFLUSH, &old_term);
-    [[maybe_unused]] auto _ = write(tty_fd, "\n", 1);
-  }
+  if (echo_guard) echo_guard->Restore();
   return value;
 }
 
@@ -150,20 +238,21 @@ std::pair<std::string, std::string> PromptRemoteSubscriptionCredentials()
         "interactive terminal, use a local loopback browser session, or choose "
         "the community repository.");
   }
+  struct TtyGuard {
+    int fd;
+    ~TtyGuard() { close(fd); }
+  } guard{tty_fd};
 
   constexpr std::string_view intro
       = "\nRemote browser selected the Bareos Subscription repository.\n"
         "Enter credentials here; they are not shown or sent in the browser.\n";
-  [[maybe_unused]] auto _ = write(tty_fd, intro.data(), intro.size());
+  WriteTerminal(tty_fd, intro);
   constexpr std::string_view login_prompt = "Subscription login: ";
-  [[maybe_unused]] auto _login
-      = write(tty_fd, login_prompt.data(), login_prompt.size());
+  WriteTerminal(tty_fd, login_prompt);
   std::string login = ReadTerminalLine(tty_fd, false);
   constexpr std::string_view password_prompt = "Subscription password: ";
-  [[maybe_unused]] auto _password
-      = write(tty_fd, password_prompt.data(), password_prompt.size());
+  WriteTerminal(tty_fd, password_prompt);
   std::string password = ReadTerminalLine(tty_fd, true);
-  close(tty_fd);
 
   if (login.empty() || password.empty()) {
     throw std::runtime_error("Subscription login and password are required.");
@@ -838,6 +927,11 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
 }
 
 }  // namespace
+
+std::string ReadTerminalLineForTests(int tty_fd, bool hide_input)
+{
+  return ReadTerminalLine(tty_fd, hide_input);
+}
 
 int RunSetupStepForTests(int fd,
                          const std::string& step,
