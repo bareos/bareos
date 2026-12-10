@@ -96,6 +96,7 @@ static const ResourceItem store_items[] = {
   { "FdConnectTimeout", CFG_TYPE_TIME, ITEM(res_store, FDConnectTimeout), {config::DefaultValue{"1800"}}},
   { "HeartbeatInterval", CFG_TYPE_TIME, ITEM(res_store, heartbeat_interval), {config::DefaultValue{"0"}}},
   { "CheckpointInterval", CFG_TYPE_TIME, ITEM(res_store, checkpoint_interval), {config::DefaultValue{"0"}}},
+  { "CheckpointAtFileMark", CFG_TYPE_BOOL, ITEM(res_store, checkpoint_at_file_mark), {config::IntroducedIn{26, 0, 0}, config::DefaultValue{"No"}, config::Description{"Do a checkpoint each time a backup wrote a file mark, also when it changes the volume and, with data spooling, after each despooling, which then ends with a file mark. Data in front of a file mark is safe on tape, so an interrupted job can be resumed from the last one."}}},
   { "MaximumNetworkBufferSize", CFG_TYPE_PINT32, ITEM(res_store, max_network_buffer_size), {}},
   { "ClientConnectWait", CFG_TYPE_TIME, ITEM(res_store, client_wait), {config::DefaultValue{"1800"}}},
   { "VerId", CFG_TYPE_STR, ITEM(res_store, verid), {}},

@@ -470,6 +470,147 @@ int BareosDb::GetJobVolumeParameters(JobControlRecord* jcr,
 }
 
 /**
+ * Get the JobMedia records of a job that is to be resumed, ordered as they
+ * were written, together with the status of their volumes. Placeholder records
+ * (FirstIndex and LastIndex 0) are left out.
+ *
+ * Each record also tells whether another job wrote into its end file
+ * afterwards: a later record of another job covers that file, or another job
+ * started writing to the volume afterwards and has no other record on it, so
+ * its placeholder is all that tells where it wrote.
+ *
+ * Returns: false on failure
+ *          true  on success
+ */
+bool BareosDb::GetResumeJobMedia(JobControlRecord* jcr,
+                                 JobId_t JobId,
+                                 std::vector<ResumeJobMediaRecord>& records)
+{
+  SQL_ROW row;
+  char ed1[50];
+
+  records.clear();
+
+  DbLocker _{this};
+  Mmsg(cmd,
+       "SELECT JobMediaId,JobMedia.MediaId,FirstIndex,LastIndex,"
+       "StartFile,JobMedia.EndFile,StartBlock,JobMedia.EndBlock,"
+       "VolumeName,VolStatus,VolFiles,"
+       "EXISTS (SELECT 1 FROM JobMedia o WHERE o.MediaId=JobMedia.MediaId"
+       " AND o.JobId<>JobMedia.JobId AND o.JobMediaId>JobMedia.JobMediaId"
+       " AND (NOT (o.FirstIndex=0 AND o.LastIndex=0)"
+       " AND o.StartFile<=JobMedia.EndFile AND o.EndFile>=JobMedia.EndFile"
+       " OR o.FirstIndex=0 AND o.LastIndex=0"
+       " AND NOT EXISTS (SELECT 1 FROM JobMedia p WHERE p.JobId=o.JobId"
+       " AND p.MediaId=o.MediaId AND NOT (p.FirstIndex=0 AND p.LastIndex=0))))"
+       " FROM JobMedia JOIN Media ON JobMedia.MediaId=Media.MediaId"
+       " WHERE JobMedia.JobId=%s AND NOT (FirstIndex=0 AND LastIndex=0)"
+       " ORDER BY JobMediaId",
+       edit_int64(JobId, ed1));
+
+  if (!QueryDb(jcr, cmd)) { return false; }
+
+  while ((row = SqlFetchRow()) != NULL) {
+    ResumeJobMediaRecord rec;
+
+    rec.jm.JobId = JobId;
+    rec.jm.JobMediaId = str_to_int64(row[0]);
+    rec.jm.MediaId = str_to_int64(row[1]);
+    rec.jm.FirstIndex = str_to_uint64(row[2]);
+    rec.jm.LastIndex = str_to_uint64(row[3]);
+    rec.jm.StartFile = str_to_uint64(row[4]);
+    rec.jm.EndFile = str_to_uint64(row[5]);
+    rec.jm.StartBlock = str_to_uint64(row[6]);
+    rec.jm.EndBlock = str_to_uint64(row[7]);
+    bstrncpy(rec.VolumeName, row[8], sizeof(rec.VolumeName));
+    bstrncpy(rec.VolStatus, row[9], sizeof(rec.VolStatus));
+    rec.VolFiles = str_to_uint64(row[10]);
+    rec.OthersWroteIntoEndFile = row[11][0] == 't' || row[11][0] == '1';
+    records.push_back(rec);
+  }
+  SqlFreeResult();
+
+  return true;
+}
+
+/**
+ * Find out whether a job other than JobId wrote to the volume at or behind
+ * the position File/Block.
+ *
+ * Returns: false on failure
+ *          true  on success, found tells the answer
+ */
+bool BareosDb::OtherJobsWroteFrom(JobControlRecord*,
+                                  DBId_t MediaId,
+                                  JobId_t JobId,
+                                  uint32_t File,
+                                  uint32_t Block,
+                                  bool& found)
+{
+  db_int64_ctx ctx;
+  char ed1[50], ed2[50];
+
+  DbLocker _{this};
+  Mmsg(cmd,
+       "SELECT count(*) FROM JobMedia WHERE MediaId=%s AND JobId<>%s"
+       " AND (EndFile>%u OR (EndFile=%u AND EndBlock>=%u))",
+       edit_int64(MediaId, ed1), edit_int64(JobId, ed2), File, File, Block);
+
+  if (!SqlQuery(cmd, db_int64_handler, &ctx)) { return false; }
+  found = ctx.value > 0;
+
+  return true;
+}
+
+/**
+ * Get the highest FileIndex a job used, as far as the catalog knows it from
+ * its File and JobMedia records.
+ *
+ * Returns: false on failure
+ *          true  on success
+ */
+bool BareosDb::GetHighestFileIndex(JobControlRecord*,
+                                   JobId_t JobId,
+                                   uint32_t& highest)
+{
+  db_int64_ctx ctx;
+  char ed1[50], ed2[50];
+
+  DbLocker _{this};
+  Mmsg(cmd,
+       "SELECT GREATEST("
+       "(SELECT COALESCE(MAX(FileIndex),0) FROM File WHERE JobId=%s),"
+       "(SELECT COALESCE(MAX(LastIndex),0) FROM JobMedia WHERE JobId=%s))",
+       edit_int64(JobId, ed1), edit_int64(JobId, ed2));
+
+  if (!SqlQuery(cmd, db_int64_handler, &ctx)) { return false; }
+  highest = static_cast<uint32_t>(ctx.value);
+
+  return true;
+}
+
+/**
+ * Count the File records of a job, leaving out records of deleted files.
+ *
+ * Returns: false on failure
+ *          true  on success
+ */
+bool BareosDb::CountJobFiles(JobControlRecord*, JobId_t JobId, uint32_t& count)
+{
+  db_int64_ctx ctx;
+  char ed1[50];
+
+  DbLocker _{this};
+  Mmsg(cmd, "SELECT count(*) FROM File WHERE JobId=%s AND FileIndex>0",
+       edit_int64(JobId, ed1));
+
+  if (!SqlQuery(cmd, db_int64_handler, &ctx)) { return false; }
+  count = static_cast<uint32_t>(ctx.value);
+
+  return true;
+}
+
+/**
  * This function returns a list of all the Pool record ids.
  * The caller must free ids if non-NULL.
  *

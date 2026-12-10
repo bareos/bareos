@@ -42,6 +42,7 @@ target_sources(
           authenticate.cc
           autoprune.cc
           backup.cc
+          resume.cc
           bsr.cc
           catreq.cc
           check_catalog.cc

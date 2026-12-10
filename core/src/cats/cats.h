@@ -172,6 +172,19 @@ struct JobMediaDbRecord {
   uint64_t JobBytes = 0;   /**< job bytes */
 };
 
+/**
+ * A JobMedia record of a job that is to be resumed, together with the state of
+ * its volume.
+ */
+struct ResumeJobMediaRecord {
+  JobMediaDbRecord jm;
+  char VolumeName[MAX_NAME_LENGTH]{0}; /**< Volume name */
+  char VolStatus[20]{0};               /**< Volume status */
+  uint32_t VolFiles = 0;               /**< Files (file marks) on volume */
+  bool OthersWroteIntoEndFile = false; /**< another job may have written
+                                          into EndFile afterwards */
+};
+
 
 struct VolumeParameters {
   char VolumeName[MAX_NAME_LENGTH]{0}; /**< Volume name */
@@ -626,6 +639,10 @@ class BareosDb : public BareosDbQueryEnum {
   bool CreateFilesetRecord(JobControlRecord* jcr, FileSetDbRecord* fsr);
   bool CreatePoolRecord(JobControlRecord* jcr, PoolDbRecord* pool_dbr);
   int DeleteNullJobmediaRecords(JobControlRecord* jcr, std::uint32_t jobid);
+  bool TrimJobForResume(JobControlRecord* jcr,
+                        JobId_t JobId,
+                        DBId_t LastKeptJobMediaId,
+                        uint32_t FirstDroppedFileIndex);
   bool CreateJobmediaRecord(JobControlRecord* jcr, JobMediaDbRecord* jr);
   bool CreateCounterRecord(JobControlRecord* jcr, CounterDbRecord* cr);
   bool CreateDeviceRecord(JobControlRecord* jcr, DeviceDbRecord* dr);
@@ -731,6 +748,19 @@ class BareosDb : public BareosDbQueryEnum {
   int GetJobVolumeParameters(JobControlRecord* jcr,
                              JobId_t JobId,
                              VolumeParameters** VolParams);
+  bool GetResumeJobMedia(JobControlRecord* jcr,
+                         JobId_t JobId,
+                         std::vector<ResumeJobMediaRecord>& records);
+  bool OtherJobsWroteFrom(JobControlRecord* jcr,
+                          DBId_t MediaId,
+                          JobId_t JobId,
+                          uint32_t File,
+                          uint32_t Block,
+                          bool& found);
+  bool GetHighestFileIndex(JobControlRecord* jcr,
+                           JobId_t JobId,
+                           uint32_t& highest);
+  bool CountJobFiles(JobControlRecord* jcr, JobId_t JobId, uint32_t& count);
   bool GetClientRecord(JobControlRecord* jcr, ClientDbRecord* cdbr);
   bool GetCounterRecord(JobControlRecord* jcr, CounterDbRecord* cr);
   bool GetQueryDbids(JobControlRecord* jcr, PoolMem& query, dbid_list& ids);

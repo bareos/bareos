@@ -392,7 +392,7 @@ bool DoAppendData(JobControlRecord* jcr, BareosSocket* bs, const char* what)
   jcr->run_time = time(NULL); /* start counting time for rates */
 
   std::optional<CheckpointHandler> checkpoint_handler;
-  if (me->checkpoint_interval > 0) {
+  if (me->checkpoint_interval > 0 || me->checkpoint_at_file_mark) {
     checkpoint_handler.emplace(std::chrono::seconds{me->checkpoint_interval});
   }
 
@@ -590,9 +590,14 @@ bool DoAppendData(JobControlRecord* jcr, BareosSocket* bs, const char* what)
         }
 
         if (checkpoint_handler && checkpoint_handler->IsReadyForCheckpoint()) {
+          auto* dcr = jcr->sd_impl->dcr;
           if (volume_changed) {
             checkpoint_handler->DoVolumeChangeBackupCheckpoint(jcr);
-            current_volumeid = jcr->sd_impl->dcr->VolMediaId;
+            current_volumeid = dcr->VolMediaId;
+            dcr->FileMarkWritten = false;
+          } else if (me->checkpoint_at_file_mark && dcr->FileMarkWritten) {
+            checkpoint_handler->DoFileMarkCheckpoint(jcr);
+            dcr->FileMarkWritten = false;
           } else {
             checkpoint_handler->DoTimedCheckpoint(jcr);
           }

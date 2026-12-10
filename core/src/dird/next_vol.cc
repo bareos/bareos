@@ -41,6 +41,8 @@
 #include "dird/ua_purge.h"
 #include "lib/edit.h"
 
+#include <algorithm>
+
 namespace directordaemon {
 
 static int const debuglevel = 50; /* debug level */
@@ -55,6 +57,31 @@ std::vector<std::string> parse_unwanted_volumes(const char* unwanted_volumes)
 {
   if (!unwanted_volumes) { return {}; }
   return split_string(unwanted_volumes, ',');
+}
+
+/* A resumed job continues on the volume its interrupted part wrote to last,
+ * as long as that volume takes more data. Otherwise it gets a volume as any
+ * other job. */
+static bool UseResumeVolume(JobControlRecord* jcr,
+                            MediaDbRecord* mr,
+                            const std::vector<std::string>& unwanted_volumes)
+{
+  MediaDbRecord rmr;
+
+  rmr.MediaId = jcr->dir_impl->resume_media_id;
+  if (DbLocker _{jcr->db}; !jcr->db->GetMediaRecord(jcr, &rmr)) {
+    return false;
+  }
+  if (!bstrcmp(rmr.VolStatus, "Append") || rmr.Enabled != VOL_ENABLED
+      || rmr.PoolId != mr->PoolId || !bstrcmp(rmr.MediaType, mr->MediaType)
+      || std::find(unwanted_volumes.begin(), unwanted_volumes.end(),
+                   rmr.VolumeName)
+             != unwanted_volumes.end()
+      || HasVolumeExpired(jcr, &rmr)) {
+    return false;
+  }
+  *mr = rmr;
+  return true;
 }
 
 /**
@@ -84,6 +111,12 @@ int FindNextVolumeForAppend(JobControlRecord* jcr,
   StorageResource* store = jcr->dir_impl->res.write_storage;
 
   bstrncpy(mr->MediaType, store->media_type, sizeof(mr->MediaType));
+
+  if (jcr->dir_impl->resume_media_id && index == 1
+      && UseResumeVolume(jcr, mr, unwanted_volumes)) {
+    Dmsg1(debuglevel, "resume on volume %s\n", mr->VolumeName);
+    return true;
+  }
   Dmsg3(debuglevel,
         "find_next_vol_for_append: JobId=%" PRIu32 " PoolId=%d, MediaType=%s\n",
         jcr->JobId, (int)mr->PoolId, mr->MediaType);
