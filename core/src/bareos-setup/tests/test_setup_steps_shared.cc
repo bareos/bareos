@@ -1757,6 +1757,7 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
   fake_tools.SetToolScript("setfacl", "exit 0\n");
   const auto config_path = fake_tools.directory() / "admin.conf";
   SetupContext context;
+  std::string first_password;
 
   const auto run_admin_session = [&](std::string& password, bool restore,
                                      bool loopback, bool expect_changed) {
@@ -1778,6 +1779,9 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
                               : R"({"action":"run","step":"admin"})");
       while (!finished) {
         const auto message = client.RecvMessage();
+        if (!loopback && !first_password.empty()) {
+          EXPECT_EQ(message.find(first_password), std::string::npos);
+        }
         if (message.find("\"type\":\"admin_credentials\"")
             != std::string::npos) {
           EXPECT_FALSE(expect_changed);
@@ -1823,7 +1827,6 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
     EXPECT_TRUE(received_credentials);
   };
 
-  std::string first_password;
   run_admin_session(first_password, false, true, false);
   ASSERT_FALSE(first_password.empty());
 
@@ -1836,7 +1839,10 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
   EXPECT_EQ(restored_password, first_password);
   EXPECT_EQ(fake_tools.LoggedCommands(), commands);
   std::string remote_password;
+  testing::internal::CaptureStderr();
   run_admin_session(remote_password, true, false, false);
+  const auto terminal_output = testing::internal::GetCapturedStderr();
+  EXPECT_NE(terminal_output.find(first_password), std::string::npos);
   EXPECT_TRUE(remote_password.empty());
   EXPECT_EQ(fake_tools.LoggedCommands(), commands);
   std::ofstream(config_path, std::ios::trunc) << "changed";
