@@ -1772,7 +1772,8 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
   std::string first_password;
 
   const auto run_admin_session = [&](std::string& password, bool restore,
-                                     bool loopback, bool expect_changed) {
+                                     bool loopback, bool expect_changed,
+                                     bool output_failure = false) {
     int sockets[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
       ADD_FAILURE() << "socketpair failed";
@@ -1820,10 +1821,13 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
           if (restore) finished = true;
         }
         if (message.find("\"type\":\"error\"") != std::string::npos) {
-          EXPECT_TRUE(expect_changed);
-          EXPECT_NE(message.find("configuration changed"), std::string::npos);
+          EXPECT_TRUE(expect_changed || output_failure);
+          EXPECT_NE(
+              message.find(output_failure ? "Could not print admin credentials"
+                                          : "configuration changed"),
+              std::string::npos);
           finished = true;
-          received_credentials = expect_changed;
+          received_credentials = expect_changed || output_failure;
         }
         finished |= message.find("\"type\":\"done\"") != std::string::npos;
       }
@@ -1857,6 +1861,15 @@ TEST(BareosSetupSession, ReplayingCompletedAdminStepRestoresCredentials)
   EXPECT_NE(terminal_output.find(first_password), std::string::npos);
   EXPECT_TRUE(remote_password.empty());
   EXPECT_EQ(fake_tools.LoggedCommands(), commands);
+  {
+    struct RestoreStderrState {
+      ~RestoreStderrState() { std::cerr.clear(); }
+    } restore_stderr;
+    std::cerr.setstate(std::ios::badbit);
+    std::string failed_password;
+    run_admin_session(failed_password, true, false, false, true);
+    EXPECT_TRUE(failed_password.empty());
+  }
   std::ofstream(config_path, std::ios::trunc) << "changed";
   std::string rejected_password;
   run_admin_session(rejected_password, true, true, true);

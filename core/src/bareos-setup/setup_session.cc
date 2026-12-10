@@ -124,6 +124,11 @@ std::string Dump(json_t* value)
 
 void Send(WsCodec& ws, json_t* value) { ws.SendText(Dump(value)); }
 
+class CredentialOutputError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
 void SendAdminCredentials(WsCodec& ws,
                           bool peer_is_loopback,
                           const std::string& password)
@@ -137,7 +142,8 @@ void SendAdminCredentials(WsCodec& ws,
               << "  Password: " << password << "\n\n"
               << std::flush;
     if (!std::cerr) {
-      throw std::runtime_error("Could not print admin credentials to stderr.");
+      throw CredentialOutputError(
+          "Could not print admin credentials to stderr.");
     }
     Send(ws, json_pack("{s:s,s:s,s:b}", "type", "admin_credentials", "username",
                        "admin", "password_printed_to_terminal", true));
@@ -891,7 +897,11 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
       Error(ws, "admin", error.what());
       return;
     }
-    SendAdminCredentials(ws, context.peer_is_loopback, password);
+    try {
+      SendAdminCredentials(ws, context.peer_is_loopback, password);
+    } catch (const CredentialOutputError& error) {
+      Error(ws, "admin", error.what());
+    }
     return;
   }
   if (action == "close") {
