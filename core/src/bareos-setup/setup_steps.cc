@@ -152,7 +152,8 @@ void FillRandomBytes(std::vector<unsigned char>& random)
 std::optional<AdminConfigSnapshot> ReadAdminConfig(
     const std::filesystem::path& path)
 {
-  const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  const int fd
+      = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
   if (fd < 0) {
     if (errno == ENOENT) return std::nullopt;
     throw std::runtime_error("Cannot verify the admin configuration: "
