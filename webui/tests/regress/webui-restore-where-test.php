@@ -27,10 +27,11 @@ foreach (array(
     array(str_repeat('a', 1001), false),
     array(str_repeat('é', 500), true),
     array(str_repeat('é', 501), false),
+    array(array('x'), false),
 ) as list($path, $expected)) {
     $input->setValue($path);
     if ($input->isValid() !== $expected) {
-        fwrite(STDERR, 'Unexpected validation result for ' . strlen($path) . " bytes\n");
+        fwrite(STDERR, "Unexpected restore destination validation result\n");
         exit(1);
     }
 }
