@@ -77,68 +77,6 @@ SetupProgress& Progress()
   return progress;
 }
 
-struct AdminConfigSnapshot {
-  std::string contents;
-  dev_t device;
-  ino_t inode;
-};
-
-std::optional<AdminConfigSnapshot> ReadAdminConfig(
-    const std::filesystem::path& path)
-{
-  const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-  if (fd < 0) {
-    if (errno == ENOENT) return std::nullopt;
-    throw std::runtime_error("Cannot verify the admin configuration: "
-                             + std::string(strerror(errno)));
-  }
-  struct DescriptorGuard {
-    int fd;
-    ~DescriptorGuard() { close(fd); }
-  } guard{fd};
-
-  struct stat metadata{};
-  if (fstat(fd, &metadata) != 0) {
-    throw std::runtime_error("Cannot inspect the admin configuration: "
-                             + std::string(strerror(errno)));
-  }
-  if (!S_ISREG(metadata.st_mode)) {
-    throw std::runtime_error(
-        "The admin configuration is no longer a regular "
-        "file.");
-  }
-
-  std::string contents;
-  std::array<char, 4096> buffer{};
-  while (true) {
-    const ssize_t count = read(fd, buffer.data(), buffer.size());
-    if (count < 0) {
-      if (errno == EINTR) continue;
-      throw std::runtime_error("Cannot read the admin configuration: "
-                               + std::string(strerror(errno)));
-    }
-    if (count == 0) break;
-    if (contents.size() + static_cast<size_t>(count) > 65536) {
-      throw std::runtime_error(
-          "The admin configuration is unexpectedly large.");
-    }
-    contents.append(buffer.data(), static_cast<size_t>(count));
-  }
-  return AdminConfigSnapshot{std::move(contents), metadata.st_dev,
-                             metadata.st_ino};
-}
-
-std::string AdminConfigContents(std::string_view password)
-{
-  return "Console {\n"
-         "  Name = admin\n"
-         "  Password = \"" + std::string(password)
-         + "\"\n"
-           "  Profile = \"webui-admin\"\n"
-           "  TLS Enable = No\n"
-           "}\n";
-}
-
 void RememberAdminConfig(std::string password,
                          const AdminConfigSnapshot& snapshot)
 {

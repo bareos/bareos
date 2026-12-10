@@ -124,10 +124,32 @@ struct AdminConfigRecoveryNotice {
   std::string config_path;
   bool write_attempted = false;
   bool setup_complete = false;
+  std::optional<AdminConfigSnapshot> created{};
 
   ~AdminConfigRecoveryNotice()
   {
     if (!write_attempted || setup_complete) return;
+    if (created) {
+      try {
+        const auto current = ReadAdminConfig(config_path);
+        if (current && *current == *created) {
+          std::error_code error;
+          if (std::filesystem::remove(config_path, error)) {
+            std::cerr << "Removed the wizard-created admin configuration at "
+                      << config_path << "; setup can be retried.\n"
+                      << "Installed packages and other changes were not "
+                         "rolled back.\n";
+            return;
+          }
+          std::cerr << "Could not remove the wizard-created admin "
+                       "configuration: "
+                    << (error ? error.message() : "file is missing") << "\n";
+        }
+      } catch (const std::exception& error) {
+        std::cerr << "Could not verify the wizard-created admin configuration: "
+                  << error.what() << "\n";
+      }
+    }
     std::cerr
         << "Setup did not complete. An admin configuration may have been "
            "created at "
@@ -569,13 +591,18 @@ static int RunWizard(SetupContext& context,
       return 1;
     }
     admin_password = GenerateSetupSecret();
-    const std::string resource
-        = "Console {\n  Name = admin\n  Password = \"" + admin_password
-          + "\"\n  Profile = \"webui-admin\"\n  TLS Enable = No\n}\n";
+    const std::string resource = AdminConfigContents(admin_password);
     admin_recovery.write_attempted = true;
     if (!RunWithInput(BuildExclusiveConfigWriteCmd(admin_config_path), resource,
                       context, {admin_password})) {
       return 1;
+    }
+    admin_recovery.created = ReadAdminConfig(admin_config_path);
+    if (!admin_recovery.created
+        || admin_recovery.created->contents != resource) {
+      admin_recovery.created.reset();
+      throw std::runtime_error(
+          "The admin configuration was not written as expected.");
     }
     if (!Run(Chown({"root:bareos", admin_config_path}), context)) { return 1; }
     if (!Run(Systemctl({"restart", "bareos-dir"}), context)) return 1;

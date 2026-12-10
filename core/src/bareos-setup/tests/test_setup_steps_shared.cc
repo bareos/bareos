@@ -866,16 +866,19 @@ TEST(BareosSetupUnattended, ReportsAdminConfigurationWriteFailure)
   EXPECT_NE(output.find("may have been created"), std::string::npos);
 }
 
-TEST(BareosSetupUnattended, ExplainsRecoveryAfterWebUiSetupFailure)
+TEST(BareosSetupUnattended, RemovesCreatedAdminConfigAfterWebUiSetupFailure)
 {
   FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
                       "systemctl", "su", "postgresql-setup", "install", "chown",
                       "a2enmod", "a2ensite", "a2enflag", "openssl", "chmod",
                       "setfacl", "bareos-dir"});
   tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
-  tools.SetToolScript("systemctl",
-                      "if [ \"$1\" = is-active ]; then exit 9; fi\nexit 0\n");
   const auto config_path = tools.directory() / "admin.conf";
+  const auto saved_config_path = tools.directory() / "saved-admin.conf";
+  tools.SetToolScript("systemctl", "if [ \"$1\" = is-active ]; then cp '"
+                                       + config_path.string() + "' '"
+                                       + saved_config_path.string()
+                                       + "'; exit 9; fi\nexit 0\n");
   SetupContext context;
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
@@ -887,12 +890,10 @@ TEST(BareosSetupUnattended, ExplainsRecoveryAfterWebUiSetupFailure)
   const auto output = testing::internal::GetCapturedStdout();
   const auto errors = testing::internal::GetCapturedStderr();
   EXPECT_EQ(result, 1) << output << errors;
-  EXPECT_NE(errors.find(config_path.string()), std::string::npos);
-  EXPECT_NE(errors.find("securely back it up"), std::string::npos);
-  EXPECT_NE(errors.find("not overwrite it"), std::string::npos);
+  EXPECT_FALSE(std::filesystem::exists(config_path)) << errors;
   EXPECT_NE(errors.find("not rolled back"), std::string::npos);
-  std::ifstream config(config_path);
-  const std::string content((std::istreambuf_iterator<char>(config)),
+  std::ifstream saved_config(saved_config_path);
+  const std::string content((std::istreambuf_iterator<char>(saved_config)),
                             std::istreambuf_iterator<char>());
   const auto password_start = content.find("Password = \"");
   ASSERT_NE(password_start, std::string::npos);
@@ -903,6 +904,79 @@ TEST(BareosSetupUnattended, ExplainsRecoveryAfterWebUiSetupFailure)
   ASSERT_FALSE(password.empty());
   EXPECT_EQ(output.find(password), std::string::npos);
   EXPECT_EQ(errors.find(password), std::string::npos);
+
+  tools.SetToolScript("systemctl", "exit 0\n");
+  EXPECT_EQ(
+      RunUnattendedSetupForTests(
+          context, options, (tools.directory() / "catalog-marker").string(),
+          config_path.string()),
+      0);
+  EXPECT_TRUE(std::filesystem::exists(config_path));
+}
+
+TEST(BareosSetupUnattended, PreservesChangedAdminConfigAfterSetupFailure)
+{
+  for (const bool replace : {false, true}) {
+    SCOPED_TRACE(replace);
+    FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
+                        "systemctl", "su", "postgresql-setup", "install",
+                        "chown", "a2enmod", "a2ensite", "a2enflag", "openssl",
+                        "chmod", "setfacl", "bareos-dir"});
+    tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
+    const auto config_path = tools.directory() / "admin.conf";
+    const auto change
+        = replace ? "cp '" + config_path.string() + "' '" + config_path.string()
+                        + ".replacement' && mv '" + config_path.string()
+                        + ".replacement' '" + config_path.string() + "'"
+                  : "printf 'administrator changed this file\\n' > '"
+                        + config_path.string() + "'";
+    tools.SetToolScript("systemctl", "if [ \"$1\" = is-active ]; then\n  "
+                                         + change + "\n  exit 9\nfi\nexit 0\n");
+    SetupContext context;
+    UnattendedSetupOptions options;
+    options.override_repository_urls = {"https://ci.example/build/EL_9"};
+    testing::internal::CaptureStderr();
+    const int result = RunUnattendedSetupForTests(
+        context, options, (tools.directory() / "catalog-marker").string(),
+        config_path.string());
+    const auto errors = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(result, 1);
+    EXPECT_TRUE(std::filesystem::exists(config_path));
+    std::ifstream config(config_path);
+    const std::string content((std::istreambuf_iterator<char>(config)),
+                              std::istreambuf_iterator<char>());
+    if (replace) {
+      EXPECT_NE(content.find("Profile = \"webui-admin\""), std::string::npos);
+    } else {
+      EXPECT_EQ(content, "administrator changed this file\n");
+    }
+    EXPECT_NE(errors.find(config_path.string()), std::string::npos);
+  }
+}
+
+TEST(BareosSetupUnattended, PreservesExistingAdminConfig)
+{
+  FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper",
+                      "systemctl", "su", "postgresql-setup", "install", "chown",
+                      "a2enmod", "a2ensite", "a2enflag", "openssl", "chmod",
+                      "setfacl", "bareos-dir"});
+  tools.SetToolScript("curl", "printf 'URL=\"https://example/repo\"\\n'\n");
+  const auto config_path = tools.directory() / "admin.conf";
+  std::ofstream(config_path) << "existing administrator configuration\n";
+  SetupContext context;
+  UnattendedSetupOptions options;
+  options.override_repository_urls = {"https://ci.example/build/EL_9"};
+  testing::internal::CaptureStderr();
+  const int result = RunUnattendedSetupForTests(
+      context, options, (tools.directory() / "catalog-marker").string(),
+      config_path.string());
+  const auto errors = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(result, 1);
+  std::ifstream config(config_path);
+  const std::string content((std::istreambuf_iterator<char>(config)),
+                            std::istreambuf_iterator<char>());
+  EXPECT_EQ(content, "existing administrator configuration\n");
+  EXPECT_NE(errors.find("Refusing to continue"), std::string::npos);
 }
 
 TEST(BareosSetupUnattended, PropagatesPackageInstallationFailure)
