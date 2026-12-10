@@ -32,6 +32,7 @@
 #include "dird/job_trigger.h"
 
 #include <condition_variable>
+#include <set>
 
 typedef struct s_tree_root TREE_ROOT;
 
@@ -176,7 +177,7 @@ struct DirectorJcrImpl {
 
   // this is a list of all volumes that the director wrote in the BSR that
   // got sent to the SD.
-  std::vector<std::string> read_volumes;
+  std::set<std::string> read_volumes;
 };
 /* clang-format on */
 

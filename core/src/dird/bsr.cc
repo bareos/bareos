@@ -433,7 +433,7 @@ static uint32_t write_bsr_item(RestoreBootstrapRecord* bsr,
                           bsr->VolParams[i].MediaType);
     }
 
-    ua->jcr->dir_impl->read_volumes.push_back(bsr->VolParams[i].VolumeName);
+    ua->jcr->dir_impl->read_volumes.emplace(bsr->VolParams[i].VolumeName);
 
     PrintBsrItem(buffer, "Storage=\"%s\"\n", bsr->VolParams[i].Storage);
     PrintBsrItem(buffer, "Volume=\"%s\"\n", bsr->VolParams[i].VolumeName);
