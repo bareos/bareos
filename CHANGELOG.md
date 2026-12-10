@@ -95,6 +95,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - plugins: add bareos-proxmox-qmp-plugin [PR #2905]
 - stored: rework timed checkpoint handling [PR #2963]
 - core: enable wildcards in SAN & use default openssl CAs [PR #2962]
+- sd reservation: fix some problems that can lead to endless loops [PR #2669]
 
 ### Removed
 - dird: deprecate Pool->FileRetention, Pool->JobRetention, WriteVerifyList [PR #2567]
@@ -2398,6 +2399,7 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2663]: https://github.com/bareos/bareos/pull/2663
 [PR #2664]: https://github.com/bareos/bareos/pull/2664
 [PR #2665]: https://github.com/bareos/bareos/pull/2665
+[PR #2669]: https://github.com/bareos/bareos/pull/2669
 [PR #2670]: https://github.com/bareos/bareos/pull/2670
 [PR #2671]: https://github.com/bareos/bareos/pull/2671
 [PR #2681]: https://github.com/bareos/bareos/pull/2681
