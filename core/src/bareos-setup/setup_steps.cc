@@ -455,8 +455,8 @@ int PrepareTapeSupport(const SetupContext& context,
   const auto refresh = os.pkg_mgr == PackageManager::Zypper
                            ? Zypper({"--non-interactive", "refresh"})
                        : os.pkg_mgr == PackageManager::Dnf
-                           ? Dnf({"makecache", "--refresh"})
-                           : Yum({"makecache"});
+                           ? Dnf({"makecache", "--refresh", "-y"})
+                           : Yum({"makecache", "-y"});
   if (context.dry_run()) {
     output("Dry run: tape dependency availability was not checked.", "stdout");
     output("[preview, if dependencies are unavailable] "
@@ -507,15 +507,15 @@ int PrepareTapeSupport(const SetupContext& context,
       return std::nullopt;
     }
     if (names.size() == 2) return true;
-    const std::vector<std::string> arguments{"--quiet", "repoquery", "--qf",
-                                             "%{name}", "mt-st",     "mtx"};
+    const std::vector<std::string> arguments{
+        "--quiet", "repoquery", "--qf", "%{name}", "mt-st", "mtx", "-y"};
     const int result = context.Run(
         os.pkg_mgr == PackageManager::Dnf ? Dnf(arguments) : Yum(arguments),
         collect);
     if (result != 0) {
       output(
-          "Cannot query tape dependencies. Install the vendor's repoquery "
-          "plugin (dnf-plugins-core for DNF) and repair repository errors.",
+          "Cannot query tape dependencies; check the package manager output "
+          "and repository configuration.",
           "stderr");
       return std::nullopt;
     }

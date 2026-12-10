@@ -570,6 +570,35 @@ TEST(BareosSetupTape, AddsRepositoriesOnlyForMissingDependenciesWithConsent)
   context.Remove(marker);
 }
 
+TEST(BareosSetupTape, QueriesAndRefreshesRepositoriesNonInteractively)
+{
+  for (const auto& [manager, tool] : {std::pair{PackageManager::Dnf, "dnf"},
+                                      std::pair{PackageManager::Yum, "yum"}}) {
+    FakeToolPath tools({tool, "rpm", "subscription-manager"});
+    SetupContext context;
+    OsInfo os;
+    os.distro = "rhel";
+    os.version = "9.4";
+    os.arch = "x86_64";
+    os.pkg_mgr = manager;
+    TapeSupportOptions options{true, true};
+    const auto marker = tools.directory() / "enabled";
+    tools.SetToolScript(
+        tool,
+        "case \" $* \" in *\" -y \"*) ;; *) exit 1 ;; esac\n"
+        "case \" $* \" in *\" repoquery \"*) "
+        "if [ -f '"
+            + marker.string()
+            + "' ]; then printf 'mt-st\\nmtx\\n'; "
+              "else printf 'mt-st\\n'; fi ;; esac\n");
+    tools.SetToolScript("subscription-manager",
+                        "touch '" + marker.string() + "'\n");
+    const auto output = [](std::string_view, std::string_view) {};
+    EXPECT_EQ(PrepareTapeSupport(context, os, options, output), 0);
+    EXPECT_TRUE(std::filesystem::exists(marker));
+  }
+}
+
 TEST(BareosSetupTape, RetainsSuseFallbackOnlyWithoutRepositoryConsent)
 {
   FakeToolPath tools({"zypper", "SUSEConnect"});
