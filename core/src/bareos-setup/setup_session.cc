@@ -124,6 +124,26 @@ std::string Dump(json_t* value)
 
 void Send(WsCodec& ws, json_t* value) { ws.SendText(Dump(value)); }
 
+void SendAdminCredentials(WsCodec& ws,
+                          bool peer_is_loopback,
+                          const std::string& password)
+{
+  if (peer_is_loopback) {
+    Send(ws, json_pack("{s:s,s:s,s:s}", "type", "admin_credentials", "username",
+                       "admin", "password", password.c_str()));
+  } else {
+    std::cerr << "\nBareos WebUI admin credentials:\n"
+              << "  Username: admin\n"
+              << "  Password: " << password << "\n\n"
+              << std::flush;
+    if (!std::cerr) {
+      throw std::runtime_error("Could not print admin credentials to stderr.");
+    }
+    Send(ws, json_pack("{s:s,s:s,s:b}", "type", "admin_credentials", "username",
+                       "admin", "password_printed_to_terminal", true));
+  }
+}
+
 void Error(WsCodec& ws, const std::string& step, const std::string& message)
 {
   Send(ws, json_pack("{s:s,s:s,s:s}", "type", "error", "step", step.c_str(),
@@ -710,16 +730,7 @@ int CreateAdmin(WsCodec& ws, const SessionContext& context)
   if (Run(Systemctl({"restart", "bareos-dir"}), ws, context, {password}) != 0) {
     return 1;
   }
-  if (context.peer_is_loopback) {
-    Send(ws, json_pack("{s:s,s:s,s:s}", "type", "admin_credentials", "username",
-                       username.data(), "password", password.c_str()));
-  } else {
-    std::cerr << "\nBareos WebUI admin credentials:\n"
-              << "  Username: " << username << "\n"
-              << "  Password: " << password << "\n\n";
-    Send(ws, json_pack("{s:s,s:s,s:b}", "type", "admin_credentials", "username",
-                       username.data(), "password_printed_to_terminal", true));
-  }
+  SendAdminCredentials(ws, context.peer_is_loopback, password);
   return 0;
 }
 
@@ -880,14 +891,7 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
       Error(ws, "admin", error.what());
       return;
     }
-    if (context.peer_is_loopback) {
-      Send(ws, json_pack("{s:s,s:s,s:s}", "type", "admin_credentials",
-                         "username", "admin", "password", password.c_str()));
-    } else {
-      Send(ws,
-           json_pack("{s:s,s:s,s:b}", "type", "admin_credentials", "username",
-                     "admin", "password_printed_to_terminal", true));
-    }
+    SendAdminCredentials(ws, context.peer_is_loopback, password);
     return;
   }
   if (action == "close") {
