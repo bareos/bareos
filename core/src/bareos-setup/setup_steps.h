@@ -26,13 +26,27 @@
 #ifndef BAREOS_BAREOS_SETUP_SETUP_STEPS_H_
 #define BAREOS_BAREOS_SETUP_SETUP_STEPS_H_
 
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <sys/types.h>
 #include <vector>
 
 #include "command_runner.h"
 #include "os_detector.h"
+
+struct AdminConfigSnapshot {
+  std::string contents;
+  dev_t device;
+  ino_t inode;
+
+  bool operator==(const AdminConfigSnapshot&) const = default;
+};
+
+std::optional<AdminConfigSnapshot> ReadAdminConfig(
+    const std::filesystem::path& path);
+std::string AdminConfigContents(std::string_view password);
 
 /** Validate the small set of values accepted from the wizard. */
 bool IsSupportedSetupPlatform(const std::string& distro,
