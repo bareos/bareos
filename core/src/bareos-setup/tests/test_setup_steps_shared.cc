@@ -39,6 +39,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <thread>
@@ -81,6 +82,17 @@ TEST(BareosSetupStepsShared, RewritesOnlyRepositoryUrlAssignment)
       std::runtime_error);
   EXPECT_THROW(RewriteSetupRepositoryScript(script, "file:///tmp/repo"),
                std::invalid_argument);
+}
+
+TEST(BareosSetupStepsShared, RejectsFifoAdminConfigWithoutBlocking)
+{
+  SetupContext context;
+  const auto temporary = context.CreateTemporaryFile("admin-config-fifo");
+  const auto config_path = temporary.parent_path() / "admin.conf";
+  ASSERT_EQ(mkfifo(config_path.c_str(), 0600), 0);
+  EXPECT_THROW(ReadAdminConfig(config_path), std::runtime_error);
+  std::filesystem::remove(config_path);
+  context.Remove(temporary);
 }
 
 TEST(BareosSetupStepsShared, BuildsDefaultPackageListForDnf)
