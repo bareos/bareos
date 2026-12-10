@@ -7,11 +7,11 @@ Installing the Bareos Server
    pair: Bareos; Installation
    pair: Installation; Linux
 
-If you are like me, you want to get Bareos running immediately to get a feel for it, then later you want to go back and read about all the details. This chapter attempts to accomplish just that: get you going quickly without all the details.
+This chapter explains how to get a Bareos server up and running. Later chapters cover configuration and operation in detail.
 
 Bareos comes prepackaged for a number of Linux distributions. Additional information can be found in the chapter :ref:`Operating Systems <SupportedOSes>`.
 
-On supported Linux distributions, the preferred way to install a single-host Bareos server is the :command:`bareos-setup` tool. Download the standalone :command:`bareos-setup` binary manually, copy it to the target host, and execute it as an administrator. The tool detects the platform, configures the Bareos repository, installs the required packages, prepares the local catalog where required, creates an initial WebUI administrator, enables the required services, and verifies that they are active.
+On supported Linux distributions, the preferred way to install a single-host Bareos server is the :command:`bareos-setup` tool. Download the self-extracting :file:`bareos-setup.run` bundle manually, copy it to the target host, and execute it as an administrator. The tool detects the platform, configures the Bareos repository, installs the required packages, prepares the local catalog where required, creates an initial WebUI administrator, enables the required services, and verifies that they are active.
 
 For custom, distributed, non-standard, or non-Linux installations, use the manual installation instructions below as the second option.
 
@@ -20,22 +20,30 @@ Preferred option: install with bareos-setup
 
 The :command:`bareos-setup` tool is intended for installing a Bareos server on a supported Linux distribution. It is available as a web based wizard and as a terminal UI (TUI).
 
+The bundle automatically selects the executable for the host architecture:
+x86-64 or ARM64. A bundle may contain only one of these architectures; it
+reports an error if the executable for the host is not included.
+
+Run the bundle with :command:`sh`. When passing options to
+:command:`bareos-setup`, put ``--`` between the bundle name and the options,
+as shown below.
+
 Web based installation
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Run :command:`bareos-setup` on the target Linux host:
+Run the bundle on the target Linux host:
 
 .. code-block:: shell-session
    :caption: Start the Bareos setup web wizard
 
-   root@host:~# ./bareos-setup
+   root@host:~# sh bareos-setup.run
 
 By default, the setup service listens only on the local loopback interface and opens a browser automatically. On headless systems, use ``--no-browser`` and open the printed URL manually:
 
 .. code-block:: shell-session
    :caption: Start the Bareos setup web wizard without opening a browser
 
-   root@host:~# ./bareos-setup --no-browser
+   root@host:~# sh bareos-setup.run -- --no-browser
    Open this URL in your browser: http://127.0.0.1:19101/?token=...
 
 The URL contains a setup token and should be treated as sensitive.
@@ -57,7 +65,7 @@ Leave that session open, start the wizard in it, and open the printed ``http://1
 .. code-block:: shell-session
    :caption: Start the wizard inside the forwarded session
 
-   root@server:~# ./bareos-setup --no-browser
+   root@server:~# sh bareos-setup.run -- --no-browser
 
 All traffic is then encrypted and authenticated by SSH, and the setup service still listens only on the server's loopback interface. Because the browser reaches the wizard through the tunnel, the connection is a local one from the server's point of view, so the wizard also accepts Bareos Subscription credentials directly in the browser.
 
@@ -66,7 +74,7 @@ Alternatively, the setup service can be bound to a reachable interface:
 .. code-block:: shell-session
    :caption: Listen on all interfaces
 
-   root@host:~# ./bareos-setup --listen 0.0.0.0 --no-browser
+   root@host:~# sh bareos-setup.run -- --listen 0.0.0.0 --no-browser
 
 Use this only on a trusted network. The setup wizard executes privileged commands as root or through sudo, the setup token in the URL is the only access control, and the connection is not encrypted. For that reason the wizard does not accept Bareos Subscription credentials in the browser over such a connection; it asks for them on the terminal it is running on instead. Prefer the SSH tunnel above.
 
@@ -90,21 +98,21 @@ If no browser is available, run the same setup flow in terminal UI mode:
 .. code-block:: shell-session
    :caption: Start the Bareos setup terminal UI
 
-   root@host:~# ./bareos-setup --tui
+   root@host:~# sh bareos-setup.run -- --tui
 
 The TUI asks whether to use the Bareos Community or Bareos Subscription repository. When using the subscription repository, enter your subscription credentials when prompted. The credentials are passed to :command:`curl` through standard input configuration and are not placed on the command line.
 
 At the end of a successful TUI installation, the generated WebUI administrator password is printed in the terminal. Store it safely.
 
-Unattended installation (Jenkins)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Unattended installation
+~~~~~~~~~~~~~~~~~~~~~~~
 
 Use ``--unattended`` to install a complete Linux server without starting a
 browser, HTTP listener, or terminal prompts:
 
 .. code-block:: shell-session
 
-   root@host:~# ./bareos-setup --unattended
+   root@host:~# sh bareos-setup.run -- --unattended
 
 Without a repository override, setup selects the Community repository for the
 detected distribution and executes its repository helper unchanged, using the
@@ -115,7 +123,7 @@ For a CI staging repository, pass an explicit override:
 
 .. code-block:: shell-session
 
-   root@host:~# ./bareos-setup --unattended \
+   root@host:~# sh bareos-setup.run -- --unattended \
        --override-repo-url https://ci.example/packages/build/Debian_12
 
 The override URL must include the distribution directory containing
@@ -199,26 +207,6 @@ it does not abort. Instead it offers a manual choice of the repository to
 install from, in both the web wizard and the TUI. A distribution that declares
 a compatible family through ``ID_LIKE`` in :file:`/etc/os-release` is used to
 preselect a matching suggestion.
-
-The following repositories can be selected:
-
-.. list-table::
-   :header-rows: 1
-
-   * - Distribution family
-     - Repositories
-   * - RHEL and rebuilds
-     - ``EL_8``, ``EL_9``, ``EL_10``
-   * - Debian
-     - ``Debian_11``, ``Debian_12``, ``Debian_13``
-   * - Ubuntu
-     - ``xUbuntu_22.04``, ``xUbuntu_24.04``, ``xUbuntu_26.04``
-   * - Fedora
-     - ``Fedora_43``, ``Fedora_44``
-   * - SUSE
-     - ``SUSE_15``, ``SUSE_16``
-
-The selected repository is checked for availability before it is added, so a wrong choice fails immediately instead of part-way through the installation.
 
 .. warning::
 
