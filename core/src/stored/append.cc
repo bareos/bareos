@@ -391,9 +391,11 @@ bool DoAppendData(JobControlRecord* jcr, BareosSocket* bs, const char* what)
    * and 3. for the MD5 if any. */
   jcr->run_time = time(NULL); /* start counting time for rates */
 
-  const bool checkpoints_enabled
-      = me->checkpoint_interval > 0 || me->checkpoint_at_file_mark;
-  CheckpointHandler checkpoint_handler(me->checkpoint_interval);
+  std::optional<CheckpointHandler> checkpoint_handler;
+  if (me->checkpoint_interval > 0 || me->checkpoint_at_file_mark) {
+    checkpoint_handler.emplace(std::chrono::seconds{me->checkpoint_interval});
+  }
+
 
   std::vector<ProcessedFile> processed_files{};
 
@@ -534,7 +536,7 @@ bool DoAppendData(JobControlRecord* jcr, BareosSocket* bs, const char* what)
           // this does not really make sense, so we should "restart"
           // the timer.
 
-          if (checkpoints_enabled) { checkpoint_handler.ResetTimer(); }
+          if (checkpoint_handler) { checkpoint_handler->ResetTimer(); }
         }
       }
 
@@ -581,23 +583,23 @@ bool DoAppendData(JobControlRecord* jcr, BareosSocket* bs, const char* what)
         if (block_changed) {
           current_block_number = jcr->sd_impl->dcr->block->BlockNumber;
           if (SaveFullyProcessedFilesAttributes(jcr, processed_files)) {
-            if (checkpoints_enabled) {
-              checkpoint_handler.SetReadyForCheckpoint();
+            if (checkpoint_handler) {
+              checkpoint_handler->SetReadyForCheckpoint();
             }
           }
         }
 
-        if (checkpoints_enabled && checkpoint_handler.IsReadyForCheckpoint()) {
+        if (checkpoint_handler && checkpoint_handler->IsReadyForCheckpoint()) {
           auto* dcr = jcr->sd_impl->dcr;
           if (volume_changed) {
-            checkpoint_handler.DoVolumeChangeBackupCheckpoint(jcr);
+            checkpoint_handler->DoVolumeChangeBackupCheckpoint(jcr);
             current_volumeid = dcr->VolMediaId;
             dcr->FileMarkWritten = false;
           } else if (me->checkpoint_at_file_mark && dcr->FileMarkWritten) {
-            checkpoint_handler.DoFileMarkCheckpoint(jcr);
+            checkpoint_handler->DoFileMarkCheckpoint(jcr);
             dcr->FileMarkWritten = false;
           } else {
-            checkpoint_handler.DoTimedCheckpoint(jcr);
+            checkpoint_handler->DoTimedCheckpoint(jcr);
           }
         }
       }

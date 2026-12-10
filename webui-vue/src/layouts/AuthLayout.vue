@@ -2,6 +2,7 @@
   <q-layout view="hHh lpR fFf" style="background: linear-gradient(#ffffff, #0075be); min-height: 100vh">
     <q-page-container>
       <InsecureConnectionBanner />
+      <SubscriptionPreviewBanner />
       <router-view />
     </q-page-container>
   </q-layout>
@@ -9,4 +10,5 @@
 
 <script setup>
 import InsecureConnectionBanner from '../components/InsecureConnectionBanner.vue'
+import SubscriptionPreviewBanner from '../components/SubscriptionPreviewBanner.vue'
 </script>

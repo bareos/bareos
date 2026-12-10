@@ -132,6 +132,12 @@
         </q-card-section>
       </q-card>
     </div>
+    <div v-if="isSubscriptionPackage" class="login-offering" data-testid="login-subscription-offering">
+      <CommercialOfferingCard subscription compact />
+    </div>
+    <div v-else class="login-offering" data-testid="login-commercial-offering">
+      <CommercialOfferingCard :kind="WEBUI_BUILD_KIND" compact />
+    </div>
 
     <div class="login-language-anchor">
       <LanguageSelect v-model="localeRef" hide-label class="login-language-select" />
@@ -166,10 +172,15 @@ import {
   SESSION_AUTH_PASSWORD,
 } from '../utils/sessionApi.js'
 import LanguageSelect from '../components/LanguageSelect.vue'
+import CommercialOfferingCard from '../components/CommercialOfferingCard.vue'
+import { WEBUI_BUILD_KIND } from '../utils/commercialOffering.js'
+import { useSubscriptionPreviewStore } from '../stores/subscriptionPreview.js'
 import bareosLogo from '../assets/bareos-logo-small.png'
 
 const auth     = useAuthStore()
 const director = useDirectorStore()
+const preview = useSubscriptionPreviewStore()
+const isSubscriptionPackage = computed(() => preview.showSubscription)
 const route    = useRoute()
 const settings = useSettingsStore()
 const router   = useRouter()
@@ -576,6 +587,16 @@ async function skipFailedDirectors() {
   color: white;
   border-radius: 8px 8px 0 0;
   background: var(--q-primary);
+}
+
+.login-offering {
+  width: min(420px, calc(100vw - 32px));
+  padding: 24px;
+}
+
+.login-offering :deep(.commercial-offering-card) {
+  border-radius: 8px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
 }
 
 .login-card-logo {
