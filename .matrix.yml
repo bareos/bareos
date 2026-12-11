@@ -14,10 +14,10 @@ PACKAGE_TEST_POLICY:
 
 OS:
   VueTests:
-    "Unit":
+    "UnitAndBrowser":
       TYPE: scripted
       IMAGE: webuitest
-      BUILD_SCRIPT: bareos/devtools/test-vue-unit.sh
+      BUILD_SCRIPT: bareos/devtools/test-vue.sh
       FINISH_SCRIPT: CD/sanitize/finish-sanitize.sh
       ARCH:
         - x86_64

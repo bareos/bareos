@@ -20,20 +20,38 @@
 
 set -euo pipefail
 
+npm ci --prefix bareos-setup-vue
+npm ci --prefix webui-vue
+npm exec --prefix webui-vue -- playwright install ffmpeg
+
 cmake -S . -B cmake-build \
   -DBUILD_TESTING=ON \
   -DBAREOS_ENABLE_VUE_TESTS=ON \
   -DENABLE_BAREOS_SETUP=ON \
   -DENABLE_WEBUI=ON \
-  -DENABLE_SYSTEMTESTS=OFF
+  -DENABLE_SYSTEMTESTS=ON \
+  -Dpostgresql=ON \
+  -Dhostname=localhost
 
-npm ci --prefix bareos-setup-vue
-npm ci --prefix webui-vue
+cmake --build cmake-build --parallel "$(nproc)"
 
-test_regex='^(bareos-setup:vue|webui-vue:unit)$'
-if ! LC_ALL=C ctest --test-dir cmake-build --parallel "$(nproc)" -N -R "$test_regex" \
-  | grep -q 'Total Tests: 2$'; then
-  echo "Both Vue unit test suites must be registered" >&2
+pg_dir="$(mktemp -d /tmp/bareos-vue-pg.XXXXXX)"
+pg_started=false
+trap 'if "$pg_started"; then pg_ctl -D "$pg_dir/data" -m fast -w stop || exit 1; fi; rm -rf -- "$pg_dir"' EXIT
+export PGHOST="$pg_dir"
+export PGDATABASE=postgres
+initdb -D "$pg_dir/data" -A trust --no-instructions
+pg_ctl -D "$pg_dir/data" -l "$pg_dir/postgres.log" \
+  -o "-k $pg_dir -c listen_addresses=''" -w start
+pg_started=true
+createuser regress
+
+test_regex='^(bareos-setup:vue|webui-vue:(unit|admin-smoke|readonly-smoke|testuser-smoke|testuser-tls-psk-smoke|admin-smoke-multi-director))$'
+test_list="$(LC_ALL=C ctest --test-dir cmake-build -N -FA '.*' -R "$test_regex")"
+if ! grep -q 'Total Tests: 7$' <<<"$test_list" \
+  || grep -q '(Disabled)' <<<"$test_list"; then
+  echo "Both Vue unit suites and all five browser profiles must be enabled:" >&2
+  echo "$test_list" >&2
   exit 1
 fi
 
