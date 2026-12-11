@@ -578,7 +578,10 @@ static bool CreateBootstrapFile(JobControlRecord& jcr,
   }
 
   UaContext ua{&jcr};
-  AddVolumeInformationToBsr(&ua, rx.bsr.get());
+  if (!AddVolumeInformationToBsr(&ua, rx.bsr.get())) {
+    Jmsg(&jcr, M_ERROR, 0, "Could not enrich bsr with volume information\n");
+    return false;
+  }
   jcr.dir_impl->ExpectedFiles = WriteBsrFile(&ua, rx);
   Dmsg1(10, "Found %" PRIu32 " files to consolidate.\n",
         jcr.dir_impl->ExpectedFiles);

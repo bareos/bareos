@@ -218,34 +218,6 @@ bool StorageDaemonDeviceControlRecord::DirFindNextAppendableVolume()
 
   std::size_t unwanted_volumes_count = 0;
 
-  if (jcr->sd_impl->VolList && jcr->sd_impl->NumReadVolumes > 0) {
-    auto* current = jcr->sd_impl->VolList;
-    for (int i = 0; i < jcr->sd_impl->NumReadVolumes; i++) {
-      if (!current) {
-        Jmsg(jcr, M_ERROR, 0,
-             "Job is supposed to have %d read volumes, but only %d were "
-             "found.\n",
-             jcr->sd_impl->NumReadVolumes, i);
-        return false;
-      }
-
-      if (i > 0) { unwanted_volumes += ','; }
-
-      unwanted_volumes_count += 1;
-      unwanted_volumes += current->VolumeName;
-
-      current = current->next;
-    }
-
-    if (current) {
-      Jmsg(jcr, M_ERROR, 0,
-           "Job is supposed to have %d read volumes, but %s is also in its "
-           "list.\n",
-           jcr->sd_impl->NumReadVolumes, current->VolumeName);
-      return false;
-    }
-  }
-
   Dmsg2(debuglevel, "DirFindNextAppendableVolume: reserved=%d Vol=%s\n",
         IsReserved(), VolumeName);
 

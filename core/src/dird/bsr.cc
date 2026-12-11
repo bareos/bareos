@@ -230,17 +230,31 @@ bool AddVolumeInformationToBsr(UaContext* ua, RestoreBootstrapRecord* bsr)
       bsr->VolCount = 0;    /*   there are no volumes */
       continue;
     }
-    if (DbLocker _{ua->db}; (bsr->VolCount = ua->db->GetJobVolumeParameters(
-                                 ua->jcr, bsr->JobId, &bsr->VolParams))
-                            == 0) {
-      ua->ErrorMsg(T_("Unable to get Job Volume Parameters. ERR=%s\n"),
+    bsr->VolCount = 0;
+
+    if (bsr->VolParams) {
+      free(bsr->VolParams);
+      bsr->VolParams = NULL;
+    }
+
+    std::vector<VolumeParameters> VolParams;
+
+    if (DbLocker _{ua->db};
+        !ua->db->GetJobVolumeParameters(ua->jcr, bsr->JobId, &VolParams)) {
+      ua->ErrorMsg("Unable to get Job Volume Parameters. ERR=%s\n",
                    ua->db->strerror());
-      if (bsr->VolParams) {
-        free(bsr->VolParams);
-        bsr->VolParams = NULL;
-      }
       return false;
     }
+    if (VolParams.empty()) {
+      ua->ErrorMsg("No volumes found for job %" PRIu32 " \n", bsr->JobId);
+      return false;
+    }
+    bsr->VolParams = (VolumeParameters*)malloc(VolParams.size()
+                                               * sizeof(VolumeParameters));
+    for (size_t i = 0; i < VolParams.size(); ++i) {
+      bsr->VolParams[i] = VolParams[i];
+    }
+    bsr->VolCount = VolParams.size();
   }
   return true;
 }
@@ -418,6 +432,8 @@ static uint32_t write_bsr_item(RestoreBootstrapRecord* bsr,
       FindStorageResource(ua, rx, bsr->VolParams[i].Storage,
                           bsr->VolParams[i].MediaType);
     }
+
+    ua->jcr->dir_impl->read_volumes.emplace(bsr->VolParams[i].VolumeName);
 
     PrintBsrItem(buffer, "Storage=\"%s\"\n", bsr->VolParams[i].Storage);
     PrintBsrItem(buffer, "Volume=\"%s\"\n", bsr->VolParams[i].VolumeName);

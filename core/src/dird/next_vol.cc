@@ -78,6 +78,16 @@ int FindNextVolumeForAppend(JobControlRecord* jcr,
                             bool prune)
 {
   auto unwanted_volumes = parse_unwanted_volumes(unwanted_volumes_str);
+
+  /* The SD sends us a list of volumes it will not accept for appending.
+   * Since we know that the SD will also reject every volume from the read
+   * volume list, we will not send it such a volume either.
+   * There are better ways to implement this, but for now we simply append
+   * the read volumes to the unwanted volumes list. */
+  unwanted_volumes.insert(unwanted_volumes.end(),
+                          jcr->dir_impl->read_volumes.begin(),
+                          jcr->dir_impl->read_volumes.end());
+
   int retry = 0;
   bool ok;
   bool InChanger;

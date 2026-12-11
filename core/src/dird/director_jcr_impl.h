@@ -32,6 +32,7 @@
 #include "dird/job_trigger.h"
 
 #include <condition_variable>
+#include <set>
 
 typedef struct s_tree_root TREE_ROOT;
 
@@ -173,6 +174,10 @@ struct DirectorJcrImpl {
   directordaemon::ClientConnectionHandshakeMode connection_handshake_try_{
     directordaemon::ClientConnectionHandshakeMode::kUndefined};
   JobTrigger job_trigger{JobTrigger::kUndefined};
+
+  // this is a list of all volumes that the director wrote in the BSR that
+  // got sent to the SD.
+  std::set<std::string> read_volumes;
 };
 /* clang-format on */
 

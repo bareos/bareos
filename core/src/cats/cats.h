@@ -728,9 +728,9 @@ class BareosDb : public BareosDbQueryEnum {
                    PoolMem& volumes,
                    int* num_ids,
                    DBId_t** ids);
-  int GetJobVolumeParameters(JobControlRecord* jcr,
-                             JobId_t JobId,
-                             VolumeParameters** VolParams);
+  bool GetJobVolumeParameters(JobControlRecord* jcr,
+                              JobId_t JobId,
+                              std::vector<VolumeParameters>* VolParams);
   bool GetClientRecord(JobControlRecord* jcr, ClientDbRecord* cdbr);
   bool GetCounterRecord(JobControlRecord* jcr, CounterDbRecord* cr);
   bool GetQueryDbids(JobControlRecord* jcr, PoolMem& query, dbid_list& ids);

@@ -2,7 +2,7 @@
    BAREOS® - Backup Archiving REcovery Open Sourced
 
    Copyright (C) 2011-2015 Planets Communications B.V.
-   Copyright (C) 2013-2024 Bareos GmbH & Co. KG
+   Copyright (C) 2013-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -157,10 +157,7 @@ bool StoreNdmmediaInfoInDatabase(ndmmedia* media, JobControlRecord* jcr)
 bool GetNdmmediaInfoFromDatabase(ndm_media_table* media_tab,
                                  JobControlRecord* jcr)
 {
-  int VolCount;
-  VolumeParameters* VolParams = NULL;
   bool retval = false;
-
 
   // Find restore JobId
   JobId_t restoreJobId;
@@ -174,21 +171,24 @@ bool GetNdmmediaInfoFromDatabase(ndm_media_table* media_tab,
     Jmsg(jcr, M_FATAL, 0, T_("RestoreJobId is zero, cannot go on\n"));
   }
 
-  DbLocker _{jcr->db};
-
   // Get Media for certain job
-  VolCount = jcr->db->GetJobVolumeParameters(jcr, restoreJobId, &VolParams);
-
-  if (!VolCount) {
+  std::vector<VolumeParameters> VolParams;
+  if (DbLocker _{jcr->db};
+      !jcr->db->GetJobVolumeParameters(jcr, restoreJobId, &VolParams)) {
     Jmsg(jcr, M_ERROR, 0,
          T_("Could not get Job Volume Parameters to "
             "create ndmmedia list. ERR=%s\n"),
          jcr->db->strerror());
     goto bail_out;
   }
+  if (VolParams.empty()) {
+    Jmsg(jcr, M_ERROR, 0, "No volumes found for job %" PRIu32 "\n",
+         restoreJobId);
+    goto bail_out;
+  }
 
   // create a ndmmedium for each volume
-  for (int i = 0; i < VolCount; i++) {
+  for (size_t i = 0; i < VolParams.size(); i++) {
     ndmmedia* media = ndma_store_media(media_tab, i);
 
     bstrncpy(media->label, VolParams[i].VolumeName, NDMMEDIA_LABEL_MAX);
@@ -209,8 +209,6 @@ bool GetNdmmediaInfoFromDatabase(ndm_media_table* media_tab,
   retval = true;
 
 bail_out:
-  if (VolParams) { free(VolParams); }
-
   return retval;
 }
 
