@@ -106,6 +106,14 @@ configure_file(
 )
 set(WEBUI_TESTS_DIR ${WEBUI_DIR}/tests/regress)
 if(PHP)
+  if(BUILD_TESTING)
+    add_test(
+      NAME webui:restore-where
+      COMMAND
+        ${PHP}
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/regress/webui-restore-where-test.php"
+    )
+  endif()
   configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/regress/webui-bsock-connection-test.in
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/regress/webui-bsock-connection-test @ONLY
