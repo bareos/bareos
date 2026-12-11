@@ -1318,14 +1318,15 @@ bool BareosDb::AccurateGetJobids(JobControlRecord* jcr,
   if (jr->JobLevel == L_INCREMENTAL || jr->JobLevel == L_VIRTUAL_FULL) {
     // Now, find the last differential backup after the last full
     Mmsg(query,
-         "INSERT INTO btemp3%s (JobId, StartTime, EndTime, JobTDate, "
+         "INSERT INTO pg_temp.btemp3%s (JobId, StartTime, EndTime, JobTDate, "
          "PurgedFiles) "
          "SELECT JobId, StartTime, EndTime, JobTDate, PurgedFiles "
          "FROM Job JOIN FileSet USING (FileSetId) "
          "WHERE ClientId = %s "
          "AND JobFiles > 0 "
          "AND Level='D' AND JobStatus IN ('T','W') AND Type='%c' "
-         "AND StartTime > (SELECT EndTime FROM btemp3%s ORDER BY EndTime DESC "
+         "AND StartTime > (SELECT EndTime FROM pg_temp.btemp3%s ORDER BY "
+         "EndTime DESC "
          "LIMIT 1) "
          "AND StartTime < '%s' "
          "AND FileSet.FileSet= (SELECT FileSet FROM FileSet WHERE FileSetId = "
@@ -1342,13 +1343,14 @@ bool BareosDb::AccurateGetJobids(JobControlRecord* jcr,
      * AlwaysIncrementalInterval) and leave AlwaysIncrementalNumber incrementals
      */
     Mmsg(query,
-         "INSERT INTO btemp3%s (JobId, StartTime, EndTime, JobTDate, "
+         "INSERT INTO pg_temp.btemp3%s (JobId, StartTime, EndTime, JobTDate, "
          "PurgedFiles) "
          "SELECT JobId, StartTime, EndTime, JobTDate, PurgedFiles "
          "FROM Job JOIN FileSet USING (FileSetId) "
          "WHERE ClientId = %s "
          "AND Level='I' AND JobStatus IN ('T','W') AND Type='%c' "
-         "AND StartTime > (SELECT EndTime FROM btemp3%s ORDER BY EndTime DESC "
+         "AND StartTime > (SELECT EndTime FROM pg_temp.btemp3%s ORDER BY "
+         "EndTime DESC "
          "LIMIT 1) "
          "AND StartTime < '%s' "
          "AND FileSet.FileSet= (SELECT FileSet FROM FileSet WHERE FileSetId = "
@@ -1361,17 +1363,19 @@ bool BareosDb::AccurateGetJobids(JobControlRecord* jcr,
   // Build a jobid list ie: 1,2,3,4
   if (jr->limit) {
     Mmsg(query,
-         "SELECT JobId FROM btemp3%s ORDER by JobTDate ASC LIMIT %" PRIu64,
+         "SELECT JobId FROM pg_temp.btemp3%s ORDER by JobTDate ASC LIMIT "
+         "%" PRIu64,
          jobid, jr->limit);
   } else {
-    Mmsg(query, "SELECT JobId FROM btemp3%s ORDER by JobTDate ASC", jobid);
+    Mmsg(query, "SELECT JobId FROM pg_temp.btemp3%s ORDER by JobTDate ASC",
+         jobid);
   }
   SqlQueryWithHandler(query.c_str(), DbListHandler, jobids);
   Dmsg1(1, "db_accurate_get_jobids=%s\n", jobids->GetAsString().c_str());
   retval = true;
 
 bail_out:
-  Mmsg(query, "DROP TABLE IF EXISTS btemp3%s", jobid);
+  Mmsg(query, "DROP TABLE IF EXISTS pg_temp.btemp3%s", jobid);
   SqlQuery(query.c_str());
   return retval;
 }

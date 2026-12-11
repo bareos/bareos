@@ -112,6 +112,7 @@ extern bool DotBvfsLsdirsCmd(UaContext* ua, const char* cmd);
 extern bool DotBvfsLsfilesCmd(UaContext* ua, const char* cmd);
 extern bool DotBvfsUpdateCmd(UaContext* ua, const char* cmd);
 extern bool DotBvfsGetJobidsCmd(UaContext* ua, const char* cmd);
+extern bool DotRestoreChainCmd(UaContext* ua, const char* cmd);
 extern bool DotBvfsVersionsCmd(UaContext* ua, const char* cmd);
 extern bool DotBvfsRestoreCmd(UaContext* ua, const char* cmd);
 extern bool DotBvfsCleanupCmd(UaContext* ua, const char* cmd);
@@ -262,6 +263,9 @@ static struct ua_cmdstruct commands[] = {
     {NT_(".profiles"), DotProfilesCmd, T_("List all profile resources"), NULL,
      true, false},
     {NT_(".quit"), quit_cmd, T_("Close connection"), NULL, false, false},
+    {NT_(".restore_chain"), DotRestoreChainCmd,
+     T_("Resolve the catalogued backup chain for a restore"),
+     NT_("jobid=<jobid>"), true, true},
     {NT_(".sql"), DotSqlCmd, T_("Send an arbitrary SQL command"),
      NT_("query=<sqlquery>"), false, true},
     {NT_(".schedule"), DotScheduleCmd, T_("List all schedule resources"),

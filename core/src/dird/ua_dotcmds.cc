@@ -50,6 +50,8 @@
 #include "lib/parse_conf.h"
 #include "lib/util.h"
 
+#include <charconv>
+
 namespace directordaemon {
 
 /* Imported variables */
@@ -675,6 +677,110 @@ bool DotBvfsGetJobidsCmd(UaContext* ua, const char*)
       break;
   }
 
+  return true;
+}
+
+bool DotRestoreChainCmd(UaContext* ua, const char*)
+{
+  int pos = FindArgWithValue(ua, "jobid");
+  JobDbRecord selected;
+  if (ua->argc != 2 || pos < 0) {
+    ua->ErrorMsg(T_("Expected a single jobid argument.\n"));
+    return false;
+  }
+  const char* value = ua->argv[pos];
+  const char* end = value + strlen(value);
+  auto parsed = std::from_chars(value, end, selected.JobId);
+  if (parsed.ec != std::errc{} || parsed.ptr != end || selected.JobId == 0) {
+    ua->ErrorMsg(T_("Invalid jobid argument.\n"));
+    return false;
+  }
+
+  if (!OpenClientDb(ua, true)) { return false; }
+
+  if (!ua->db->GetJobRecord(ua->jcr, &selected) || selected.JobType != JT_BACKUP
+      || (selected.JobStatus != JS_Terminated
+          && selected.JobStatus != JS_Warnings)
+      || (selected.JobLevel != L_FULL && selected.JobLevel != L_DIFFERENTIAL
+          && selected.JobLevel != L_INCREMENTAL)) {
+    ua->ErrorMsg(T_("Unable to resolve the requested restore chain.\n"));
+    return false;
+  }
+
+  db_list_ctx jobids;
+  if (selected.JobLevel == L_FULL) {
+    jobids.add(selected.JobId);
+  } else {
+    JobDbRecord lookup = selected;
+    lookup.JobLevel = L_INCREMENTAL;
+    if (!ua->db->AccurateGetJobids(ua->jcr, &lookup, &jobids)) {
+      ua->ErrorMsg(T_("Unable to query the catalog for the restore chain.\n"));
+      return false;
+    }
+  }
+
+  if (jobids.empty() || jobids.back() != std::to_string(selected.JobId)) {
+    ua->ErrorMsg(T_("Unable to resolve the requested restore chain.\n"));
+    return false;
+  }
+
+  bool first = true;
+  std::vector<std::string> purged_jobids;
+  for (const auto& jobid : jobids) {
+    JobDbRecord job;
+    ClientDbRecord client;
+    FileSetDbRecord fileset;
+    job.JobId = str_to_uint64(jobid.c_str());
+    if (!ua->db->GetJobRecord(ua->jcr, &job) || job.JobType != JT_BACKUP
+        || (job.JobStatus != JS_Terminated && job.JobStatus != JS_Warnings)
+        || job.ClientId != selected.ClientId || !job.ClientId || !job.FileSetId
+        || (first && job.JobLevel != L_FULL)) {
+      ua->ErrorMsg(T_("Unable to resolve the requested restore chain.\n"));
+      return false;
+    }
+    client.ClientId = job.ClientId;
+    fileset.FileSetId = job.FileSetId;
+    if (!ua->db->GetClientRecord(ua->jcr, &client)
+        || !ua->db->GetFilesetRecord(ua->jcr, &fileset)
+        || !ua->AclAccessOk(Job_ACL, job.Name, false)
+        || !ua->AclAccessOk(Client_ACL, client.Name, false)
+        || !ua->AclAccessOk(FileSet_ACL, fileset.FileSet, false)) {
+      ua->ErrorMsg(T_("Unable to resolve the requested restore chain.\n"));
+      return false;
+    }
+    if (job.PurgedFiles) { purged_jobids.push_back(jobid); }
+    first = false;
+  }
+
+  ua->send->ArrayStart("jobids");
+  for (const auto& jobid : jobids) {
+    ua->send->ObjectStart();
+    ua->send->ObjectKeyValue("id", jobid.c_str(), "%s\n");
+    ua->send->ObjectEnd();
+  }
+  ua->send->ArrayEnd("jobids");
+
+  if (ua->api == API_MODE_JSON) {
+    ua->send->ArrayStart("warnings");
+    for (const auto& jobid : purged_jobids) {
+      ua->send->ObjectStart();
+      ua->send->ObjectKeyValue("code", "purged_file_records");
+      ua->send->ObjectKeyValue("jobid", jobid.c_str());
+      ua->send->ObjectKeyValue(
+          "message",
+          T_("Catalog file records were purged; some files may be unavailable "
+             "for browsing or selection."));
+      ua->send->ObjectEnd();
+    }
+    ua->send->ArrayEnd("warnings");
+  } else {
+    for (const auto& jobid : purged_jobids) {
+      ua->WarningMsg(
+          T_("Catalog file records for JobId %s were purged; some "
+             "files may be unavailable for browsing or selection.\n"),
+          jobid.c_str());
+    }
+  }
   return true;
 }
 

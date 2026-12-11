@@ -21,12 +21,14 @@
 # -*- coding: utf-8 -*-
 
 from __future__ import print_function
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
 import re
 import subprocess
 from time import sleep
+from threading import Barrier
 import unittest
 import warnings
 
@@ -117,6 +119,289 @@ class PythonBareosBvfsTest(bareos_unittest.Json):
 
         return bvfs_jobids
 
+    def test_restore_chain(self):
+        username = self.get_operator_username()
+        director = bareos.bsock.DirectorConsoleJson(
+            address=self.director_address,
+            port=self.director_port,
+            name=username,
+            password=self.get_operator_password(username),
+            **self.director_extra_options,
+        )
+        jobname = "backup-bareos-fd"
+        backup_file = self.backup_directory + "/restore-chain-test.txt"
+        self.append_to_file(backup_file, "Full\n")
+        full = self.run_job(director, jobname, level="Full", wait=True)
+        sleep(2)
+        self.append_to_file(backup_file, "Differential\n")
+        differential = self.run_job(director, jobname, level="Differential", wait=True)
+        sleep(2)
+        self.append_to_file(backup_file, "Incremental\n")
+        incremental = self.run_job(director, jobname, level="Incremental", wait=True)
+
+        for selected, expected in (
+            (full, [full]),
+            (differential, [full, differential]),
+            (incremental, [full, differential, incremental]),
+        ):
+            result = director.call(f".restore_chain jobid={selected}")
+            self.assertEqual([row["id"] for row in result["jobids"]], expected)
+            self.assertEqual(result["warnings"], [])
+
+        barrier = Barrier(6)
+
+        def resolve_concurrently(index):
+            connection = bareos.bsock.DirectorConsoleJson(
+                address=self.director_address,
+                port=self.director_port,
+                name=username,
+                password=self.get_operator_password(username),
+                **self.director_extra_options,
+            )
+            barrier.wait(timeout=30)
+            command = ".restore_chain" if index % 2 == 0 else ".bvfs_get_jobids"
+            return [
+                connection.call(f"{command} jobid={incremental}")["jobids"]
+                for _ in range(3)
+            ]
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for results in pool.map(resolve_concurrently, range(6)):
+                for rows in results:
+                    self.assertEqual(
+                        [row["id"] for row in rows], [full, differential, incremental]
+                    )
+
+        for invalid in ("0", "-1", "1.5", "4294967296", "not-a-number", "4294967295"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(bareos.exceptions.JsonRpcErrorReceivedException):
+                    director.call(f".restore_chain jobid={invalid}")
+
+        for name, acl in (
+            ("restore-chain-client-denied", "clientacl=!bareos-fd"),
+            ("restore-chain-fileset-denied", "filesetacl=!SelfTest"),
+            ("restore-chain-job-denied", "jobacl=!backup-bareos-fd"),
+        ):
+            self.configure_add(
+                director,
+                "consoles",
+                name,
+                f"console name={name} password=secret profile=operator "
+                f"{acl} tlsenable=no tlsrequire=no",
+            )
+            denied = bareos.bsock.DirectorConsoleJson(
+                address=self.director_address,
+                port=self.director_port,
+                name=name,
+                password=bareos.bsock.Password("secret"),
+                **self.director_extra_options,
+            )
+            with self.subTest(acl=acl):
+                with self.assertRaises(bareos.exceptions.JsonRpcErrorReceivedException):
+                    denied.call(f".restore_chain jobid={incremental}")
+
+        director.call(
+            f".sql query=\"UPDATE Job SET Name = 'other-chain-job' "
+            f'WHERE JobId = {differential} RETURNING JobId"'
+        )
+        try:
+            result = director.call(f".restore_chain jobid={incremental}")
+            self.assertEqual(
+                result["jobids"],
+                director.call(f".bvfs_get_jobids jobid={incremental}")["jobids"],
+            )
+        finally:
+            director.call(
+                f".sql query=\"UPDATE Job SET Name = '{jobname}' "
+                f'WHERE JobId = {differential} RETURNING JobId"'
+            )
+
+        original_start = director.call(
+            f'.sql query="SELECT StartTime FROM Job WHERE JobId = {differential}"'
+        )["query"][0]["starttime"]
+        director.call(
+            f'.sql query="UPDATE Job SET StartTime = '
+            f"(SELECT EndTime FROM Job WHERE JobId = {full}) "
+            f'WHERE JobId = {differential} RETURNING JobId"'
+        )
+        try:
+            result = director.call(f".restore_chain jobid={incremental}")
+            self.assertEqual(
+                result["jobids"],
+                director.call(f".bvfs_get_jobids jobid={incremental}")["jobids"],
+            )
+        finally:
+            director.call(
+                f".sql query=\"UPDATE Job SET StartTime = '{original_start}' "
+                f'WHERE JobId = {differential} RETURNING JobId"'
+            )
+
+        original_files = director.call(
+            f'.sql query="SELECT JobFiles FROM Job WHERE JobId = {differential}"'
+        )["query"][0]["jobfiles"]
+        director.call(
+            f'.sql query="UPDATE Job SET JobFiles = 0 '
+            f'WHERE JobId = {differential} RETURNING JobId"'
+        )
+        try:
+            with self.assertRaises(bareos.exceptions.JsonRpcErrorReceivedException):
+                director.call(f".restore_chain jobid={differential}")
+        finally:
+            director.call(
+                f'.sql query="UPDATE Job SET JobFiles = {int(original_files)} '
+                f'WHERE JobId = {differential} RETURNING JobId"'
+            )
+
+        restricted = bareos.bsock.DirectorConsoleJson(
+            address=self.director_address,
+            port=self.director_port,
+            name="job-backup-bareos-fd",
+            password=bareos.bsock.Password("secret"),
+            **self.director_extra_options,
+        )
+        director.call(
+            f".sql query=\"UPDATE Job SET Name = 'denied-chain-job' "
+            f'WHERE JobId = {full} RETURNING JobId"'
+        )
+        try:
+            with self.assertRaises(bareos.exceptions.JsonRpcErrorReceivedException):
+                restricted.call(f".restore_chain jobid={incremental}")
+        finally:
+            director.call(
+                f".sql query=\"UPDATE Job SET Name = '{jobname}' "
+                f'WHERE JobId = {full} RETURNING JobId"'
+            )
+
+        for purged in (full, differential, incremental):
+            director.call(
+                f'.sql query="UPDATE Job SET PurgedFiles = 1 '
+                f'WHERE JobId = {purged} RETURNING JobId"'
+            )
+            try:
+                with self.subTest(purged=purged):
+                    result = director.call(f".restore_chain jobid={incremental}")
+                    self.assertEqual(
+                        [row["id"] for row in result["jobids"]],
+                        [full, differential, incremental],
+                    )
+                    self.assertEqual(len(result["warnings"]), 1)
+                    self.assertEqual(
+                        result["warnings"][0]["code"], "purged_file_records"
+                    )
+                    self.assertEqual(result["warnings"][0]["jobid"], purged)
+                    self.assertIn("purged", result["warnings"][0]["message"])
+                    if purged == full:
+                        text_console = bareos.bsock.DirectorConsole(
+                            address=self.director_address,
+                            port=self.director_port,
+                            name=username,
+                            password=self.get_operator_password(username),
+                            **self.director_extra_options,
+                        )
+                        text = text_console.call(f".restore_chain jobid={incremental}")
+                        self.assertIn(b"purged", text)
+                        self.assertIn(str(full).encode(), text)
+            finally:
+                director.call(
+                    f'.sql query="UPDATE Job SET PurgedFiles = 0 '
+                    f'WHERE JobId = {purged} RETURNING JobId"'
+                )
+
+        director.call(
+            f'.sql query="UPDATE Job SET PurgedFiles = 1 '
+            f'WHERE JobId IN ({full}, {differential}) RETURNING JobId"'
+        )
+        try:
+            result = director.call(f".restore_chain jobid={incremental}")
+            self.assertEqual(
+                [warning["jobid"] for warning in result["warnings"]],
+                [full, differential],
+            )
+        finally:
+            director.call(
+                f'.sql query="UPDATE Job SET PurgedFiles = 0 '
+                f'WHERE JobId IN ({full}, {differential}) RETURNING JobId"'
+            )
+
+        original_fileset = director.call(
+            f'.sql query="SELECT FileSetId FROM Job WHERE JobId = {incremental}"'
+        )["query"][0]["filesetid"]
+        isolated_fileset = director.call(
+            '.sql query="INSERT INTO FileSet (FileSet, Md5, CreateTime) '
+            "VALUES ('restore-chain-no-full', 'test', CURRENT_TIMESTAMP) "
+            'RETURNING FileSetId"'
+        )["query"][0]["filesetid"]
+        director.call(
+            f'.sql query="UPDATE Job SET FileSetId = {isolated_fileset} '
+            f'WHERE JobId = {incremental} RETURNING JobId"'
+        )
+        try:
+            with self.assertRaises(bareos.exceptions.JsonRpcErrorReceivedException):
+                director.call(f".restore_chain jobid={incremental}")
+        finally:
+            director.call(
+                f'.sql query="UPDATE Job SET FileSetId = {original_fileset} '
+                f'WHERE JobId = {incremental} RETURNING JobId"'
+            )
+            director.call(
+                f'.sql query="DELETE FROM FileSet WHERE FileSetId = '
+                f'{isolated_fileset} RETURNING FileSetId"'
+            )
+
+    def test_restore_chain_with_purged_files(self):
+        username = self.get_operator_username()
+        director = bareos.bsock.DirectorConsoleJson(
+            address=self.director_address,
+            port=self.director_port,
+            name=username,
+            password=self.get_operator_password(username),
+            **self.director_extra_options,
+        )
+        jobname = "backup-bareos-fd"
+        backup_file = os.path.join(self.backup_directory, "purged-restore-test.txt")
+        self.append_to_file(backup_file, "Full\n")
+        full = self.run_job(director, jobname, level="Full", wait=True)
+        sleep(2)
+        self.append_to_file(backup_file, "Incremental\n")
+        incremental = self.run_job(director, jobname, level="Incremental", wait=True)
+        with open(backup_file) as source:
+            expected_content = source.read()
+
+        try:
+            director.call(f"purge files jobid={full} yes")
+            chain = director.call(f".restore_chain jobid={incremental}")
+            self.assertEqual(
+                [row["id"] for row in chain["jobids"]], [full, incremental]
+            )
+            self.assertEqual(chain["warnings"][0]["jobid"], full)
+
+            jobids = f"{full},{incremental}"
+            director.call(f".bvfs_update jobid={jobids}")
+            files = director.call(
+                f'.bvfs_lsfiles jobid={jobids} path="{self.backup_directory}/"'
+            )["files"]
+            fileid = next(
+                row["fileid"]
+                for row in files
+                if row["name"] == "purged-restore-test.txt"
+            )
+            director.call(f".bvfs_restore path=b22001 jobid={jobids} fileid={fileid}")
+            try:
+                restore_dir = os.path.join(
+                    self.backup_directory, "..", "purged-restore"
+                )
+                result = director.call(
+                    f'restore client={self.client} file=?b22001 where="{restore_dir}" yes'
+                )
+                self.wait_job(director, result["run"]["jobid"])
+                restored_file = os.path.join(restore_dir, backup_file.lstrip(os.sep))
+                with open(restored_file) as restored:
+                    self.assertEqual(restored.read(), expected_content)
+            finally:
+                director.call(".bvfs_cleanup path=b22001")
+        finally:
+            self.run_job(director, jobname, level="Full", wait=True)
+
     def verify_bvfs_dirs(self, bvfs_lsdirs_result, expected_dirs):
         # bvfs_lsdirs_result contains the result of ".bvfs_lsdir ...".
         # Example:
@@ -206,7 +491,7 @@ class PythonBareosBvfsTest(bareos_unittest.Json):
             port=self.director_port,
             name=username,
             password=password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         bvfs_jobids = self.prepare_bvfs_jobs(director, jobname, format_params)
@@ -400,7 +685,7 @@ class PythonBareosBvfsTest(bareos_unittest.Json):
             port=self.director_port,
             name=username,
             password=password,
-            **self.director_extra_options
+            **self.director_extra_options,
         )
 
         bvfs_jobids = self.prepare_bvfs_jobs(director, jobname, format_params)

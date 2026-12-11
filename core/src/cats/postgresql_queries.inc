@@ -424,7 +424,7 @@ ORDER BY File.Name,
 )SQL",
 
 /* 0037_create_temp_accurate_jobids */
-R"SQL(CREATE TABLE btemp3%s AS
+R"SQL(CREATE TEMPORARY TABLE btemp3%s AS
 SELECT JobId,
        StartTime,
        EndTime,

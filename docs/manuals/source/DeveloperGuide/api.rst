@@ -498,6 +498,39 @@ compute a complete restore of the system.
 With the ``all`` option, the Director will use all defined FileSet for
 this client.
 
+To resolve a single FileSet's catalogued backup chain without silently
+filtering inaccessible Jobs, use:
+
+.. code-block:: bconsole
+
+   .restore_chain jobid=10
+
+The argument must identify a completed Full, Differential, or Incremental
+backup Job. In JSON API mode, the result contains a ``jobids`` array of
+objects with string ``id`` fields, ordered for restore. The command fails
+if a returned Job cannot be found or is denied by Job, Client, or FileSet
+ACLs.
+
+If a Job's file records were purged, the result still includes that Job so
+that available files can be selected. JSON responses contain a ``warnings``
+array, with ``code`` set to ``purged_file_records``, the affected ``jobid``,
+and a message for each such Job. In text mode, a warning is printed instead.
+Files without catalog records may not appear in BVFS browsing; backup data
+may still exist on the volume. Rebuilding the catalog from the media may
+make those files available again.
+
+For Differential and Incremental Jobs, the command uses the existing
+``.bvfs_get_jobids`` catalog resolver and requires the selected Job to be
+the last result. The resolver can include Jobs with different Job names
+for the same Client and FileSet, omit Jobs whose timestamps coincide at a
+chain boundary, and exclude zero-file Differential Jobs. Consequently,
+the command cannot guarantee that every required Job is included.
+An intermediate Job whose entire catalog record was deleted cannot
+necessarily be detected, and the original dependency or a custom ``since``
+value cannot always be reconstructed. The command does not verify that
+backup volumes are available. Resolve the chain again before using it,
+since catalog data and ACLs can change.
+
 Generating Bvfs cache
 ~~~~~~~~~~~~~~~~~~~~~
 
