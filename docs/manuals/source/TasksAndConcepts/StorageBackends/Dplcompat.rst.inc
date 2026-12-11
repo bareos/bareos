@@ -178,7 +178,7 @@ Example
 The following example configures a :ref:`StorageResourceDevice` as follows:
 
 * use ``s3cmd-wrapper.sh``
-* read ``s3cmd`` configuration from ``/etc/bareos/s3cmd.cfg``
+* read ``s3cmd`` configuration from ``/etc/bareos/s3cfg``
 * use the bucket named "bareos"
 * set the storage class to "ONEZONE_IA"
 
@@ -193,7 +193,7 @@ The following example configures a :ref:`StorageResourceDevice` as follows:
                       ",ioslots=2"
                       ",chunksize=262144000"
                       ",program=s3cmd-wrapper.sh"
-                      ",s3cfg=/etc/bareos/s3cmd.cfg"
+                      ",s3cfg=/etc/bareos/s3cfg"
                       ",bucket=bareos"
                       ",storage_class=ONEZONE_IA"
      Device Type = dplcompat
