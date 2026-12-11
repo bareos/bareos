@@ -2,7 +2,7 @@
 
 #   BAREOS® - Backup Archiving REcovery Open Sourced
 #
-#   Copyright (C) 2024-2024 Bareos GmbH & Co. KG
+#   Copyright (C) 2024-2026 Bareos GmbH & Co. KG
 #
 #   This program is Free Software; you can redistribute it and/or
 #   modify it under the terms of version three of the GNU Affero General Public
@@ -32,6 +32,7 @@ from glob import glob
 from struct import unpack, calcsize
 from dataclasses import dataclass
 from datetime import datetime
+import sys
 
 HEADER_FMT = "".join(
     (
@@ -113,11 +114,21 @@ class JobResult:  # pylint: disable=too-many-instance-attributes
 
 
 def parse_statefile(buffer):
+    if len(buffer) < HEADER_LEN:
+        raise StatefileParseException("statefile header is truncated")
+
     (magic, version, last_job_offset, _) = unpack(HEADER_FMT, buffer[:HEADER_LEN])
     if magic != b"Bareos State\n\x00":
         raise StatefileParseException("magic value does not match")
     if version != 4:
         raise StatefileParseException("only version 4 is supported")
+
+    # When the job history is empty, Bareos writes only the header and does
+    # not append a record count. An unset job offset is treated the same way.
+    if last_job_offset == 0 or last_job_offset == len(buffer):
+        return []
+    if last_job_offset + NUM_FMT_LEN > len(buffer):
+        raise StatefileParseException("statefile record count is missing")
 
     (num_recs,) = unpack(
         NUM_FMT, buffer[last_job_offset : last_job_offset + NUM_FMT_LEN]
@@ -134,34 +145,51 @@ def parse_statefile(buffer):
     return results
 
 
-def find_statefile():
-    files = glob("/var/lib/bareos/bareos-fd.*.state")
-    if len(files) == 1:
-        return files[0]
-    if len(files) == 0:
-        return None
-    raise LookupError("multiple statefiles found")
+def find_statefiles():
+    return glob("/var/lib/bareos/bareos-*.*.state")
 
 
 if __name__ == "__main__":
-    path = find_statefile()
-    if path is not None:
-        with open(path, "rb") as fp:
+    paths = []
+    if len(sys.argv) > 1 and sys.argv[1]:
+        paths = [sys.argv[1]]
+    else:
+        paths = find_statefiles()
+        if not paths:
             print(
-                "   JobId  Level       Files     Bytes    Status  Finished             Name"
+                "No state files found in /var/lib/bareos. "
+                "You can pass the path to a statefile as an argument.",
+                file=sys.stderr,
             )
-            print("=" * 120)
-            for r in parse_statefile(fp.read()):
-                print(
-                    "  ".join(
-                        (
-                            f"{r.id:8d}",
-                            f"{r.level:5s}",
-                            f"{r.files:10d}",
-                            f"{r.bytes/1000000000:8.3f} G",
-                            f"{r.status:6s}",
-                            f"{r.end_time:19s}",
-                            f"{r.name}",
-                        )
+            sys.exit(1)
+
+    failed = False
+    for path in paths:
+        if path is not None:
+            print(f"== {path} ==")
+            try:
+                with open(path, "rb") as fp:
+                    print(
+                        "   JobId  Level       Files     Bytes    Status  Finished             Name"
                     )
-                )
+                    print("=" * 120)
+                    for r in parse_statefile(fp.read()):
+                        print(
+                            "  ".join(
+                                (
+                                    f"{r.id:8d}",
+                                    f"{r.level:5s}",
+                                    f"{r.files:10d}",
+                                    f"{r.bytes/1000000000:8.3f} G",
+                                    f"{r.status:6s}",
+                                    f"{r.end_time:19s}",
+                                    f"{r.name}",
+                                )
+                            )
+                        )
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                print(f"error: {path}: {exc}", file=sys.stderr)
+                failed = True
+
+    if failed:
+        sys.exit(1)
