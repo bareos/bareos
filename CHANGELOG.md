@@ -96,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - stored: rework timed checkpoint handling [PR #2963]
 - core: enable wildcards in SAN & use default openssl CAs [PR #2962]
 - sd reservation: fix some problems that can lead to endless loops [PR #2669]
+- dird: remember sent read volumes [PR #2974]
 
 ### Removed
 - dird: deprecate Pool->FileRetention, Pool->JobRetention, WriteVerifyList [PR #2567]
@@ -2487,4 +2488,5 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2961]: https://github.com/bareos/bareos/pull/2961
 [PR #2962]: https://github.com/bareos/bareos/pull/2962
 [PR #2963]: https://github.com/bareos/bareos/pull/2963
+[PR #2974]: https://github.com/bareos/bareos/pull/2974
 [unreleased]: https://github.com/bareos/bareos/tree/master
