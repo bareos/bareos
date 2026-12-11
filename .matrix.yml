@@ -13,6 +13,14 @@ PACKAGE_TEST_POLICY:
     - '^SUSE_15[.]x86_64@SLE-15_SP7-'
 
 OS:
+  VueTests:
+    "Unit":
+      TYPE: scripted
+      IMAGE: webuitest
+      BUILD_SCRIPT: bareos/devtools/test-vue-unit.sh
+      FINISH_SCRIPT: CD/sanitize/finish-sanitize.sh
+      ARCH:
+        - x86_64
   Sanitize:
     "F45":
       TYPE: scripted
