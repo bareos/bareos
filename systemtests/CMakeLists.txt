@@ -591,6 +591,7 @@ if(NOT ENABLE_WEBUI_VUE_PLAYWRIGHT_TEST)
     )
   endforeach()
 else()
+  set(previous_webui_vue_cleanup "")
   foreach(TEST_NAME ${AVAILABLE_WEBUI_VUE_PLAYWRIGHT_TESTS})
     message(STATUS "Configuring test: ${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}")
 
@@ -699,6 +700,15 @@ else()
       "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}"
       "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:cleanup"
       PROPERTIES RESOURCE_LOCK webui_vue_playwright_resource
+    )
+    if(previous_webui_vue_cleanup)
+      set_tests_properties(
+        "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:setup"
+        PROPERTIES DEPENDS "${previous_webui_vue_cleanup}"
+      )
+    endif()
+    set(previous_webui_vue_cleanup
+        "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:cleanup"
     )
     math(EXPR BASEPORT "${BASEPORT} + 10")
   endforeach()
