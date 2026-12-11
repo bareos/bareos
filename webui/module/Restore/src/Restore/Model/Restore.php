@@ -170,7 +170,15 @@ class Restore implements InputFilterAwareInterface
                         'options' => array(
                             'encoding' => 'UTF-8',
                             'min' => 1,
-                            'max' => 128
+                            'max' => 4096
+                        )
+                    ),
+                    array(
+                        'name' => 'Callback',
+                        'options' => array(
+                            'callback' => function ($value) {
+                                return is_string($value) && strlen($value) <= 1000;
+                            }
                         )
                     )
                 )

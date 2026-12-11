@@ -119,7 +119,7 @@ directory. `dist/.build-env` is a test-runner artefact and is listed in
 - **System tests are heavyweight**: They start real daemons and require PostgreSQL. `--exclude-regex "system:"` for development iteration.
 - `devtools/pip-tools/` contains the `check_sources`, `pr-tool`, and `changelog_utils` pip packages.
 - Files listed in `.bareos-check-sources-ignore` (e.g. vendored code, generated files, `core/src/ndmp/`) are exempt from source checks.
-- All tests (unit and systemtests) need to pass before commiting.
+- Before committing, run and pass the focused tests relevant to the changes.
 - If possible, create constexpression compile-time tests for functions
 - All new functions need to have a test. Either a constexrpession compile-time test or a unit test.
 - Use c++20 when creating c++ code

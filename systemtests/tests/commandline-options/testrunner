@@ -38,11 +38,12 @@ usergroup_sd_log="${tmp}"/usergroup_sd_log.out
 "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-sd stop
 
 #Testing the creation and deletion of pid files with -p
-pid_file="${tmp}"/pid_file.out
+export BAREOS_PIDFILE_PREFIX="${tmp}/"
 
 # Director
 
-"${BAREOS_SCRIPTS_DIR}"/bareos-ctl-dir start "-p ${pid_file} -d 100" && sleep 5
+pid_file="${BAREOS_PIDFILE_PREFIX}dir.pid"
+"${BAREOS_SCRIPTS_DIR}"/bareos-ctl-dir start "-d 100" && sleep 5
 
 if [ ! -s "${pid_file}" ]; then
   echo "Pid file was not written."
@@ -58,7 +59,8 @@ fi
 
 # Client
 
-"${BAREOS_SCRIPTS_DIR}"/bareos-ctl-fd start "-p ${pid_file} -d 100" && sleep 5
+pid_file="${BAREOS_PIDFILE_PREFIX}fd.pid"
+"${BAREOS_SCRIPTS_DIR}"/bareos-ctl-fd start "-d 100" && sleep 5
 
 if [ ! -s "${pid_file}" ]; then
   echo "Pid file was not written."
@@ -74,7 +76,8 @@ fi
 
 # Storage
 
-"${BAREOS_SCRIPTS_DIR}"/bareos-ctl-sd start "-p ${pid_file} -d 100" && sleep 5
+pid_file="${BAREOS_PIDFILE_PREFIX}sd.pid"
+"${BAREOS_SCRIPTS_DIR}"/bareos-ctl-sd start "-d 100" && sleep 5
 
 if [ ! -s "${pid_file}" ]; then
   echo "Pid file was not written."

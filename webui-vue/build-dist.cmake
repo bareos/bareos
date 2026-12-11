@@ -15,6 +15,7 @@ set(SOURCE_DIST_DIR "${WEBUI_VUE_SRC_DIR}/dist")
 
 if(NOT DEFINED DIST_DIR)
   set(DIST_DIR "${SOURCE_DIST_DIR}")
+  set(BUILD_SETUP_VUE_DIST TRUE)
 endif()
 
 if(EXISTS "${SOURCE_DIST_DIR}/index.html" AND NOT EXISTS
@@ -115,4 +116,21 @@ execute_process(
 )
 if(NOT npm_build_result EQUAL 0)
   message(FATAL_ERROR "npm run build failed with exit code ${npm_build_result}")
+endif()
+
+if(BUILD_SETUP_VUE_DIST
+   AND EXISTS "${REPO_ROOT_DIR}/bareos-setup-vue/build-dist.cmake"
+)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -P
+            "${REPO_ROOT_DIR}/bareos-setup-vue/build-dist.cmake"
+    RESULT_VARIABLE setup_vue_build_result
+  )
+  file(REMOVE_RECURSE "${REPO_ROOT_DIR}/bareos-setup-vue/node_modules")
+  if(NOT setup_vue_build_result EQUAL 0)
+    message(
+      FATAL_ERROR
+        "bareos-setup-vue build failed with exit code ${setup_vue_build_result}"
+    )
+  endif()
 endif()

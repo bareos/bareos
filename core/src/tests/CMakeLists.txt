@@ -148,20 +148,22 @@ include(GoogleTest)
 if(BUILD_TESTING AND TARGET webui-proxy-objects)
   add_executable(
     test_webui_proxy
-    test_bareos_base64.cc
-    test_director_connection.cc
-    test_http_protocol.cc
-    test_proxy_auth_session.cc
-    test_proxy_config.cc
-    test_proxy_log.cc
-    test_proxy_session.cc
-    test_ws_codec.cc
-    $<TARGET_OBJECTS:webui-proxy-objects>
+    test_bareos_base64.cc test_director_connection.cc test_http_protocol.cc
+    test_proxy_auth_session.cc test_proxy_config.cc test_proxy_log.cc
+    test_proxy_session.cc $<TARGET_OBJECTS:webui-proxy-objects>
   )
   target_link_libraries(
     test_webui_proxy
-    PRIVATE Bareos::Lib OpenSSL::SSL OpenSSL::Crypto Jansson::Jansson
-            GTest::gtest GTest::gtest_main Threads::Threads
+    PRIVATE Bareos::Lib
+            Bareos::HttpServer
+            Bareos::WebSocket
+            Bareos::HttpProtocol
+            OpenSSL::SSL
+            OpenSSL::Crypto
+            Jansson::Jansson
+            GTest::gtest
+            GTest::gtest_main
+            Threads::Threads
   )
   target_compile_definitions(
     test_webui_proxy
