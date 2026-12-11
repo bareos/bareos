@@ -88,8 +88,14 @@ if(BUILD_TESTING)
   )
   target_link_libraries(
     bareos-webui-proxy-startup
-    PRIVATE Bareos::Lib Bareos::HttpProtocol Bareos::HttpServer
-            Bareos::WebSocket OpenSSL::SSL OpenSSL::Crypto Jansson::Jansson
-            Threads::Threads CLI11::CLI11
+    PRIVATE Bareos::Lib
+            Bareos::HttpProtocol
+            Bareos::HttpServer
+            Bareos::WebSocket
+            OpenSSL::SSL
+            OpenSSL::Crypto
+            Jansson::Jansson
+            Threads::Threads
+            CLI11::CLI11
   )
 endif()
