@@ -209,6 +209,14 @@ else()
   )
 endif()
 
+if(BUILD_TESTING AND NPM_EXECUTABLE)
+  add_test(
+    NAME bareos-setup:vue
+    COMMAND ${NPM_EXECUTABLE} test
+    WORKING_DIRECTORY "${SETUP_VUE_SRC}"
+  )
+endif()
+
 if(BUILD_TESTING AND GTest_FOUND)
   include(GoogleTest)
 
