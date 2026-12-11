@@ -85,6 +85,14 @@ set(WEBUI_VUE_NPM_MISSING_SCRIPT
 )
 
 find_program(NPM_EXECUTABLE npm)
+if(BAREOS_ENABLE_VUE_TESTS)
+  add_test(
+    NAME webui-vue:unit
+    COMMAND ${NPM_EXECUTABLE} run test:unit
+    WORKING_DIRECTORY "${WEBUI_VUE_SRC}"
+  )
+endif()
+
 file(
   GENERATE
   OUTPUT "${WEBUI_VUE_NPM_MISSING_SCRIPT}"

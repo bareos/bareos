@@ -9,6 +9,41 @@ Unit tests can be run using ``make test`` or ``ctest``.
 
 There are many theoretical approaches how to write unit tests. However, in general we use unit tests for software components such as classes and functions as well as for simple integration tests. A unit test should follow the F.I.R.S.T. principle (Fast, Independent, Repeatable, Self-Validating, Timely).
 
+.. _section-vue-unit-tests:
+
+Vue Unit Tests
+~~~~~~~~~~~~~~
+
+The WebUI and setup frontend unit tests are optional. They require Node.js
+22.12 or newer, npm, and the dependencies from both package lockfiles. Enable
+the tests when configuring the build:
+
+.. code-block:: shell-session
+
+   cmake -S . -B cmake-build \
+     -DBUILD_TESTING=ON \
+     -DBAREOS_ENABLE_VUE_TESTS=ON \
+     -DENABLE_BAREOS_SETUP=ON \
+     -DENABLE_WEBUI=ON
+
+Install the test dependencies after any frontend build that may remove
+``node_modules``, then run the tests:
+
+.. code-block:: shell-session
+
+   npm ci --prefix bareos-setup-vue
+   npm ci --prefix webui-vue
+   ctest --test-dir cmake-build/core/src/bareos-setup \
+     --parallel "$(nproc)" --output-on-failure -R '^bareos-setup:vue$'
+   ctest --test-dir cmake-build/webui-vue \
+     --parallel "$(nproc)" --output-on-failure -R '^webui-vue:unit$'
+
+Existing dependencies can be reused instead of running ``npm ci``. These
+commands also work in an extracted source archive containing the frontend
+sources and lockfiles. Installing test dependencies does not rebuild the
+prebuilt frontend bundles. Ordinary builds leave ``BAREOS_ENABLE_VUE_TESTS``
+disabled and do not require npm for these tests.
+
 Adding a new C++ Test
 ~~~~~~~~~~~~~~~~~~~~~
 To add a new test, you create your sourcefiles in ``core/src/tests`` and register the test in ``CMakeLists.txt`` in that directory. The easiest way is to copy an existing test sourcefile and the related lines in ``core/src/CMakeLists.txt``.

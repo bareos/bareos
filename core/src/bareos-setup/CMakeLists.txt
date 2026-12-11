@@ -209,7 +209,7 @@ else()
   )
 endif()
 
-if(BUILD_TESTING AND NPM_EXECUTABLE)
+if(BAREOS_ENABLE_VUE_TESTS)
   add_test(
     NAME bareos-setup:vue
     COMMAND ${NPM_EXECUTABLE} test
