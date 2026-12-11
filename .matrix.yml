@@ -13,7 +13,7 @@ PACKAGE_TEST_POLICY:
     - '^SUSE_15[.]x86_64@SLE-15_SP7-'
 
 OS:
-  VueTests:
+  TestVue:
     "UnitAndBrowser":
       TYPE: scripted
       IMAGE: webuitest
