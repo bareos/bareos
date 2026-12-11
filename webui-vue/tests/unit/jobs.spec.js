@@ -34,6 +34,12 @@ import {
   filterRunnableJobOptions,
   formatRunWhenPickerDate,
   resolvePermittedRunJobDefault,
+  resolveConfiguredJobType,
+  resolveConfiguredJobDefaults,
+  runJobLevelOptions,
+  isRunJobLevelSelectable,
+  isRunJobDefaultsTargetCurrent,
+  resolveRunJobReinitialization,
   resolveRunWhenPickerValue,
   encodeJobsLevelFilters,
   encodeJobsStatusFilters,
@@ -249,6 +255,111 @@ describe('jobs filter helpers', () => {
       .toBeNull()
     expect(resolvePermittedRunJobDefault(['LinuxAll'], '  '))
       .toBeNull()
+  })
+
+  it('resolves job types from direct and inherited configuration', () => {
+    const jobDefs = {
+      DefaultJob: { type: 'Backup' },
+      VerifyDefaults: { type: 'Verify' },
+      ChildDefaults: { jobdefs: 'DefaultJob' },
+      CyclicA: { jobdefs: 'CyclicB' },
+      CyclicB: { jobdefs: 'CyclicA' },
+    }
+
+    expect(resolveConfiguredJobType({ type: 'Verify', jobdefs: 'DefaultJob' }, jobDefs))
+      .toBe('Verify')
+    expect(resolveConfiguredJobType({ jobdefs: 'DefaultJob' }, jobDefs)).toBe('Backup')
+    expect(resolveConfiguredJobType({ jobdefs: 'ChildDefaults' }, jobDefs)).toBe('Backup')
+    expect(resolveConfiguredJobType({ jobdefs: 'Missing' }, jobDefs)).toBe('')
+    expect(resolveConfiguredJobType({ jobdefs: 'CyclicA' }, jobDefs)).toBe('')
+    expect(resolveConfiguredJobType({}, jobDefs)).toBe('')
+  })
+
+  it('resolves effective run form defaults through JobDefs', () => {
+    const jobDefs = {
+      Parent: {
+        type: 'Backup',
+        client: 'parent-client',
+        fileset: 'ParentFiles',
+        pool: 'Full',
+        storage: ['ParentStorage'],
+        level: 'Differential',
+        priority: 5,
+      },
+      Child: {
+        jobdefs: 'Parent',
+        client: 'child-client',
+        fileset: 'ChildFiles',
+        pool: 'Incremental',
+        storage: ['ChildStorage'],
+        level: 'Incremental',
+      },
+    }
+
+    expect(resolveConfiguredJobDefaults(
+      { jobdefs: 'Child', client: 'job-client' },
+      jobDefs
+    )).toEqual({
+      client: 'job-client',
+      fileset: 'ChildFiles',
+      pool: 'Incremental',
+      storage: 'ChildStorage',
+      level: 'Incremental',
+      priority: 5,
+    })
+  })
+
+  it('ignores stale reactive defaults after another job is selected', () => {
+    const formA = { job: 'A', storage: 'StorageA' }
+    const formB = { job: 'B', storage: 'StorageB' }
+
+    expect(isRunJobDefaultsTargetCurrent(formA, formA, true)).toBe(true)
+    expect(isRunJobDefaultsTargetCurrent(formA, formB, true)).toBe(false)
+  })
+
+  it('only reinitializes run jobs available on the new Director', () => {
+    expect(resolveRunJobReinitialization(
+      'Nightly',
+      ['Nightly', 'Weekly']
+    )).toBe('Nightly')
+    expect(resolveRunJobReinitialization(
+      'Nightly',
+      ['Weekly']
+    )).toBeNull()
+  })
+
+  it('offers the supported run levels for each job type', () => {
+    expect(runJobLevelOptions('Backup').map(option => option.value)).toEqual([
+      'Full',
+      'Incremental',
+      'Differential',
+      'VirtualFull',
+    ])
+    expect(runJobLevelOptions('Backup').at(-1)).toEqual({
+      label: 'Virtual Full',
+      value: 'VirtualFull',
+    })
+    expect(runJobLevelOptions('Verify').map(option => option.value)).toEqual([
+      'InitCatalog',
+      'Catalog',
+      'VolumeToCatalog',
+      'DiskToCatalog',
+    ])
+    expect(runJobLevelOptions('Copy')).toEqual([])
+    expect(runJobLevelOptions('Job Copy')).toEqual([])
+    expect(runJobLevelOptions('Migrate')).toEqual([])
+    expect(runJobLevelOptions('Migration')).toEqual([])
+    expect(runJobLevelOptions('Migrated Job')).toEqual([])
+    expect(isRunJobLevelSelectable('Copy')).toBe(false)
+    expect(isRunJobLevelSelectable('Migrate')).toBe(false)
+    expect(isRunJobLevelSelectable('Backup')).toBe(true)
+    expect(buildRunJobCommand({
+      job: 'Nightly',
+      level: 'Full',
+      jobType: 'Copy',
+    })).not.toContain('level=')
+    expect(runJobLevelOptions('Restore')).toEqual([])
+    expect(runJobLevelOptions('Admin')).toEqual([])
   })
 
   it('filters restore jobs from run job options', () => {
