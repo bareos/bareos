@@ -164,7 +164,7 @@ std::optional<AdminConfigSnapshot> ReadAdminConfig(
     ~DescriptorGuard() { close(fd); }
   } guard{fd};
 
-  struct stat metadata {};
+  struct stat metadata{};
   if (fstat(fd, &metadata) != 0) {
     throw std::runtime_error("Cannot inspect the admin configuration: "
                              + std::string(strerror(errno)));

@@ -25,8 +25,14 @@ set -u
 . ./environment
 . "${BAREOS_SCRIPTS_DIR}/bareos-ctl-funcs"
 
-pidofproc() { echo 999999; }
-checkPid() { [ -n "$1" ]; }
+pidofproc()
+{
+  echo 999999
+}
+checkPid()
+{
+  [ -n "$1" ]
+}
 kill()
 {
   echo "Unexpected attempt to kill another process" >&2
@@ -41,7 +47,10 @@ if status bareos-dir 1234; then
 fi
 
 : >"$BAREOS_PIDFILE"
-sleep() { :; }
+sleep()
+{
+  :
+}
 killproc bareos-dir 1234 -9
 if status bareos-dir 1234; then
   echo "Empty PID file reported a running daemon" >&2
