@@ -1,6 +1,7 @@
 {
   "name": "bareos-setup-vue",
   "version": "1.0.0",
+  "license": "AGPL-3.0-only",
   "description": "Bareos Setup Wizard - Vue/Quasar frontend",
   "type": "module",
   "scripts": {
