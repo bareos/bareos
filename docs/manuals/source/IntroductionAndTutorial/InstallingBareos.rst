@@ -24,6 +24,34 @@ The bundle automatically selects the executable for the host architecture:
 x86-64 or ARM64. A bundle may contain only one of these architectures; it
 reports an error if the executable for the host is not included.
 
+The :file:`bareos-setup.run` bundle will be available from
+https://bareos.com/setup, a short URL that redirects to the current bundle.
+Download its detached signature, :file:`bareos-setup.run.asc`, from the same
+directory.
+
+Before running the bundle, verify its signature using the matching public key
+published with the corresponding Bareos package repository. The key is
+available in that repository's directory as :file:`Release.key` for
+Debian-based distributions or :file:`repodata/repomd.xml.key` for RPM-based
+distributions; see :ref:`section-AddSoftwareRepository`.
+
+.. code-block:: shell-session
+   :caption: Verify the setup bundle
+
+   user@host:~$ gpg --import /path/to/Release.key
+   user@host:~$ gpg --verify bareos-setup.run.asc bareos-setup.run
+
+For an RPM-based repository, use the path to
+:file:`repodata/repomd.xml.key` instead of :file:`Release.key`.
+
+To inspect or run an architecture-specific binary without starting the
+installer, extract the bundle with Makeself's ``--noexec`` option:
+
+.. code-block:: shell-session
+   :caption: Extract the setup bundle without running the installer
+
+   user@host:~$ sh bareos-setup.run --noexec --target bareos-setup-extracted
+
 Run the bundle with :command:`sh`. When passing options to
 :command:`bareos-setup`, put ``--`` between the bundle name and the options,
 as shown below.
