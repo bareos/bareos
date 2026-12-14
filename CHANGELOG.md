@@ -5,6 +5,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+
+### Breaking changes
+- Bareos 26 and later do **not allow a cleartext downgrade** of the connection from the file daemon to the storage daemon **unless** the storage daemon specifically has `TLS Require = no` set.
+
 ### Added
 - add SUSE 15SP7 and 16.0 [PR #2505]
 - Add simple dependency generator for systemtest testrunners [PR #2484]
