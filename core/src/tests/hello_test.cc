@@ -38,6 +38,7 @@ TEST(ParseHello, OldStyleClientToDirector)
   EXPECT_EQ(result->from, Type::Client);
   EXPECT_EQ(result->type, Type::Client);
   EXPECT_EQ(result->name, "Bareos-fd");
+  EXPECT_TRUE(result->cleartext_fallback_eligible);
 }
 
 TEST(ParseHello, OldStyleClientToDirectorWithProtocolVersionOnly)
@@ -51,6 +52,7 @@ TEST(ParseHello, OldStyleClientToDirectorWithProtocolVersionOnly)
   EXPECT_EQ(result->type, Type::Client);
   EXPECT_EQ(result->name, "Bareos-fd");
   EXPECT_EQ(result->fd_protocol_version, 51);
+  EXPECT_TRUE(result->cleartext_fallback_eligible);
 }
 
 TEST(ParseHello, OldStyleDirectorToClient)
@@ -61,6 +63,7 @@ TEST(ParseHello, OldStyleDirectorToClient)
   EXPECT_EQ(result->from, Type::Director);
   EXPECT_EQ(result->type, Type::Director);
   EXPECT_EQ(result->name, "my-dir");
+  EXPECT_FALSE(result->cleartext_fallback_eligible);
 }
 
 TEST(ParseHello, OldStyleDirectorToStorage)
@@ -70,6 +73,7 @@ TEST(ParseHello, OldStyleDirectorToStorage)
   EXPECT_EQ(result->from, Type::Director);
   EXPECT_EQ(result->type, Type::Director);
   EXPECT_EQ(result->name, "my-dir");
+  EXPECT_FALSE(result->cleartext_fallback_eligible);
 }
 
 TEST(ParseHello, OldStyleClientToStorage)
@@ -80,6 +84,7 @@ TEST(ParseHello, OldStyleClientToStorage)
   EXPECT_EQ(result->from, Type::Client);
   EXPECT_EQ(result->type, Type::Job);
   EXPECT_EQ(result->name, "my-job-name");
+  EXPECT_TRUE(result->cleartext_fallback_eligible);
 }
 
 TEST(ParseHello, OldStyleStorageToStorage)
@@ -91,6 +96,7 @@ TEST(ParseHello, OldStyleStorageToStorage)
   EXPECT_EQ(result->from, Type::Storage);
   EXPECT_EQ(result->type, Type::Job);
   EXPECT_EQ(result->name, "my-job-name");
+  EXPECT_FALSE(result->cleartext_fallback_eligible);
 }
 
 TEST(ParseHello, OldStyleStorageToClient)
@@ -101,6 +107,7 @@ TEST(ParseHello, OldStyleStorageToClient)
   EXPECT_EQ(result->from, Type::Storage);
   EXPECT_EQ(result->type, Type::Job);
   EXPECT_EQ(result->name, "my-job");
+  EXPECT_FALSE(result->cleartext_fallback_eligible);
 }
 
 // -- Console hello variants: this is the console-to-director path where
@@ -144,6 +151,7 @@ TEST(ParseHello, ConsoleWithNewSemverIsNotOldConsole)
   ASSERT_TRUE(result);
   EXPECT_EQ(result->from, Type::Console);
   EXPECT_EQ(result->type, Type::Console);
+  EXPECT_FALSE(result->cleartext_fallback_eligible);
 }
 
 TEST(ParseHello, UnrecognizedHelloIsRejected)

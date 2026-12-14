@@ -1005,11 +1005,8 @@ std::optional<ParsedHello> BareosAccept(BareosSocket* socket,
   }
 
   if (received_clear_text_handshake) {
-    const bool is_client_auth
-        = parsed_hello->type == global_resource::Type::Client
-          || (parsed_hello->from == global_resource::Type::Client
-              && parsed_hello->type == global_resource::Type::Job);
-    if (is_client_auth && !tls_resource->tls_require_) {
+    if (parsed_hello->cleartext_fallback_eligible
+        && !tls_resource->tls_require_) {
       Dmsg0(200, "Accepting cleartext handshake for client\n");
     } else if (tls_resource->tls_enable_) {
       Emsg1(M_ERROR, 0, T_("Received a cleartext hello from %s.\n"),
