@@ -212,8 +212,10 @@ endif()
 if(BAREOS_ENABLE_VUE_TESTS)
   add_test(
     NAME bareos-setup:vue
-    COMMAND ${NPM_EXECUTABLE} test
-    WORKING_DIRECTORY "${SETUP_VUE_SRC}"
+    COMMAND
+      "${CMAKE_COMMAND}" "-DNPM_EXECUTABLE=${NPM_EXECUTABLE}"
+      "-DSETUP_VUE_SRC=${SETUP_VUE_SRC}" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vue_tests.cmake"
   )
 endif()
 
