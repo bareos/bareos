@@ -1,6 +1,6 @@
 #   BAREOS® - Backup Archiving REcovery Open Sourced
 #
-#   Copyright (C) 2026 Bareos GmbH & Co. KG
+#   Copyright (C) 2026-2026 Bareos GmbH & Co. KG
 #
 #   This program is Free Software; you can redistribute it and/or
 #   modify it under the terms of version three of the GNU Affero General Public
@@ -20,8 +20,7 @@ execute_process(
   COMMAND "${NPM_EXECUTABLE}" ls --all
   WORKING_DIRECTORY "${SETUP_VUE_SRC}"
   RESULT_VARIABLE npm_ls_result
-  OUTPUT_QUIET
-  ERROR_QUIET
+  OUTPUT_QUIET ERROR_QUIET
 )
 
 if(NOT npm_ls_result EQUAL 0)
