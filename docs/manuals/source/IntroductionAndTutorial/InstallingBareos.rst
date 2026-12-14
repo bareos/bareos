@@ -29,6 +29,11 @@ https://bareos.com/setup, a short URL that redirects to the current bundle.
 Download its detached signature, :file:`bareos-setup.run.asc`, from the same
 directory.
 
+If the short URL is unavailable, each Bareos repository has a top-level
+:file:`bareos-setup/` subdirectory. The bundle is available at
+``<repository-root>/bareos-setup/bareos-setup.run`` and its detached signature
+is alongside it as :file:`bareos-setup.run.asc`.
+
 Before running the bundle, verify its signature using the matching public key
 published with the corresponding Bareos package repository. The key is
 available in that repository's directory as :file:`Release.key` for
