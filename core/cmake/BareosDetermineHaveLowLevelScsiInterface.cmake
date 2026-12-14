@@ -38,7 +38,7 @@ if(scsi-crypto)
     check_include_files(
       "stdio.h;camlib.h;cam/scsi/scsi_message.h" HAVE_LOWLEVEL_SCSI_INTERFACE
     )
-    target_link_libraries(bareos-low-level-scsi PRIVATE cam)
+    target_link_libraries(bareos-low-level-scsi INTERFACE cam)
   elseif(${CMAKE_SYSTEM_NAME} MATCHES "NetBSD")
     check_include_files("dev/scsipi/scsipi_all.h" HAVE_LOWLEVEL_SCSI_INTERFACE)
   elseif(${CMAKE_SYSTEM_NAME} MATCHES "OpenBSD")

@@ -745,9 +745,9 @@ class BareosDb : public BareosDbQueryEnum {
                    PoolMem& volumes,
                    int* num_ids,
                    DBId_t** ids);
-  int GetJobVolumeParameters(JobControlRecord* jcr,
-                             JobId_t JobId,
-                             VolumeParameters** VolParams);
+  bool GetJobVolumeParameters(JobControlRecord* jcr,
+                              JobId_t JobId,
+                              std::vector<VolumeParameters>* VolParams);
   bool GetResumeJobMedia(JobControlRecord* jcr,
                          JobId_t JobId,
                          std::vector<ResumeJobMediaRecord>& records);

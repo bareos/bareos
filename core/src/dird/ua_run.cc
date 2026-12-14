@@ -486,6 +486,8 @@ int DoRunCmd(UaContext* ua, const char*, JobId_t resume_jobid)
     ua->jcr->dir_impl->restore_tree_root = NULL;
   }
 
+  jcr->dir_impl->read_volumes = std::move(ua->jcr->dir_impl->read_volumes);
+
 try_again:
   if (!ResetRestoreContext(ua, jcr, rc)) { goto bail_out; }
 

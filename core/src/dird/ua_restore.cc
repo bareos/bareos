@@ -107,8 +107,6 @@ bool RestoreCmd(UaContext* ua, const char*)
   JobResource* job;
   int i;
   JobControlRecord* jcr = ua->jcr;
-  char* escaped_bsr_name = NULL;
-  char* escaped_where_name = NULL;
   char *strip_prefix, *add_prefix, *add_suffix, *regexp;
   strip_prefix = add_prefix = add_suffix = regexp = NULL;
 
@@ -238,6 +236,8 @@ bool RestoreCmd(UaContext* ua, const char*)
   }
   if (!job) { goto bail_out; }
 
+  ua->jcr->dir_impl->read_volumes.clear();
+
   /* When doing NDMP_NATIVE restores, we don't create any bootstrap file
    * as we only send a namelist for restore. The storage handling is
    * done by the NDMP state machine via robot and tape interface. */
@@ -279,15 +279,16 @@ bool RestoreCmd(UaContext* ua, const char*)
   }
   if (!GetRestoreClientName(ua, rx)) { goto bail_out; }
 
-  escaped_bsr_name = escape_filename(jcr->RestoreBootstrap);
+  {
+    auto escaped_bsr_name = escape_filename(jcr->RestoreBootstrap);
 
-  Mmsg(ua->cmd,
-       "run job=\"%s\" client=\"%s\" restoreclient=\"%s\" storage=\"%s\""
-       " bootstrap=\"%s\" files=%u catalog=\"%s\"",
-       job->resource_name_, rx.ClientName, rx.RestoreClientName,
-       rx.store ? rx.store->resource_name_ : "",
-       escaped_bsr_name ? escaped_bsr_name : jcr->RestoreBootstrap,
-       rx.selected_files, ua->catalog->resource_name_);
+    Mmsg(ua->cmd,
+         "run job=\"%s\" client=\"%s\" restoreclient=\"%s\" storage=\"%s\""
+         " bootstrap=\"%s\" files=%u catalog=\"%s\"",
+         job->resource_name_, rx.ClientName, rx.RestoreClientName,
+         rx.store ? rx.store->resource_name_ : "", escaped_bsr_name.c_str(),
+         rx.selected_files, ua->catalog->resource_name_);
+  }
 
   // Build run command
   if (rx.backup_format) {
@@ -297,14 +298,11 @@ bool RestoreCmd(UaContext* ua, const char*)
 
   PmStrcpy(buf, "");
   if (rx.RegexWhere) {
-    escaped_where_name = escape_filename(rx.RegexWhere);
-    Mmsg(buf, " regexwhere=\"%s\"",
-         escaped_where_name ? escaped_where_name : rx.RegexWhere);
-
+    auto escaped_where_name = escape_filename(rx.RegexWhere);
+    Mmsg(buf, " regexwhere=\"%s\"", escaped_where_name.c_str());
   } else if (rx.where) {
-    escaped_where_name = escape_filename(rx.where);
-    Mmsg(buf, " where=\"%s\"",
-         escaped_where_name ? escaped_where_name : rx.where);
+    auto escaped_where_name = escape_filename(rx.where);
+    Mmsg(buf, " where=\"%s\"", escaped_where_name.c_str());
   }
   PmStrcat(ua->cmd, buf);
 
@@ -323,12 +321,6 @@ bool RestoreCmd(UaContext* ua, const char*)
     PmStrcat(ua->cmd, buf);
   }
 
-  if (escaped_bsr_name != NULL) { free(escaped_bsr_name); }
-
-  if (escaped_where_name != NULL) { free(escaped_where_name); }
-
-  if (regexp) { free(regexp); }
-
   if (FindArg(ua, NT_("yes")) > 0) {
     PmStrcat(ua->cmd, " yes"); /* pass it on to the run command */
   }
@@ -340,15 +332,13 @@ bool RestoreCmd(UaContext* ua, const char*)
   rx.JobIds = NULL;
 
   ParseUaArgs(ua);
-  RunCmd(ua, ua->cmd);
+  if (!RunCmd(ua, ua->cmd)) { goto bail_out; }
   free_rx(&rx);
+  if (regexp) { free(regexp); }
   return true;
 
 bail_out:
-  if (escaped_bsr_name != NULL) { free(escaped_bsr_name); }
-
-  if (escaped_where_name != NULL) { free(escaped_where_name); }
-
+  jcr->dir_impl->read_volumes.clear();
   if (regexp) { free(regexp); }
 
   /* restore_tree_root only gets freed if either the backup starts

@@ -773,22 +773,17 @@ void MakeUniqueFilename(POOLMEM*& name, int Id, char* what)
   Mmsg(name, "%s/%s.%s.%d.tmp", working_directory, my_name, what, Id);
 }
 
-char* escape_filename(const char* file_path)
+std::string escape_filename(const char* file_path)
 {
-  if (file_path == NULL || strpbrk(file_path, "\"\\") == NULL) { return NULL; }
+  if (file_path == NULL) { return {}; }
 
-  char* escaped_path = (char*)malloc(2 * (strlen(file_path) + 1));
-  char* cur_char = escaped_path;
-
-  while (*file_path) {
-    if (*file_path == '\\' || *file_path == '"') { *cur_char++ = '\\'; }
-
-    *cur_char++ = *file_path++;
+  std::string escaped;
+  for (auto* current = file_path; *current; current += 1) {
+    if (*current == '\\' || *current == '"') { escaped.push_back('\\'); }
+    escaped.push_back(*current);
   }
 
-  *cur_char = '\0';
-
-  return escaped_path;
+  return escaped;
 }
 
 bool PathExists(const char* path)

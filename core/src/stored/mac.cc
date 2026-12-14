@@ -456,8 +456,16 @@ bool DoMacRun(JobControlRecord* jcr)
   bool ok = true;
   bool acquire_fail = false;
   BareosSocket* dir = jcr->dir_bsock;
-  if (!jcr->sd_impl->dcr) { TryReserveAfterUse(jcr, true); }
-  Device* dev = jcr->sd_impl->dcr->dev;
+  Device* dev = nullptr;
+  if (!jcr->sd_impl->dcr && !TryReserveAfterUse(jcr, true)) {
+    FreeDeviceControlRecord(jcr->sd_impl->dcr);
+    jcr->sd_impl->dcr = nullptr;
+    Jmsg(jcr, M_FATAL, 0, T_("Could not reserve any device for this job.\n"));
+    ok = false;
+    acquire_fail = true;
+    goto bail_out;
+  }
+  dev = jcr->sd_impl->dcr->dev;
 
   switch (jcr->getJobType()) {
     case JT_MIGRATE:

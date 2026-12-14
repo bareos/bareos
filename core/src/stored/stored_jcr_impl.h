@@ -27,6 +27,7 @@
 #include "stored/read_ctx.h"
 #include "stored/stored_conf.h"
 #include "lib/thread_util.h"
+#include "stored/device_wait_policy.h"
 #include "stored/reserve.h"
 #include "stored/dev.h"
 
@@ -52,15 +53,6 @@ struct ReadSession {
   uint32_t read_EndFile{};
   uint32_t read_StartBlock{};
   uint32_t read_EndBlock{};
-};
-
-struct DeviceWaitTimes {
-  int32_t min_wait{};
-  int32_t max_wait{};
-  int32_t max_num_wait{};
-  int32_t wait_sec{};
-  int32_t rem_wait_sec{};
-  int32_t num_wait{};
 };
 
 }  // namespace storagedaemon
@@ -108,7 +100,7 @@ struct StoredJcrImpl {
   uint64_t RemainingQuota{};      /**< Available bytes to use as quota */
 
   storagedaemon::ReadSession read_session;
-  storagedaemon::DeviceWaitTimes device_wait_times;
+  storagedaemon::DeviceWaitBudget device_wait_budget;
 };
 /* clang-format on */
 

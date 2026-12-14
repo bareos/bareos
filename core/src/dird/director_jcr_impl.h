@@ -32,6 +32,7 @@
 #include "dird/job_trigger.h"
 
 #include <condition_variable>
+#include <set>
 
 typedef struct s_tree_root TREE_ROOT;
 
@@ -180,6 +181,10 @@ struct DirectorJcrImpl {
                                              may lower its size */
   DBId_t resume_fileset_id{};           /**< FileSetId of the interrupted job */
   DBId_t resume_media_id{};             /**< Volume to continue writing on, 0: any */
+
+  // this is a list of all volumes that the director wrote in the BSR that
+  // got sent to the SD.
+  std::set<std::string> read_volumes;
 };
 /* clang-format on */
 
