@@ -20,42 +20,55 @@ Preferred option: install with bareos-setup
 
 The :command:`bareos-setup` tool is intended for installing a Bareos server on a supported Linux distribution. It is available as a web based wizard and as a terminal UI (TUI).
 
+The tool can configure either the Bareos Community or the Bareos Subscription
+repository, whether the bundle was downloaded from the Community repository
+or through the short URL. Subscription repositories require valid credentials.
+For evaluation access, see https://www.bareos.com/try/.
+
 The bundle automatically selects the executable for the host architecture:
 x86-64 or ARM64. A bundle may contain only one of these architectures; it
 reports an error if the executable for the host is not included.
 
 The :file:`bareos-setup.run` bundle will be available from
 https://bareos.com/setup, a short URL that redirects to the current bundle.
-Download its detached signature, :file:`bareos-setup.run.asc`, from the same
-directory.
+The bundle is signed; its detached signature,
+:file:`bareos-setup.run.asc`, is available in the same directory.
 
-If the short URL is unavailable, each Bareos repository has a top-level
-:file:`bareos-setup/` subdirectory. The bundle is available at
-``<repository-root>/bareos-setup/bareos-setup.run`` and its detached signature
-is alongside it as :file:`bareos-setup.run.asc`.
+.. admonition:: Alternative download location
 
-Before running the bundle, verify its signature using the matching public key
-published with the corresponding Bareos package repository. The key is
-available in that repository's directory as :file:`Release.key` for
-Debian-based distributions or :file:`repodata/repomd.xml.key` for RPM-based
-distributions; see :ref:`section-AddSoftwareRepository`.
+   If the short URL is unavailable, try the :file:`bareos-setup/` directory
+   in the `current Community repository <https://download.bareos.org/current/bareos-setup/>`_.
+   Each Bareos repository has a top-level :file:`bareos-setup/` subdirectory:
+   the bundle is available at ``<repository-root>/bareos-setup/bareos-setup.run``
+   and its detached signature is alongside it as :file:`bareos-setup.run.asc`.
 
-.. code-block:: shell-session
-   :caption: Verify the setup bundle
+.. admonition:: Optional signature verification
 
-   user@host:~$ gpg --import /path/to/Release.key
-   user@host:~$ gpg --verify bareos-setup.run.asc bareos-setup.run
+   If desired, verify the signature before running the bundle using the matching
+   public key published with the corresponding Bareos package repository.
+   The key is available in that repository's directory as :file:`Release.key`
+   for Debian-based distributions or :file:`repodata/repomd.xml.key` for
+   RPM-based distributions; see :ref:`section-AddSoftwareRepository`.
 
-For an RPM-based repository, use the path to
-:file:`repodata/repomd.xml.key` instead of :file:`Release.key`.
+   .. code-block:: shell-session
+      :caption: Verify the setup bundle
 
-To inspect or run an architecture-specific binary without starting the
-installer, extract the bundle with Makeself's ``--noexec`` option:
+      user@host:~$ gpg --import /path/to/Release.key
+      user@host:~$ gpg --verify bareos-setup.run.asc bareos-setup.run
 
-.. code-block:: shell-session
-   :caption: Extract the setup bundle without running the installer
+   For an RPM-based repository, use the path to
+   :file:`repodata/repomd.xml.key` instead of :file:`Release.key`.
 
-   user@host:~$ sh bareos-setup.run --noexec --target bareos-setup-extracted
+.. admonition:: Optional binary extraction
+
+   Extracting the binaries is optional and is not required to run the bundle.
+   To inspect or run an architecture-specific binary separately, extract the
+   bundle without starting the installer using Makeself's ``--noexec`` option:
+
+   .. code-block:: shell-session
+      :caption: Extract the setup bundle without running the installer
+
+      user@host:~$ sh bareos-setup.run --noexec --target bareos-setup-extracted
 
 Run the bundle with :command:`sh`. When passing options to
 :command:`bareos-setup`, put ``--`` between the bundle name and the options,
