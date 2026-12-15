@@ -25,6 +25,24 @@ import { resolveJobTypeCode } from './jobTypes.js'
 
 const JOB_LEVEL_FILTERS = new Set(['F', 'I', 'D', 'V', 'B'])
 const JOB_TYPE_FILTERS = new Set(['B', 'A', 'V', 'R', 'D', 'C', 'c', 'M', 'g', 'O', 'S', 'U', 'I'])
+const TRANSFER_RUN_LEVEL_OPTIONS = [
+  { label: 'Full', value: 'Full' },
+  { label: 'Incremental', value: 'Incremental' },
+  { label: 'Differential', value: 'Differential' },
+]
+/* Base is deprecated, and Verify Data is not implemented. */
+const RUN_JOB_LEVEL_OPTIONS = {
+  B: [
+    ...TRANSFER_RUN_LEVEL_OPTIONS,
+    { label: 'Virtual Full', value: 'VirtualFull' },
+  ],
+  V: [
+    { label: 'Initialize Catalog', value: 'InitCatalog' },
+    { label: 'Catalog', value: 'Catalog' },
+    { label: 'Volume to Catalog', value: 'VolumeToCatalog' },
+    { label: 'Disk to Catalog', value: 'DiskToCatalog' },
+  ],
+}
 
 export function normaliseJobId(value) {
   if (typeof value === 'number') {
@@ -337,6 +355,158 @@ export function buildJobDefaultsCommand(name) {
   return `.defaults job=${quoteDirectorString(name)}`
 }
 
+export function resolveConfiguredJobType(job, jobDefs) {
+  const jobType = job?.type ?? job?.jobtype ?? job?.jobType
+  if (typeof jobType === 'string' && jobType) {
+    return jobType
+  }
+
+  if (!jobDefs || typeof jobDefs !== 'object') {
+    return ''
+  }
+
+  const defs = Array.isArray(jobDefs)
+    ? Object.fromEntries(jobDefs
+      .filter(def => typeof def?.name === 'string')
+      .map(def => [def.name, def]))
+    : jobDefs
+
+  function jobDefName(def) {
+    const name = def?.jobdefs
+      ?? def?.jobDefs
+      ?? def?.jobdefsname
+      ?? def?.jobdefs_name
+    return typeof name === 'string' ? name : name?.name
+  }
+
+  const visited = new Set()
+  let currentName = jobDefName(job)
+
+  while (typeof currentName === 'string' && currentName && !visited.has(currentName)) {
+    visited.add(currentName)
+    const current = defs[currentName]
+    if (!current) {
+      return ''
+    }
+
+    const inheritedType = current.type ?? current.jobtype ?? current.jobType
+    if (typeof inheritedType === 'string' && inheritedType) {
+      return inheritedType
+    }
+    currentName = jobDefName(current)
+  }
+
+  return ''
+}
+
+export function resolveConfiguredJobDefaults(job, jobDefs) {
+  if (!jobDefs || typeof jobDefs !== 'object') {
+    return {}
+  }
+
+  const defs = Array.isArray(jobDefs)
+    ? Object.fromEntries(jobDefs
+      .filter(def => typeof def?.name === 'string')
+      .map(def => [def.name, def]))
+    : jobDefs
+
+  function jobDefName(def) {
+    const name = def?.jobdefs
+      ?? def?.jobDefs
+      ?? def?.jobdefsname
+      ?? def?.jobdefs_name
+    return typeof name === 'string' ? name : name?.name
+  }
+
+  function scalar(value) {
+    if (Array.isArray(value)) {
+      const first = value.find(item => (
+        typeof item === 'string'
+        || typeof item?.name === 'string'
+        || typeof item?.value === 'string'
+      ))
+      if (typeof first === 'string') {
+        return first
+      }
+      return first?.name ?? first?.value ?? null
+    }
+    if (typeof value === 'object' && value !== null) {
+      return value.name ?? value.value ?? null
+    }
+    return typeof value === 'string' || typeof value === 'number'
+      ? value
+      : null
+  }
+
+  const chain = []
+  const visited = new Set()
+  let currentName = jobDefName(job)
+  while (typeof currentName === 'string' && currentName && !visited.has(currentName)) {
+    visited.add(currentName)
+    const current = defs[currentName]
+    if (!current) {
+      break
+    }
+    chain.unshift(current)
+    currentName = jobDefName(current)
+  }
+
+  const defaults = {}
+  for (const current of chain) {
+    for (const [field, key] of [
+      ['client', 'client'],
+      ['fileset', 'fileset'],
+      ['pool', 'pool'],
+      ['storage', 'storage'],
+      ['level', 'level'],
+      ['priority', 'priority'],
+    ]) {
+      const value = scalar(current[key])
+      if (value !== null) {
+        defaults[field] = value
+      }
+    }
+  }
+
+  for (const [field, key] of [
+    ['client', 'client'],
+    ['fileset', 'fileset'],
+    ['pool', 'pool'],
+    ['storage', 'storage'],
+    ['level', 'level'],
+    ['priority', 'priority'],
+  ]) {
+    const value = scalar(job?.[key])
+    if (value !== null) {
+      defaults[field] = value
+    }
+  }
+
+  return defaults
+}
+
+export function runJobLevelOptions(type) {
+  const typeCode = resolveJobTypeCode(type)
+  return (RUN_JOB_LEVEL_OPTIONS[typeCode] ?? []).map(option => ({ ...option }))
+}
+
+export function isRunJobLevelSelectable(type) {
+  return runJobLevelOptions(type).length > 0
+}
+
+export function isRunJobDefaultsTargetCurrent(form, currentForm, protect = true) {
+  return !protect || form === currentForm
+}
+
+export function resolveRunJobReinitialization(jobName, availableJobs) {
+  return typeof jobName === 'string'
+    && jobName
+    && Array.isArray(availableJobs)
+    && availableJobs.includes(jobName)
+    ? jobName
+    : null
+}
+
 export function resolvePermittedRunJobDefault(options, value) {
   if (typeof value !== 'string') {
     return null
@@ -393,6 +563,7 @@ export function buildRunJobCommand({
   level,
   when,
   priority,
+  jobType,
 } = {}) {
   let command = `run job=${quoteDirectorString(job)}`
 
@@ -408,7 +579,7 @@ export function buildRunJobCommand({
   if (storage) {
     command += ` storage=${quoteDirectorString(storage)}`
   }
-  if (level) {
+  if (level && (!jobType || isRunJobLevelSelectable(jobType))) {
     command += ` level=${quoteDirectorString(level)}`
   }
   if (when) {

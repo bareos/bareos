@@ -838,3 +838,250 @@ test('opens the console and runs a raw command through the proxied director conn
   await page.getByText('status director', { exact: true }).click()
   await expect(consoleOutput).toContainText('Terminated Jobs:')
 })
+
+test.describe('run job review regressions', () => {
+  test.use({ locale: 'en-US' })
+
+  async function mockRunJobs(page, options = {}) {
+    let authenticated = false
+    const commands = []
+    const pending = []
+    const directors = options.multipleDirectors ? ['bareos-dir', 'other-dir'] : ['bareos-dir']
+    const authenticatedDirectors = directors.map(director => ({ director, username: 'admin' }))
+    await page.route('**/api/**', async (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path.endsWith('/directors')) {
+        await route.fulfill({ json: { type: 'director_list', directors } })
+      } else if (path.endsWith('/login')) {
+        authenticated = true
+        await route.fulfill({ json: { authenticatedDirectors } })
+      } else if (path.endsWith('/session') && authenticated) {
+        await route.fulfill({ json: { authenticatedDirectors } })
+      } else {
+        await route.fulfill({ status: 401, json: {} })
+      }
+    })
+    await page.routeWebSocket('**/ws', (socket) => {
+      socket.onMessage((data) => {
+        const message = JSON.parse(data)
+        if (message.type === 'session') {
+          socket.send(JSON.stringify({ type: 'auth_ok' }))
+        } else if (message.type === 'command') {
+          const command = message.command
+          commands.push(command)
+          if (options.denyShow && command.startsWith('show ')) {
+            socket.send(JSON.stringify({ type: 'error', id: message.id, message: 'show denied' }))
+            return
+          }
+          let result = {}
+          if (command === 'show jobs' || command === 'show jobs verbose') {
+            result = { jobs: options.emptyShow
+              ? []
+              : options.hiddenDefs && command === 'show jobs'
+              ? [{ name: 'CopyJob', jobdefs: 'DefaultCopy' }, { name: 'BackupJob', jobdefs: 'DefaultBackup' }]
+              : [
+                  { name: 'CopyJob', type: 'Copy', storage: ['StorageA'], priority: 5 },
+                  { name: 'BackupJob', type: 'Backup', storage: ['StorageA'], priority: 5 },
+                ] }
+          } else if (command === 'show jobdefs') {
+            result = { jobdefs: {} }
+          } else if (command === '.jobs') {
+            result = { jobs: [{ name: 'CopyJob', enabled: true }, { name: 'BackupJob', enabled: true }] }
+          } else if (command === '.jobs type=R') {
+            result = { jobs: [] }
+          } else if (command === '.clients') {
+            result = { clients: [] }
+          } else if (command === '.filesets') {
+            result = { filesets: [] }
+          } else if (command === '.pools') {
+            result = { pools: [] }
+          } else if (command === '.storage') {
+            result = { storages: [{ name: 'StorageA' }, { name: 'StorageB' }, { name: 'StorageC' }] }
+          } else if (command.startsWith('.defaults job=')) {
+            result = { defaults: {
+              type: command.includes('CopyJob') ? 'Copy' : 'Backup',
+              level: 'Full',
+              storage: 'StorageB',
+            } }
+          } else if (command.startsWith('run job=')) {
+            result = { run: { jobid: 1 } }
+          }
+          const send = () => socket.send(JSON.stringify({ type: 'response', id: message.id, data: result }))
+          if (options.delay?.(command)) {
+            pending.push({ command, send })
+          } else {
+            send()
+          }
+        }
+      })
+    })
+
+    await page.goto('/bareos/')
+    await page.getByLabel('Username').fill('admin')
+    await page.getByLabel('Password').fill('admin')
+    await page.getByTestId('login-submit').click()
+    await page.waitForURL(/#\/dashboard$/)
+    return { commands, pending }
+  }
+
+  test('Quick Start submits the prepared job level even when another job is open', async ({ page }) => {
+    const { commands } = await mockRunJobs(page)
+    await page.goto('/bareos/#/jobs?action=actions')
+    const copyRow = page.getByRole('row').filter({ hasText: 'CopyJob' })
+    await copyRow.getByRole('button', { name: 'Customize & Start' }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+    await page.getByTestId('jobdef-run-BackupJob').click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Run Job' }).click()
+    await expect.poll(() => commands.find(command => command.startsWith('run job='))).toContain('level="Full"')
+  })
+
+  test('does not prepare a job for a different Director after the scope changes', async ({ page }) => {
+    let holdShow = false
+    const { pending } = await mockRunJobs(page, {
+      multipleDirectors: true,
+      delay: command => holdShow && command === 'show jobs verbose',
+    })
+    await page.goto('/bareos/#/jobs?action=actions')
+    await expect(page.getByRole('row').filter({ hasText: 'other-dir' })
+      .getByTestId('jobdef-run-BackupJob')).toBeVisible()
+    holdShow = true
+    await page.getByRole('row').filter({ hasText: 'bareos-dir' })
+      .getByTestId('jobdef-run-BackupJob').click()
+    await expect.poll(() => pending.length).toBe(1)
+    holdShow = false
+    await page.getByTestId('director-scope-control').click()
+    const menu = page.getByTestId('director-scope-menu')
+    await menu.getByRole('button', { name: 'Select all' }).click()
+    await menu.getByText('bareos-dir', { exact: true }).first().click()
+    await expect(page.getByText(
+      /Could not load job defaults: Director changed while preparing job/
+    )).toBeVisible()
+    await expect(page.getByRole('dialog')).not.toBeVisible()
+  })
+
+  test('a completed run does not close a newer customization dialog', async ({ page }) => {
+    const { pending } = await mockRunJobs(page, {
+      delay: command => command.startsWith('run job='),
+    })
+    await page.goto('/bareos/#/jobs?action=actions')
+    const copyRow = page.getByRole('row').filter({ hasText: 'CopyJob' })
+    const backupRow = page.getByRole('row').filter({ hasText: 'BackupJob' })
+    await copyRow.getByRole('button', { name: 'Customize & Start' }).click()
+    await page.getByRole('dialog').getByTestId('run-job-submit').click()
+    await expect.poll(() => pending.length).toBe(1)
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+    await backupRow.getByRole('button', { name: 'Customize & Start' }).click()
+    await expect(page.getByRole('dialog')).toContainText('BackupJob')
+    pending[0].send()
+    await expect(page.getByText('Job started — ID 1')).toBeVisible()
+    await page.waitForTimeout(500)
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(page.getByRole('dialog')).toContainText('BackupJob')
+  })
+
+  test('a successful run closes its own customization dialog', async ({ page }) => {
+    await mockRunJobs(page)
+    await page.goto('/bareos/#/jobs?action=actions')
+    await page.getByRole('row').filter({ hasText: 'BackupJob' })
+      .getByRole('button', { name: 'Customize & Start' }).click()
+    await page.getByRole('dialog').getByTestId('run-job-submit').click()
+    await expect(page.getByRole('dialog')).not.toBeVisible()
+    await expect(page.getByText('Job started — ID 1')).toBeVisible()
+  })
+
+  test('refreshes the displayed and submitted storage for a selected job', async ({ page }) => {
+    const { commands, pending } = await mockRunJobs(page, {
+      delay: command => command.startsWith('.defaults job=') && command.includes('CopyJob'),
+    })
+    await page.goto('/bareos/#/jobs?action=actions')
+    const backupRow = page.getByRole('row').filter({ hasText: 'BackupJob' })
+    await backupRow.getByRole('button', { name: 'Customize & Start' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('combobox', { name: 'Job *' }).fill('CopyJob')
+    await page.getByRole('option', { name: 'CopyJob', exact: true }).click()
+    await expect.poll(() => pending.length).toBe(1)
+    const storageRow = dialog.getByRole('row').filter({ hasText: 'Storage' })
+    await expect(storageRow).toContainText('StorageA')
+    pending[0].send()
+    await expect(storageRow).toContainText('StorageB')
+    await dialog.getByTestId('run-job-submit').click()
+    await expect.poll(() => commands.find(command => command.startsWith('run job=')))
+      .toContain('storage="StorageB"')
+  })
+
+  test('a late defaults response does not overwrite a newer selection or user edit', async ({ page }) => {
+    const { pending } = await mockRunJobs(page, {
+      delay: command => command.startsWith('.defaults job=') && command.includes('CopyJob'),
+    })
+    await page.goto('/bareos/#/jobs?action=actions')
+    await page.getByRole('row').filter({ hasText: 'BackupJob' })
+      .getByRole('button', { name: 'Customize & Start' }).click()
+    const dialog = page.getByRole('dialog')
+    const jobField = dialog.getByRole('combobox', { name: 'Job *' })
+    await jobField.fill('CopyJob')
+    await page.getByRole('option', { name: 'CopyJob', exact: true }).click()
+    await expect.poll(() => pending.length).toBe(1)
+    await dialog.getByRole('combobox', { name: 'Storage' }).fill('StorageC')
+    await page.getByRole('option', { name: 'StorageC', exact: true }).click()
+    pending[0].send()
+    await page.waitForTimeout(100)
+    await expect(dialog.getByRole('row').filter({ hasText: 'Storage' })).toContainText('StorageC')
+
+    await jobField.fill('BackupJob')
+    await page.getByRole('option', { name: 'BackupJob', exact: true }).click()
+    await jobField.fill('CopyJob')
+    await page.getByRole('option', { name: 'CopyJob', exact: true }).click()
+    await expect.poll(() => pending.length).toBe(2)
+    await jobField.fill('BackupJob')
+    await page.getByRole('option', { name: 'BackupJob', exact: true }).click()
+    await expect(dialog.getByRole('row').filter({ hasText: 'Job' })).toContainText('BackupJob')
+    pending[1].send()
+    await page.waitForTimeout(100)
+    await expect(dialog.getByRole('row').filter({ hasText: 'Storage' })).toContainText('StorageB')
+    await expect(dialog.getByRole('row').filter({ hasText: 'Type' })).toContainText('Backup')
+  })
+
+  test('runs an authorized job when show is denied without overriding unknown priority', async ({ page }) => {
+    const { commands } = await mockRunJobs(page, { denyShow: true })
+    await page.goto('/bareos/#/jobs?action=run')
+    await expect(page.getByText(/Could not load job definitions: show denied/).first()).toBeVisible()
+    const jobField = page.getByRole('combobox', { name: 'Job *' })
+    await jobField.fill('BackupJob')
+    await page.getByRole('option', { name: 'BackupJob', exact: true }).click()
+    await expect(page.getByRole('combobox', { name: 'Level' })).toHaveValue('Full')
+    await expect(page.getByRole('spinbutton', { name: 'Priority' })).toBeEmpty()
+    await page.getByTestId('run-job-submit').click()
+    await expect.poll(() => commands.find(command => command.startsWith('run job=')))
+      .toContain('level="Full"')
+    expect(commands.find(command => command.startsWith('run job='))).not.toContain('priority=')
+  })
+
+  test('uses inherited settings when JobDefs are not authorized', async ({ page }) => {
+    const { commands } = await mockRunJobs(page, { hiddenDefs: true })
+    await page.goto('/bareos/#/jobs?action=actions')
+    const backupRow = page.getByRole('row').filter({ hasText: 'BackupJob' })
+    await expect(backupRow).toContainText('Backup')
+    await backupRow.getByRole('button', { name: 'Customize & Start' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('row').filter({ hasText: 'Type' })).toContainText('Backup')
+    await expect(dialog.getByRole('spinbutton', { name: 'Priority' })).toHaveValue('5')
+    await dialog.getByTestId('run-job-submit').click()
+    await expect.poll(() => commands.find(command => command.startsWith('run job=')))
+      .toContain('priority=5')
+  })
+
+  test('uses Director defaults in Customize & Start when job metadata is empty', async ({ page }) => {
+    const { commands } = await mockRunJobs(page, { emptyShow: true })
+    await page.goto('/bareos/#/jobs?action=actions')
+    await page.getByRole('row').filter({ hasText: 'BackupJob' })
+      .getByRole('button', { name: 'Customize & Start' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('row').filter({ hasText: 'Type' })).toContainText('Backup')
+    await expect(dialog.getByRole('combobox', { name: 'Level' })).toHaveValue('Full')
+    await expect(dialog.getByRole('spinbutton', { name: 'Priority' })).toBeEmpty()
+    await dialog.getByTestId('run-job-submit').click()
+    await expect.poll(() => commands.find(command => command.startsWith('run job=')))
+      .toContain('level="Full"')
+  })
+})
