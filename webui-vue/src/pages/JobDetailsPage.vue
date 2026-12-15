@@ -66,6 +66,8 @@
             <q-card-section class="q-gutter-sm">
               <q-btn icon="restart_alt" :label="t('Rerun Job')" color="primary" no-caps
                      :loading="rerunLoading" @click="confirmRerun" />
+              <q-btn v-if="!isRestoreJob" icon="restore" :label="t('Restore this job')" color="teal"
+                     no-caps data-testid="job-details-restore" @click="openRestoreJob" />
               <q-btn v-if="isRunning" icon="cancel" :label="t('Cancel Job')" color="negative" no-caps
                      :loading="cancelLoading" @click="confirmCancel" />
             </q-card-section>
@@ -154,6 +156,7 @@ import { quoteDirectorString } from '../utils/directorStrings.js'
 import { buildDirectorPageQuery } from '../utils/director.js'
 import { formatNumber } from '../utils/locales.js'
 import {
+  buildRestoreJobLocation,
   buildCancelJobCommand,
   buildJobDetailsQuery,
   buildListJobCommand,
@@ -558,6 +561,25 @@ async function doCancel() {
     $q.notify({ type: 'negative', message: `${t('Cancel failed')}: ${e.message}` })
   } finally {
     cancelLoading.value = false
+  }
+}
+
+async function openRestoreJob() {
+  try {
+    await switchActiveDirector(currentJobDirector.value)
+    await router.push(buildRestoreJobLocation({
+      client: job.value.client,
+      director: currentJobDirector.value,
+      id: currentJobId.value,
+    }))
+  } catch (error) {
+    $q.notify({
+      type: 'negative',
+      message: t('Could not switch to director {director}: {message}', {
+        director: currentJobDirector.value || t('unknown'),
+        message: error.message,
+      }),
+    })
   }
 }
 

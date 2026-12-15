@@ -687,6 +687,7 @@ import { buildClientDetailsQuery } from '../utils/clients.js'
 import { formatNumber } from '../utils/locales.js'
 import { resolveJobTypeCode, resolveJobTypeInfo } from '../utils/jobTypes.js'
 import {
+  buildRestoreJobLocation,
   buildCancelJobCommand,
   buildJobDefaultsCommand,
   buildJobDetailsQuery,
@@ -1469,14 +1470,7 @@ async function openClientDetails(job) {
 async function openRestoreDetails(job) {
   try {
     await switchToJobDirector(job)
-    await router.push({
-      name: 'restore',
-      query: {
-        client: job.client,
-        director: job.director,
-        jobid: job.id,
-      },
-    })
+    await router.push(buildRestoreJobLocation(job))
   } catch (error) {
     $q.notify({
       type: 'negative',
