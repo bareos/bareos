@@ -170,6 +170,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - docs: document that VMware plugin jobs cannot be restored from a Virtual Full [PR #2906]
 - doc: add adr document for catalog schema versioning policy [PR #2949]
 - docs: remove substitutions before creating index [PR #2953]
+- docs: some additions to the proxmox-qmp docs [PR #2975]
 
 ## [25.0.0] - 2025-12-01
 
@@ -2489,4 +2490,5 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2962]: https://github.com/bareos/bareos/pull/2962
 [PR #2963]: https://github.com/bareos/bareos/pull/2963
 [PR #2974]: https://github.com/bareos/bareos/pull/2974
+[PR #2975]: https://github.com/bareos/bareos/pull/2975
 [unreleased]: https://github.com/bareos/bareos/tree/master
