@@ -19,6 +19,8 @@ const DEFAULTS = {
   directorName: DEFAULT_DIRECTOR_NAME,
   selectedDirectors: [],
   tableRowsPerPage: {},
+  restoreMergeJobs: true,
+  restoreMergeFilesets: true,
 }
 
 function normalizeSelectedDirectors(value) {
@@ -64,6 +66,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const directorName    = ref(saved.directorName)
   const selectedDirectors = ref(normalizeSelectedDirectors(saved.selectedDirectors))
   const tableRowsPerPage = ref(normalizeTableRowsPerPage(saved.tableRowsPerPage))
+  const restoreMergeJobs = ref(typeof saved.restoreMergeJobs === 'boolean' ? saved.restoreMergeJobs : true)
+  const restoreMergeFilesets = ref(typeof saved.restoreMergeFilesets === 'boolean' ? saved.restoreMergeFilesets : true)
 
   function save() {
     localStorage.setItem(LS_KEY, JSON.stringify({
@@ -75,6 +79,8 @@ export const useSettingsStore = defineStore('settings', () => {
       directorName:    directorName.value,
       selectedDirectors: selectedDirectors.value,
       tableRowsPerPage: tableRowsPerPage.value,
+      restoreMergeJobs: restoreMergeJobs.value,
+      restoreMergeFilesets: restoreMergeFilesets.value,
     }))
   }
 
@@ -122,6 +128,8 @@ export const useSettingsStore = defineStore('settings', () => {
   watch(directorName, save)
   watch(selectedDirectors, save, { deep: true })
   watch(tableRowsPerPage, save, { deep: true })
+  watch(restoreMergeJobs, save)
+  watch(restoreMergeFilesets, save)
   watch(locale, (value) => {
     applyDocumentLocale(value)
     setI18nLocale(value)
@@ -137,6 +145,8 @@ export const useSettingsStore = defineStore('settings', () => {
     directorName,
     selectedDirectors,
     tableRowsPerPage,
+    restoreMergeJobs,
+    restoreMergeFilesets,
     setLocale,
     setSelectedDirectors,
     getTableRowsPerPage,

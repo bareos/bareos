@@ -1,6 +1,12 @@
 <template>
   <q-page class="q-pa-md">
     <DirectorErrorsBanner :errors="directorErrors" />
+    <q-banner v-if="clientsLoadFailed" dense class="bg-red-1 text-negative" data-testid="restore-clients-error">
+      {{ t('Failed to load clients') }}
+      <template #action>
+        <q-btn flat dense :label="t('Retry')" @click="retryClients" />
+      </template>
+    </q-banner>
 
     <q-card flat bordered class="bareos-panel">
       <q-card-section class="panel-header">{{ t('Restore Files') }}</q-card-section>
@@ -21,6 +27,8 @@
                     :label="t('Source Director')"
                     outlined dense emit-value map-options
                     :hint="t('Restore jobs and destination clients come from the selected director')"
+                    data-testid="restore-source-director"
+                    @update:model-value="onSourceDirectorChange"
                   />
                   <q-select
                     v-model="sourceClientKey"
@@ -28,6 +36,7 @@
                     :label="t('Backup Client')"
                     outlined dense emit-value map-options
                     :loading="loadingClients"
+                    :disable="loadingClients"
                     :hint="t('Select a client to browse its backups')"
                     data-testid="restore-source-client"
                     @update:model-value="onClientChange"
@@ -98,6 +107,12 @@
                       </q-item>
                     </template>
                   </q-select>
+                  <q-banner v-if="sourceError" dense class="bg-red-1 text-negative" data-testid="restore-source-error">
+                    {{ sourceError }}
+                    <template #action>
+                      <q-btn flat dense :label="t('Retry')" @click="retrySourceData" />
+                    </template>
+                  </q-banner>
                   <q-checkbox
                     v-model="form.mergeJobs"
                     :label="t('Include related jobs up to the last full backup')"
@@ -136,6 +151,12 @@
                   :disable="!sourceDirector"
                   data-testid="restore-job"
                 />
+                <q-banner v-if="restoreJobsError" dense class="bg-red-1 text-negative" data-testid="restore-jobs-error">
+                  {{ restoreJobsError }}
+                  <template #action>
+                    <q-btn flat dense :label="t('Retry')" @click="retrySourceData" />
+                  </template>
+                </q-banner>
                 <q-input
                   v-model="form.where"
                   :label="t('Restore to (Where)')"
@@ -150,10 +171,6 @@
                   outlined dense emit-value map-options
                   data-testid="restore-replace-policy"
                 />
-                <PluginRestoreInfoPanel
-                  :plugin-restore-info="pluginRestoreInfo"
-                  :plugin-hints="pluginHints"
-                />
                 <q-input
                   v-if="showPluginOptions"
                   v-model="form.pluginoptions"
@@ -164,6 +181,10 @@
                   :hint="pluginOptionsHint"
                   :placeholder="pluginOptionsPlaceholder"
                   data-testid="restore-plugin-options"
+                />
+                <PluginRestoreInfoPanel
+                  :plugin-restore-info="pluginRestoreInfo"
+                  :plugin-hints="pluginHints"
                 />
               </q-card-section>
             </q-card>
@@ -219,6 +240,12 @@
 
           <!-- Browser table -->
           <template v-if="browserReady">
+            <q-banner v-if="browserWarning" dense class="bg-orange-1 text-dark" data-testid="restore-root-warning">
+              {{ browserWarning }}
+              <template #action>
+                <q-btn flat dense :label="t('Retry')" @click="browseTo(navStack)" />
+              </template>
+            </q-banner>
             <q-table
               :rows="currentEntries"
               :columns="browserCols"
@@ -303,11 +330,14 @@
               <template v-if="browserPlaceholder === 'error'">
                 <q-icon name="error_outline" size="48px" color="negative" /><br />
                 <div class="text-caption text-negative q-mt-sm q-mb-md">{{ browserError }}</div>
-                <q-btn flat dense color="primary" :label="t('Retry')" icon="refresh" @click="initBrowser" :loading="loadingBrowser" />
+                <q-btn flat dense color="primary" :label="t('Retry')" icon="refresh" @click="retryBrowser" :loading="loadingBrowser" />
               </template>
               <template v-else-if="browserPlaceholder === 'loading'">
                 <q-spinner size="48px" color="primary" /><br />
-                <span class="text-caption q-mt-sm">{{ t('Loading file list...') }}</span>
+                <span v-if="buildingCache" class="text-caption q-mt-sm" data-testid="restore-cache-building">
+                  {{ t('Building file browser cache...') }} ({{ cacheElapsedSeconds }}s)
+                </span>
+                <span v-else class="text-caption q-mt-sm">{{ t('Loading file list...') }}</span>
               </template>
               <template v-else>
                 <q-icon name="folder_open" size="48px" /><br />
@@ -556,11 +586,12 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { directorCollection } from '../composables/useDirectorFetch.js'
+import { createDirectorCommandClient } from '../composables/directorAggregate.js'
 import { fetchAggregatedClients } from '../composables/clientsAggregate.js'
 import { useDirectorScope } from '../composables/useDirectorScope.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -605,6 +636,7 @@ const route    = useRoute()
 const router   = useRouter()
 const $q       = useQuasar()
 const { t } = useI18n()
+let pageUnmounted = false
 
 // ── Form state ──────────────────────────────────────────────────────────────
 const form = ref({
@@ -615,11 +647,12 @@ const form = ref({
   where:         '/tmp/bareos-restores',
   replace:       'Always',
   pluginoptions: '',
-  mergeJobs:     true,
-  mergeFilesets: true,
+  mergeJobs:     settings.restoreMergeJobs,
+  mergeFilesets: settings.restoreMergeFilesets,
 })
 
 const sourceClientKey = ref('')
+const retainedSourceClient = ref(null)
 
 const {
   directorOptions,
@@ -648,14 +681,34 @@ const sourceClients   = ref([])
 const restoreClients  = ref([])
 const directorErrors  = ref([])
 const loadingClients = ref(false)
+const sourceError = ref('')
+const restoreJobsError = ref('')
+const clientsLoadFailed = ref(false)
+let sourceGeneration = 0
+let sourceSelectionGeneration = 0
+let sourceRequest = null
+let clientsGeneration = 0
+let clientsRequest = null
+let routeSelectionReady = false
+let routeGeneration = 0
 
+const scopedSourceClients = computed(() => (
+  sourceClients.value.filter(client => activeDirectors.value.includes(client.director))
+))
 const selectedSourceClient = computed(() => (
-  sourceClients.value.find(client => client.scopeKey === sourceClientKey.value) ?? null
+  scopedSourceClients.value.find(client => client.scopeKey === sourceClientKey.value)
+    ?? (retainedSourceClient.value?.scopeKey === sourceClientKey.value
+      && activeDirectors.value.includes(retainedSourceClient.value.director)
+      ? retainedSourceClient.value : null)
 ))
 const visibleSourceClients = computed(() => (
-  isCommonRestore.value
-    ? filterRestoreSourceClients(sourceClients.value, commonSourceDirector.value)
-    : sourceClients.value
+  (isCommonRestore.value
+    ? filterRestoreSourceClients(scopedSourceClients.value, commonSourceDirector.value)
+    : scopedSourceClients.value).concat(
+    selectedSourceClient.value
+      && !scopedSourceClients.value.some(client => client.scopeKey === selectedSourceClient.value.scopeKey)
+      ? [selectedSourceClient.value] : []
+  )
 ))
 const sourceDirector = computed(() => (
   selectedSourceClient.value?.director
@@ -766,13 +819,12 @@ async function syncRouteToSourceSelection() {
 }
 
 async function applyRouteSourceSelection() {
+  const routeRequest = ++routeGeneration
   const qClient = typeof route.query.client === 'string' ? route.query.client : ''
   const qDirector = typeof route.query.director === 'string' ? route.query.director : ''
   const qJobid = typeof route.query.jobid === 'string' ? route.query.jobid : ''
-  form.value.mergeJobs = normaliseRestoreToggle(route.query.mergejobs, true)
-  form.value.mergeFilesets = form.value.mergeJobs
-    ? normaliseRestoreToggle(route.query.mergefilesets, true)
-    : false
+  form.value.mergeJobs = normaliseRestoreToggle(route.query.mergejobs, settings.restoreMergeJobs)
+  form.value.mergeFilesets = normaliseRestoreToggle(route.query.mergefilesets, settings.restoreMergeFilesets)
   const resolvedDirector = resolveRestoreSourceDirector(activeDirectors.value, qDirector)
 
   if (resolvedDirector) {
@@ -782,17 +834,30 @@ async function applyRouteSourceSelection() {
   }
 
   if (qClient) {
-    const resolvedClient = resolveRestoreSourceClient(sourceClients.value, {
+    const resolvedClient = resolveRestoreSourceClient(
+      selectedSourceClient.value && !scopedSourceClients.value.includes(selectedSourceClient.value)
+        ? [...scopedSourceClients.value, selectedSourceClient.value]
+        : scopedSourceClients.value, {
       clientName: qClient,
       directorName: resolvedDirector,
       currentDirector: auth.user?.director || settings.directorName,
-    })
+      }
+    )
 
     if (resolvedClient) {
-      if (sourceClientKey.value !== resolvedClient.scopeKey) {
+      let loadingClient
+      if (sourceClientKey.value !== resolvedClient.scopeKey || sourceError.value) {
         sourceClientKey.value = resolvedClient.scopeKey
-        await onClientChange(resolvedClient.scopeKey)
+        loadingClient = onClientChange(resolvedClient.scopeKey, true)
+      } else if (sourceRequest?.key === `${resolvedClient.director}\u0000${resolvedClient.scopeKey}`) {
+        loadingClient = sourceRequest.promise
       }
+      if (loadingClient) {
+        const generation = browserGeneration
+        await loadingClient
+        if (pageUnmounted || routeRequest !== routeGeneration || generation !== browserGeneration || sourceError.value) return
+      }
+      if (pageUnmounted || routeRequest !== routeGeneration) return
       if (qJobid) {
         const nextJobid = Number(qJobid)
         if (form.value.jobid !== nextJobid) {
@@ -813,16 +878,16 @@ async function applyRouteSourceSelection() {
     clearSelectedSourceData()
   }
 
-  if (sourceDirector.value) {
-    await Promise.all([
-      loadRestoreClients(),
-      loadRestoreJobs(),
-    ])
-  } else {
-    restoreClients.value = []
-    restoreJobs.value = []
-    form.value.restoreclient = ''
-    form.value.restorejob = ''
+  await loadSourceData(null)
+}
+
+async function initializeRouteSelection() {
+  routeSelectionReady = false
+  const request = routeGeneration + 1
+  await applyRouteSourceSelection()
+  if (!pageUnmounted && request === routeGeneration && !sourceError.value) {
+    routeSelectionReady = true
+    syncRouteToSourceSelection()
   }
 }
 
@@ -852,6 +917,9 @@ function syncCommonSourceDirector() {
 }
 
 function clearSelectedSourceData({ keepRestoreClient = false } = {}) {
+  sourceSelectionGeneration++
+  invalidateSourceRequest()
+  retainedSourceClient.value = null
   form.value.client = ''
   form.value.jobid = null
   form.value.restorejob = ''
@@ -859,57 +927,90 @@ function clearSelectedSourceData({ keepRestoreClient = false } = {}) {
     form.value.restoreclient = ''
   }
   backups.value = []
+  pluginFilesets.value = new Map()
+  restoreClients.value = []
   restoreJobs.value = []
   browserReady.value = false
   clearBrowserState()
 }
 
 async function loadClients() {
+  const generation = ++clientsGeneration
+  const sourceAtStart = sourceSelectionGeneration
+  const directors = [...activeDirectors.value]
+  clientsRequest?.controller.abort()
+  clientsRequest?.client?.disconnect()
+  const request = { controller: new AbortController(), client: null }
+  clientsRequest = request
+  const isCurrent = () => !pageUnmounted && generation === clientsGeneration
   loadingClients.value = true
   directorErrors.value = []
+  clientsLoadFailed.value = false
   try {
-    if (activeDirectors.value.length === 0) {
+    if (directors.length === 0) {
       sourceClients.value = []
       restoreClients.value = []
       sourceClientKey.value = ''
       clearSelectedSourceData()
-      return
+      return true
     }
 
-    if (isCommonRestore.value) {
+    let nextClients
+    let nextErrors = []
+    if (directors.length > 1) {
       const credentials = auth.getCredentials()
       if (!credentials?.password) {
         throw new Error(t('Not logged in.'))
       }
 
-      const result = await fetchAggregatedClients(credentials, activeDirectors.value)
-      sourceClients.value = result.clients
-      directorErrors.value = result.directorErrors
+      const result = await fetchAggregatedClients(credentials, directors, { signal: request.controller.signal })
+      nextClients = result.clients
+      nextErrors = result.directorErrors
     } else {
-      const currentDirector = activeDirectors.value[0]
-      await ensureScopeDirector(currentDirector)
-      const r = await director.call('list clients')
-      sourceClients.value = directorCollection(r?.clients)
+      const currentDirector = directors[0]
+      const credentials = auth.getCredentials(currentDirector)
+      if (!credentials) throw new Error(t('Not connected to director'))
+      const client = await createDirectorCommandClient(credentials, { signal: request.controller.signal })
+      if (!isCurrent()) {
+        client.disconnect()
+        return false
+      }
+      request.client = client
+      const r = checkedRestoreResponse(await client.call('list clients'))
+      if (!isCurrent()) return false
+      nextClients = directorCollection(r?.clients)
         .map(client => ({
           ...client,
           director: currentDirector,
           scopeKey: `${currentDirector}:${client.name}`,
         }))
         .sort((left, right) => String(left.name ?? '').localeCompare(String(right.name ?? '')))
-      restoreClients.value = sourceClients.value
     }
 
-    if (!sourceClients.value.some(client => client.scopeKey === sourceClientKey.value)) {
+    if (!isCurrent()) return false
+    sourceClients.value = nextClients
+    directorErrors.value = nextErrors
+    if (sourceClientKey.value && sourceAtStart === sourceSelectionGeneration
+      && !scopedSourceClients.value.some(client => client.scopeKey === sourceClientKey.value)) {
       sourceClientKey.value = ''
       clearSelectedSourceData()
     }
-  } catch (_) {
-    sourceClients.value = []
-    restoreClients.value = []
-    sourceClientKey.value = ''
-    clearSelectedSourceData()
+    return true
+  } catch (error) {
+    if (!isCurrent()) return false
+    clientsLoadFailed.value = true
+    if (sourceAtStart === sourceSelectionGeneration) {
+      sourceClients.value = []
+      restoreClients.value = []
+      sourceClientKey.value = ''
+      clearSelectedSourceData()
+    }
+    directorErrors.value = [{ director: directors.join(', '), message: error.message || t('Failed to load clients') }]
+    return false
   } finally {
-    loadingClients.value = false
+    request.client?.disconnect()
+    if (clientsRequest === request) clientsRequest = null
+    if (!pageUnmounted && generation === clientsGeneration) loadingClients.value = false
   }
 }
 
@@ -920,58 +1021,6 @@ const loadingRestoreJobs = ref(false)
 const restoreJobOptions = computed(() =>
   restoreJobs.value.map(j => ({ label: j.name, value: j.name }))
 )
-
-async function loadRestoreJobs() {
-  if (!sourceDirector.value) {
-    restoreJobs.value = []
-    form.value.restorejob = ''
-    return
-  }
-
-  loadingRestoreJobs.value = true
-  try {
-    await ensureSelectedSourceDirector()
-    const r = await director.call('.jobs type=R')
-    restoreJobs.value = directorCollection(r?.jobs)
-    if (!restoreJobs.value.some(job => job.name === form.value.restorejob)) {
-      form.value.restorejob = ''
-    }
-    if (restoreJobs.value.length && !form.value.restorejob) {
-      form.value.restorejob = restoreJobs.value[0].name
-    }
-  } catch (_) {
-    restoreJobs.value = []
-    form.value.restorejob = ''
-  } finally {
-    loadingRestoreJobs.value = false
-  }
-}
-
-async function loadRestoreClients() {
-  if (!sourceDirector.value) {
-    restoreClients.value = []
-    form.value.restoreclient = ''
-    return
-  }
-
-  try {
-    await ensureSelectedSourceDirector()
-    const r = await director.call('list clients')
-    restoreClients.value = directorCollection(r?.clients)
-      .map(client => ({
-        ...client,
-        director: sourceDirector.value,
-        scopeKey: `${sourceDirector.value}:${client.name}`,
-      }))
-      .sort((left, right) => String(left.name ?? '').localeCompare(String(right.name ?? '')))
-    if (!restoreClients.value.some(client => client.name === form.value.restoreclient)) {
-      form.value.restoreclient = sourceClientName.value || ''
-    }
-  } catch (_) {
-    restoreClients.value = []
-    form.value.restoreclient = ''
-  }
-}
 
 // ── Backups for selected client ──────────────────────────────────────────────
 const backups        = ref([])
@@ -1016,7 +1065,7 @@ const pluginOptionsHint = computed(() => {
   }
 
   if (pluginHints.value.length > 0) {
-    return 'Enter the raw Bareos pluginoptions string. The option table above is a best-effort frontend hint.'
+    return 'Enter the raw Bareos pluginoptions string. The option table below is a best-effort frontend hint.'
   }
 
   if (pluginRestoreInfo.value.optionKeys.length > 0) {
@@ -1026,71 +1075,182 @@ const pluginOptionsHint = computed(() => {
   return 'Enter the restore plugin options string expected by the plugin.'
 })
 
-async function onClientChange(clientName) {
+async function onClientChange(clientName, fromRoute = false) {
+  sourceSelectionGeneration++
+  if (!fromRoute) {
+    routeSelectionReady = true
+    routeGeneration++
+  }
   form.value.jobid = null
   browserReady.value = false
   clearBrowserState()
   backups.value = []
   pluginFilesets.value = new Map()
 
-  const selectedClient = sourceClients.value.find(client => client.scopeKey === clientName) ?? null
+  const selectedClient = scopedSourceClients.value.find(client => client.scopeKey === clientName) ?? null
+  retainedSourceClient.value = selectedClient
   form.value.client = selectedClient?.name ?? ''
   form.value.restoreclient = selectedClient?.name ?? ''
   if (selectedClient?.director && selectedClient.director !== commonSourceDirector.value) {
     commonSourceDirector.value = selectedClient.director
   }
 
-  if (!selectedClient) {
-    loadingBackups.value = false
-    if (sourceDirector.value) {
-      await Promise.all([
-        loadRestoreClients(),
-        loadRestoreJobs(),
-      ])
-    } else {
-      restoreClients.value = []
-      restoreJobs.value = []
-      form.value.restorejob = ''
-    }
-    return
-  }
-
-  loadingBackups.value = true
-  await Promise.all([
-    loadRestoreClients(),
-    loadRestoreJobs(),
-  ])
-  await loadBackups(selectedClient)
+  await loadSourceData(selectedClient)
 }
 
-async function loadBackups(client) {
-  loadingBackups.value = true
-  try {
-    await ensureScopeDirector(client.director)
-    const [r, filesets] = await Promise.all([
-      director.call(`llist backups client=${quoteDirectorString(client.name)}`),
-      director.call('list filesets').catch(() => null),
-    ])
-    const pluginFilesetFlags = buildRestorePluginFilesetMap(filesets?.filesets)
-    pluginFilesets.value = buildRestorePluginFilesetDetails(filesets?.filesets)
-    backups.value = decorateRestoreBackupsWithPluginJobs(
-      directorCollection(r?.backups),
-      pluginFilesetFlags
-    )
-      .sort((a, b) => Number(b.jobid) - Number(a.jobid))
-  } catch (_) {
-    backups.value = []
-    pluginFilesets.value = new Map()
-  } finally {
-    loadingBackups.value = false
+function onSourceDirectorChange() {
+  sourceSelectionGeneration++
+  routeGeneration++
+  routeSelectionReady = true
+}
+
+function invalidateSourceRequest() {
+  sourceGeneration++
+  sourceRequest?.controller.abort()
+  sourceRequest?.client?.disconnect()
+  sourceRequest = null
+  loadingBackups.value = false
+  loadingRestoreJobs.value = false
+  sourceError.value = ''
+  restoreJobsError.value = ''
+}
+
+function loadSourceData(selectedClient) {
+  const targetDirector = selectedClient?.director ?? sourceDirector.value
+  const key = `${targetDirector ?? ''}\u0000${selectedClient?.scopeKey ?? ''}`
+  if (sourceRequest?.key === key) return sourceRequest.promise
+  invalidateSourceRequest()
+  restoreClients.value = []
+  restoreJobs.value = []
+  if (!targetDirector) {
+    form.value.restoreclient = ''
+    form.value.restorejob = ''
+    return Promise.resolve()
   }
+
+  const generation = sourceGeneration
+  const request = { key, controller: new AbortController(), client: null, promise: null }
+  sourceRequest = request
+  const isCurrent = () => !pageUnmounted && generation === sourceGeneration
+  loadingBackups.value = !!selectedClient
+  loadingRestoreJobs.value = true
+  request.promise = (async () => {
+    try {
+      const credentials = auth.getCredentials(targetDirector)
+      if (!credentials) throw new Error(t('Not connected to director'))
+      const client = await createDirectorCommandClient(credentials, { signal: request.controller.signal })
+      if (!isCurrent()) {
+        client.disconnect()
+        return
+      }
+      request.client = client
+      const clients = checkedRestoreResponse(await client.call('list clients'))
+      if (!isCurrent()) return
+      let jobs = null
+      let jobsError = ''
+      try {
+        jobs = checkedRestoreResponse(await client.call('.jobs type=R'))
+      } catch (error) {
+        jobsError = `${t('Failed to load restore jobs')}: ${error.message}`
+      }
+      if (!isCurrent()) return
+      const backupsResult = selectedClient
+        ? checkedRestoreResponse(await client.call(`llist backups client=${quoteDirectorString(selectedClient.name)}`))
+        : null
+      if (!isCurrent()) return
+      const filesets = selectedClient ? await client.call('list filesets').catch(() => null) : null
+      if (!isCurrent()) return
+      restoreClients.value = directorCollection(clients?.clients)
+        .map(client => ({
+          ...client,
+          director: targetDirector,
+          scopeKey: `${targetDirector}:${client.name}`,
+        }))
+        .sort((left, right) => String(left.name ?? '').localeCompare(String(right.name ?? '')))
+      if (!restoreClients.value.some(client => client.name === form.value.restoreclient)) {
+        form.value.restoreclient = selectedClient?.name ?? ''
+      }
+      restoreJobs.value = directorCollection(jobs?.jobs)
+      restoreJobsError.value = jobsError
+      if (!restoreJobs.value.some(job => job.name === form.value.restorejob)) {
+        form.value.restorejob = restoreJobs.value[0]?.name ?? ''
+      }
+      if (selectedClient) {
+        const pluginFilesetFlags = buildRestorePluginFilesetMap(filesets?.filesets)
+        pluginFilesets.value = buildRestorePluginFilesetDetails(filesets?.filesets)
+        backups.value = decorateRestoreBackupsWithPluginJobs(
+          directorCollection(backupsResult?.backups),
+          pluginFilesetFlags
+        ).sort((a, b) => Number(b.jobid) - Number(a.jobid))
+      }
+    } catch (error) {
+      if (isCurrent()) {
+        backups.value = []
+        pluginFilesets.value = new Map()
+        restoreClients.value = []
+        restoreJobs.value = []
+        form.value.restorejob = ''
+        sourceError.value = `${t('Failed to load restore source data')}: ${error.message}`
+      }
+    } finally {
+      request.client?.disconnect()
+      if (isCurrent()) {
+        loadingBackups.value = false
+        loadingRestoreJobs.value = false
+        if (sourceRequest === request) sourceRequest = null
+      }
+    }
+  })()
+  return request.promise
 }
 
 // ── BVFS browser ─────────────────────────────────────────────────────────────
 const browserReady    = ref(false)
 const loadingBrowser  = ref(false)
 const browserError    = ref('')
+const browserWarning  = ref('')
 const mergedJobids    = ref('')  // comma-separated job IDs for BVFS commands
+const buildingCache = ref(false)
+const cacheElapsedSeconds = ref(0)
+let browserGeneration = 0
+let cacheClient = null
+let cacheTimer = null
+let cacheConnection = null
+let retryBrowser = initBrowser
+let browserScope = null
+
+function invalidateBrowserRequest() {
+  browserGeneration++
+  cacheConnection?.abort()
+  cacheConnection = null
+  cacheClient?.disconnect()
+  cacheClient = null
+  clearInterval(cacheTimer)
+  cacheTimer = null
+  buildingCache.value = false
+}
+
+function checkedRestoreResponse(result) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    throw new Error(t('Invalid response from director'))
+  }
+  if (result?.error) {
+    const messages = result.error.data?.messages?.error
+    throw new Error(
+      (Array.isArray(messages) && messages.length ? String(messages[0]).trim() : '')
+      || result.error.message || t('Director command failed')
+    )
+  }
+  return result
+}
+
+function checkedRestoreListing(result, key) {
+  checkedRestoreResponse(result)
+  if (!Array.isArray(result[key])) {
+    throw new Error(t('Invalid response from director'))
+  }
+  return result
+}
 
 // Navigation breadcrumb stack:  [{ label, pathId }]  pathId=null means root (path='')
 const navStack = ref([{ label: '/', pathId: null }])
@@ -1123,55 +1283,113 @@ const browserCols = computed(() => [
 ])
 
 async function initBrowser() {
-  if (!form.value.jobid) return
+  if (pageUnmounted) return
+  const nextScope = form.value.jobid
+    ? JSON.stringify([sourceDirector.value, String(form.value.jobid), form.value.mergeJobs, form.value.mergeFilesets])
+    : null
+  if (nextScope !== browserScope) {
+    clearBrowserState()
+    browserScope = nextScope
+  } else {
+    invalidateBrowserRequest()
+  }
+  if (!form.value.jobid) {
+    browserReady.value = false
+    loadingBrowser.value = false
+    return
+  }
+  const generation = browserGeneration
+  const isCurrent = () => generation === browserGeneration
+  const jobid = form.value.jobid
+  const targetDirector = sourceDirector.value
+  retryBrowser = initBrowser
   loadingBrowser.value = true
   browserReady.value   = false
   browserError.value   = ''
+  browserWarning.value = ''
   try {
     await ensureSelectedSourceDirector()
     // Step 1: get merged jobids
-    const command = buildRestoreBvfsJobidsCommand(form.value.jobid, {
+    if (!isCurrent()) return
+    const command = buildRestoreBvfsJobidsCommand(jobid, {
       mergeJobs: form.value.mergeJobs,
       mergeFilesets: form.value.mergeFilesets,
     })
-    let gjr
-    if (command) {
-      try {
-        gjr = await director.call(command)
-      } catch (e) {
-        // If get_jobids fails, fall back to using only the selected jobid
-        gjr = null
-      }
-    } else {
-      gjr = null
+    const gjr = command ? checkedRestoreResponse(await director.call(command)) : null
+    if (!isCurrent()) return
+    if (command && (!Array.isArray(gjr.jobids) || gjr.jobids.length === 0
+      || gjr.jobids.some(j => !/^[1-9]\d*$/.test(String(j?.id ?? ''))))) {
+      throw new Error(t('Invalid response from director'))
     }
-    const ids = directorCollection(gjr?.jobids).map(j => j.id).filter(Boolean).join(',')
-    mergedJobids.value = ids || String(form.value.jobid)
+    const nextJobids = command ? gjr.jobids.map(j => String(j.id)).join(',') : String(jobid)
+    const previousIds = new Set(mergedJobids.value ? mergedJobids.value.split(',') : [])
+    const nextIds = new Set(nextJobids.split(','))
+    if (previousIds.size && (previousIds.size !== nextIds.size || [...previousIds].some(id => !nextIds.has(id)))) {
+      clearSelection()
+      fileVersionOverrides.value = new Map()
+    }
+    mergedJobids.value = nextJobids
 
-    // Step 2: update BVFS cache (non-fatal — may be slow on large catalogs)
+    buildingCache.value = true
+    cacheElapsedSeconds.value = 0
+    const started = Date.now()
+    cacheTimer = setInterval(() => {
+      cacheElapsedSeconds.value = Math.floor((Date.now() - started) / 1000)
+    }, 1000)
+    const credentials = auth.getCredentials(targetDirector)
+    if (!credentials || !targetDirector) throw new Error(t('Not connected to director'))
+    const connection = new AbortController()
+    cacheConnection = connection
+    const client = await createDirectorCommandClient(
+      { ...credentials, director: targetDirector },
+      { signal: connection.signal }
+    )
+    if (cacheConnection === connection) cacheConnection = null
+    if (!isCurrent()) {
+      client.disconnect()
+      return
+    }
+    cacheClient = client
     try {
-      await director.call(`.bvfs_update jobid=${mergedJobids.value}`)
-    } catch (_) { /* ignore */ }
+      checkedRestoreResponse(await client.call(`.bvfs_update jobid=${mergedJobids.value}`, {
+        timeoutMs: null,
+      }))
+    } finally {
+      client.disconnect()
+      if (cacheClient === client) cacheClient = null
+    }
+    if (!isCurrent()) return
+    clearInterval(cacheTimer)
+    cacheTimer = null
+    buildingCache.value = false
 
     // Step 3: browse root
     navStack.value = [{ label: '/', pathId: null }]
-    await fetchDir(null)
+    await fetchDir(null, generation)
+    if (!isCurrent()) return
     browserReady.value = true
   } catch (e) {
-    browserError.value = e.message || t('Failed to load file tree')
+    if (isCurrent()) browserError.value = e.message || t('Failed to load file tree')
   } finally {
-    loadingBrowser.value = false
+    if (isCurrent()) {
+      clearInterval(cacheTimer)
+      cacheTimer = null
+      buildingCache.value = false
+      loadingBrowser.value = false
+    }
   }
 }
 
-async function fetchDir(pathId) {
+async function fetchDir(pathId, generation = browserGeneration) {
   await ensureSelectedSourceDirector()
+  if (generation !== browserGeneration) return
   const jids = mergedJobids.value
   const pathArg = pathId != null ? `pathid=${pathId}` : 'path='
   const [drPrimary, frPrimary] = await Promise.all([
-    director.call(`.bvfs_lsdirs jobid=${jids} ${pathArg} limit=2000`).catch(() => null),
-    director.call(`.bvfs_lsfiles jobid=${jids} ${pathArg} limit=2000`).catch(() => null),
+    director.call(`.bvfs_lsdirs jobid=${jids} ${pathArg} limit=2000`).then(result => checkedRestoreListing(result, 'directories')),
+    director.call(`.bvfs_lsfiles jobid=${jids} ${pathArg} limit=2000`).then(result => checkedRestoreListing(result, 'files')),
   ])
+  if (generation !== browserGeneration) return
 
   let dr = drPrimary
   let fr = frPrimary
@@ -1180,16 +1398,17 @@ async function fetchDir(pathId) {
   const rootFilesEmpty = pathId == null && (!Array.isArray(fr?.files) || fr.files.length === 0)
 
   if (rootDirsEmpty && rootFilesEmpty) {
-    const [drFallback, frFallback] = await Promise.all([
-      director.call(`.bvfs_lsdirs jobid=${jids} path=@ limit=2000`).catch(() => null),
-      director.call(`.bvfs_lsfiles jobid=${jids} path=@ limit=2000`).catch(() => null),
-    ])
-
-    if (rootDirsEmpty && Array.isArray(drFallback?.directories) && drFallback.directories.length > 0) {
+    try {
+      const [drFallback, frFallback] = await Promise.all([
+        director.call(`.bvfs_lsdirs jobid=${jids} path=@ limit=2000`).then(result => checkedRestoreListing(result, 'directories')),
+        director.call(`.bvfs_lsfiles jobid=${jids} path=@ limit=2000`).then(result => checkedRestoreListing(result, 'files')),
+      ])
+      if (generation !== browserGeneration) return
       dr = drFallback
-    }
-    if (rootFilesEmpty && Array.isArray(frFallback?.files) && frFallback.files.length > 0) {
       fr = frFallback
+    } catch (error) {
+      if (generation !== browserGeneration) return
+      browserWarning.value = `${t('The alternative root could not be checked; results may be incomplete')}: ${error.message}`
     }
   }
 
@@ -1242,18 +1461,7 @@ async function navigateInto(row) {
     label: row.name,
     pathId: row.pathId,
   })
-  loadingBrowser.value = true
-  browserReady.value = false
-  browserError.value = ''
-  try {
-    await fetchDir(row.pathId)
-    navStack.value = nextStack
-    browserReady.value = true
-  } catch (e) {
-    browserError.value = e.message || t('Failed to load file tree')
-  } finally {
-    loadingBrowser.value = false
-  }
+  await browseTo(nextStack)
 }
 
 async function navigateTo(index) {
@@ -1265,19 +1473,7 @@ async function navigateTo(index) {
   }
 
   const nextStack = truncateRestoreBreadcrumbs(navStack.value, index)
-  const pathId = nextStack[nextStack.length - 1].pathId
-  loadingBrowser.value = true
-  browserReady.value = false
-  browserError.value = ''
-  try {
-    await fetchDir(pathId)
-    navStack.value = nextStack
-    browserReady.value = true
-  } catch (e) {
-    browserError.value = e.message || t('Failed to load file tree')
-  } finally {
-    loadingBrowser.value = false
-  }
+  await browseTo(nextStack)
 }
 
 async function reloadCurrentDir() {
@@ -1288,17 +1484,26 @@ async function reloadCurrentDir() {
     return
   }
 
-  const pathId = navStack.value[navStack.value.length - 1].pathId
+  await browseTo(navStack.value)
+}
+
+async function browseTo(nextStack) {
+  const generation = browserGeneration
+  const pathId = nextStack[nextStack.length - 1].pathId
+  retryBrowser = () => browseTo(nextStack)
   loadingBrowser.value = true
   browserReady.value = false
   browserError.value = ''
+  browserWarning.value = ''
   try {
-    await fetchDir(pathId)
+    await fetchDir(pathId, generation)
+    if (generation !== browserGeneration) return
+    navStack.value = nextStack
     browserReady.value = true
   } catch (e) {
-    browserError.value = e.message || t('Failed to load file tree')
+    if (generation === browserGeneration) browserError.value = e.message || t('Failed to load file tree')
   } finally {
-    loadingBrowser.value = false
+    if (generation === browserGeneration) loadingBrowser.value = false
   }
 }
 
@@ -1349,8 +1554,10 @@ const commandStatusMessage = ref('')
 const commandLogScroll = ref(null)
 
 const canRestore = computed(() =>
+  browserReady.value && !loadingBrowser.value &&
   !!form.value.jobid &&
-  !!form.value.restorejob &&
+  !loadingRestoreJobs.value &&
+  restoreJobs.value.some(job => job.name === form.value.restorejob) &&
   (selectedFiles.value.size > 0 || selectedDirs.value.size > 0)
 )
 
@@ -1610,6 +1817,9 @@ async function doRestore() {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 function clearBrowserState() {
+  invalidateBrowserRequest()
+  browserScope = null
+  loadingBrowser.value = false
   navStack.value      = [{ label: '/', pathId: null }]
   currentEntries.value = []
   selectedFiles.value  = new Map()
@@ -1620,6 +1830,7 @@ function clearBrowserState() {
   versionCheckDirKey++
   mergedJobids.value   = ''
   browserError.value   = ''
+  browserWarning.value = ''
 }
 
 function resetAll() {
@@ -1844,12 +2055,43 @@ function applyVersion() {
 // ── Init ─────────────────────────────────────────────────────────────────────
 async function init() {
   await director.fetchAvailableDirectors().catch(() => {})
+  if (pageUnmounted) return
   syncSelectedDirectors()
-  await loadClients()
-  await applyRouteSourceSelection()
+  const sourceAtStart = sourceSelectionGeneration
+  const routeAtStart = routeGeneration
+  if (!await loadClients()) return
+  if (sourceAtStart !== sourceSelectionGeneration || routeAtStart !== routeGeneration) return
+  await initializeRouteSelection()
+}
+
+async function retryClients() {
+  const sourceAtStart = sourceSelectionGeneration
+  const routeAtStart = routeGeneration
+  if (await loadClients()
+    && sourceAtStart === sourceSelectionGeneration
+    && routeAtStart === routeGeneration) {
+    await initializeRouteSelection()
+  }
+}
+
+async function retrySourceData() {
+  if (!routeSelectionReady) {
+    await initializeRouteSelection()
+  } else {
+    await loadSourceData(selectedSourceClient.value)
+  }
 }
 
 onMounted(() => { if (director.isConnected) init() })
+onBeforeUnmount(() => {
+  pageUnmounted = true
+  routeGeneration++
+  invalidateBrowserRequest()
+  invalidateSourceRequest()
+  clientsGeneration++
+  clientsRequest?.controller.abort()
+  clientsRequest?.client?.disconnect()
+})
 watch(() => director.isConnected, (connected) => { if (connected) init() })
 watch(() => directorOptions.value, () => {
   syncSelectedDirectors()
@@ -1857,16 +2099,21 @@ watch(() => directorOptions.value, () => {
 })
 watch(() => activeDirectors.value.join('\u0000'), async () => {
   const previousClientKey = sourceClientKey.value
-  await loadClients()
+  const sourceAtStart = sourceSelectionGeneration
+  invalidateSourceRequest()
+  browserReady.value = false
+  clearBrowserState()
+  if (!await loadClients()) return
   syncCommonSourceDirector()
-  if (previousClientKey && sourceClients.value.some(client => client.scopeKey === previousClientKey)) {
+  if (sourceAtStart !== sourceSelectionGeneration) return
+  if (previousClientKey && scopedSourceClients.value.some(client => client.scopeKey === previousClientKey)) {
     sourceClientKey.value = previousClientKey
     await onClientChange(previousClientKey)
     return
   }
 
-  await applyRouteSourceSelection()
-})
+  await initializeRouteSelection()
+}, { flush: 'sync' })
 watch(() => commonSourceDirector.value, async (next, previous) => {
   if (!isCommonRestore.value || next === previous) {
     return
@@ -1877,18 +2124,12 @@ watch(() => commonSourceDirector.value, async (next, previous) => {
     clearSelectedSourceData()
   }
 
-  if (!next) {
-    restoreClients.value = []
-    restoreJobs.value = []
-    form.value.restoreclient = ''
-    form.value.restorejob = ''
+  if (selectedSourceClient.value?.director === next) {
     return
   }
 
-  await Promise.all([
-    loadRestoreClients(),
-    loadRestoreJobs(),
-  ])
+  if (routeSelectionReady) sourceSelectionGeneration++
+  await loadSourceData(null)
 })
 
 watch(() => [
@@ -1898,13 +2139,12 @@ watch(() => [
   form.value.mergeJobs,
   form.value.mergeFilesets,
 ], () => {
-  syncRouteToSourceSelection()
+  if (routeSelectionReady) syncRouteToSourceSelection()
 })
 
-watch(() => form.value.mergeJobs, (enabled) => {
-  if (!enabled && form.value.mergeFilesets) {
-    form.value.mergeFilesets = false
-  }
+watch(() => [form.value.mergeJobs, form.value.mergeFilesets], ([mergeJobs, mergeFilesets]) => {
+  settings.restoreMergeJobs = mergeJobs
+  settings.restoreMergeFilesets = mergeFilesets
 })
 
 watch(() => [form.value.mergeJobs, form.value.mergeFilesets], async ([nextJobs, nextFilesets], [previousJobs, previousFilesets]) => {
@@ -1925,8 +2165,18 @@ watch(showPluginOptions, (visible) => {
 })
 
 watch(() => [route.query.client, route.query.director, route.query.jobid, route.query.mergejobs, route.query.mergefilesets], async () => {
-  await applyRouteSourceSelection()
-})
+  const routeClient = typeof route.query.client === 'string' ? route.query.client : ''
+  const routeDirector = resolveRestoreSourceDirector(activeDirectors.value, route.query.director)
+  if (loadingClients.value && routeClient && !resolveRestoreSourceClient(scopedSourceClients.value, {
+    clientName: routeClient,
+    directorName: routeDirector,
+    currentDirector: auth.user?.director || settings.directorName,
+  })) {
+    routeGeneration++
+    return
+  }
+  await initializeRouteSelection()
+}, { flush: 'sync' })
 </script>
 
 <style scoped>

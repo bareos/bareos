@@ -395,7 +395,7 @@ std::thread StartMockDirectorSession(
     if (json_mode) {
       EXPECT_EQ(read_frame(), ".api json\n");
       const int32_t main_prompt = htonl(BNET_MAIN_PROMPT);
-      WriteAll(peer, &main_prompt, sizeof(main_prompt));
+      WriteAll(peer, &main_prompt, sizeof(main_prompt), ssl);
     }
     if (fail_command) {
       EXPECT_EQ(read_frame(), "list jobs\n");

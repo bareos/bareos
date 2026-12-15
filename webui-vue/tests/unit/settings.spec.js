@@ -110,4 +110,37 @@ describe('settings store', () => {
     expect(restored.getTableRowsPerPage('jobs.list', 15)).toBe(33)
     expect(restored.getTableRowsPerPage('storages.pools', 15)).toBe(11)
   })
+
+  it('persists restore merge preferences and defaults invalid values to enabled', async () => {
+    const settings = useSettingsStore()
+    settings.restoreMergeJobs = false
+    settings.restoreMergeFilesets = false
+    await nextTick()
+
+    setActivePinia(createPinia())
+    const restored = useSettingsStore()
+    expect(restored.restoreMergeJobs).toBe(false)
+    expect(restored.restoreMergeFilesets).toBe(false)
+
+    localStorage.setItem('bareos_settings', JSON.stringify({
+      restoreMergeJobs: 'false',
+      restoreMergeFilesets: null,
+    }))
+    setActivePinia(createPinia())
+    const invalid = useSettingsStore()
+    expect(invalid.restoreMergeJobs).toBe(true)
+    expect(invalid.restoreMergeFilesets).toBe(true)
+  })
+
+  it.each(['restoreMergeJobs', 'restoreMergeFilesets'])(
+    'persists %s when it is the only changed preference',
+    async (key) => {
+      const settings = useSettingsStore()
+      settings[key] = false
+      await nextTick()
+
+      setActivePinia(createPinia())
+      expect(useSettingsStore()[key]).toBe(false)
+    }
+  )
 })

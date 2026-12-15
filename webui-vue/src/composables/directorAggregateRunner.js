@@ -21,16 +21,22 @@
 
 import { createDirectorCommandClient } from './directorAggregate.js'
 
-export async function runDirectorAggregates(credentials, directors, loadDirectorData) {
+export async function runDirectorAggregates(credentials, directors, loadDirectorData, options = {}) {
   return Promise.allSettled(directors.map(async (director) => {
     const client = await createDirectorCommandClient({
       ...credentials,
       director,
-    })
+    }, { signal: options.signal })
+    const disconnect = () => client.disconnect()
+    options.signal?.addEventListener('abort', disconnect, { once: true })
 
     try {
+      if (options.signal?.aborted) {
+        throw new Error('Connection cancelled')
+      }
       return await loadDirectorData({ client, director })
     } finally {
+      options.signal?.removeEventListener('abort', disconnect)
       client.disconnect()
     }
   }))

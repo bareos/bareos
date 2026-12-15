@@ -661,6 +661,608 @@ test('loads the restore workflow selections', async ({ page }) => {
   await expect(page.locator('[data-testid="restore-submit"]')).toBeDisabled()
 })
 
+test('keeps backup loading bound to the latest source selection', async ({ page }) => {
+  let authenticated = false
+  let failBackups = false
+  let holdNextAuth = false
+  let holdSourceClients = false
+  let pendingSourceClients
+  let pendingAuth
+  const pending = []
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        if (holdNextAuth) {
+          holdNextAuth = false
+          pendingAuth = { closed: false }
+          socket.onClose(() => { pendingAuth.closed = true })
+        } else {
+          socket.send(JSON.stringify({ type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext' }))
+        }
+        return
+      }
+      if (message.type === 'ping') {
+        socket.send(JSON.stringify({ type: 'pong' }))
+        return
+      }
+      if (message.type !== 'command') return
+      const reply = (data) => socket.send(JSON.stringify({ type: 'response', id: message.id, data }))
+      if (message.command === 'list clients') {
+        if (holdSourceClients) {
+          holdSourceClients = false
+          pendingSourceClients = { reply, socket, commands: [] }
+        } else {
+          reply({ clients: [{ name: 'client-a' }, { name: 'client-b' }] })
+        }
+      } else if (message.command.startsWith('llist backups')) {
+        if (pendingSourceClients?.socket === socket) pendingSourceClients.commands.push(message.command)
+        if (failBackups) {
+          reply({ error: { message: 'Backup lookup failed' } })
+        } else {
+          const request = { command: message.command, reply, closed: false }
+          pending.push(request)
+          socket.onClose(() => { request.closed = true })
+        }
+      } else if (message.command === '.jobs type=R') {
+        if (pendingSourceClients?.socket === socket) pendingSourceClients.commands.push(message.command)
+        reply({ jobs: [{ name: 'RestoreFiles' }] })
+      } else if (message.command === 'list filesets') {
+        reply({ filesets: { PluginFS: { include: [{ plugin: 'bpipe:file=/data' }] } } })
+      } else {
+        reply({})
+      }
+    })
+  })
+
+  await login(page)
+  await openNav(page, 'nav-restore', /#\/restore/)
+  await waitForQSelectReady(page, 'restore-source-client')
+  holdSourceClients = true
+  await selectFirstQOption(page, 'restore-source-client', { hasText: 'client-a' })
+  await expect.poll(() => Boolean(pendingSourceClients)).toBe(true)
+  await page.waitForTimeout(200)
+  expect(pendingSourceClients.commands).toEqual([])
+  pendingSourceClients.reply({ clients: [{ name: 'client-a' }, { name: 'client-b' }] })
+  await expect.poll(() => pending.length).toBe(1)
+  await selectFirstQOption(page, 'restore-source-client', { hasText: 'client-b' })
+  await expect.poll(() => pending.length).toBe(2)
+  await expect.poll(() => pending[0].closed).toBe(true)
+  await expect(page.getByTestId('restore-backup-job')
+    .locator('xpath=ancestor::*[contains(@class,"q-field")]').first()).toHaveClass(/q-field--disabled/)
+  await selectFirstQOption(page, 'restore-source-client', { hasText: 'client-a' })
+  await expect.poll(() => pending[1].closed).toBe(true)
+  await expect.poll(() => pending.length).toBe(3)
+  pending[2].reply({ backups: [{ jobid: 42, name: 'Latest A', level: 'F', fileset: 'PluginFS' }] })
+  await waitForQSelectReady(page, 'restore-backup-job')
+  await selectFirstQOption(page, 'restore-backup-job', { hasText: 'Latest A' })
+  await expect(page.getByTestId('restore-plugin-info')).toBeVisible()
+  await expect(page.getByTestId('restore-plugin-options')).toBeVisible()
+  expect(await page.getByTestId('restore-plugin-options').evaluate((input) => (
+    !!(input.compareDocumentPosition(document.querySelector('[data-testid="restore-plugin-info"]'))
+      & Node.DOCUMENT_POSITION_FOLLOWING)
+  ))).toBe(true)
+
+  failBackups = true
+  await selectFirstQOption(page, 'restore-source-client', { hasText: 'client-b' })
+  await expect(page.getByTestId('restore-source-error')).toContainText('Backup lookup failed')
+  failBackups = false
+  await page.getByTestId('restore-source-error').getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => pending.length).toBe(4)
+  pending[3].reply({ backups: [{ jobid: 43, name: 'Retry B', level: 'F' }] })
+  await waitForQSelectReady(page, 'restore-backup-job')
+  await expect(page.getByTestId('restore-source-error')).toHaveCount(0)
+
+  holdNextAuth = true
+  await selectFirstQOption(page, 'restore-source-client', { hasText: 'client-a' })
+  await expect.poll(() => Boolean(pendingAuth)).toBe(true)
+  await openNav(page, 'nav-jobs', /#\/jobs/)
+  await expect.poll(() => pendingAuth.closed).toBe(true)
+
+  await openNav(page, 'nav-restore', /#\/restore/)
+  const mergeJobs = page.getByLabel('Include related jobs up to the last full backup')
+  const mergeFilesets = page.getByLabel('Include all client filesets')
+  await expect(mergeJobs).toBeChecked()
+  await expect(mergeFilesets).toBeChecked()
+  await mergeJobs.click()
+  await page.reload()
+  await expect(mergeJobs).not.toBeChecked()
+  await expect(mergeFilesets).toBeChecked()
+  await expect(mergeFilesets).toBeDisabled()
+  await mergeJobs.click()
+  await expect(mergeFilesets).toBeChecked()
+  await mergeFilesets.click()
+  await openNav(page, 'nav-jobs', /#\/jobs/)
+  await openNav(page, 'nav-restore', /#\/restore/)
+  await expect(mergeJobs).toBeChecked()
+  await expect(mergeFilesets).not.toBeChecked()
+  await mergeJobs.click()
+  await page.reload()
+  await expect(mergeJobs).not.toBeChecked()
+  await expect(mergeFilesets).not.toBeChecked()
+  await expect(mergeFilesets).toBeDisabled()
+  await page.goto('/bareos/#/restore?mergejobs=1&mergefilesets=1')
+  await page.reload()
+  await expect(mergeJobs).toBeChecked()
+  await expect(mergeFilesets).toBeChecked()
+  await openNav(page, 'nav-jobs', /#\/jobs/)
+  await page.goto('/bareos/#/restore?client=client-a&director=bareos-dir&jobid=42')
+  await expect.poll(() => pending.length).toBe(5)
+  await page.evaluate(() => {
+    window.location.hash = '#/restore?client=client-b&director=bareos-dir&jobid=43'
+  })
+  await expect.poll(() => pending.length).toBe(6)
+  pending[5].reply({ backups: [{ jobid: 43, name: 'Retry B', level: 'F' }] })
+  await expect(page.getByTestId('restore-backup-job')).toHaveValue('Retry B')
+  await expect(page).toHaveURL(/jobid=43/)
+})
+
+test('retries client and routed backup loads without losing the requested job', async ({ page }) => {
+  let authenticated = false
+  let failClients = true
+  let failBackups = true
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        socket.send(JSON.stringify({ type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext' }))
+      } else if (message.type === 'command') {
+        let result = {}
+        if (message.command === 'list clients') {
+          result = failClients ? { error: { message: 'Client lookup failed' } } : { clients: [{ name: 'client-a' }] }
+        } else if (message.command === '.jobs type=R') {
+          result = { jobs: [{ name: 'RestoreFiles' }] }
+        } else if (message.command.startsWith('llist backups')) {
+          result = failBackups ? { error: { message: 'Backup lookup failed' } }
+            : { backups: [{ jobid: 42, name: 'Backup 42', level: 'F' }] }
+        } else if (message.command.startsWith('.bvfs_get_jobids')) {
+          result = { jobids: [{ id: 42 }] }
+        } else if (message.command.startsWith('.bvfs_lsdirs')) {
+          result = { directories: [] }
+        } else if (message.command.startsWith('.bvfs_lsfiles')) {
+          result = { files: [] }
+        }
+        socket.send(JSON.stringify({ type: 'response', id: message.id, data: result }))
+      } else if (message.type === 'ping') {
+        socket.send(JSON.stringify({ type: 'pong' }))
+      }
+    })
+  })
+
+  await login(page)
+  await page.goto('/bareos/#/restore?client=client-a&director=bareos-dir&jobid=42')
+  await expect(page.getByTestId('restore-clients-error')).toBeVisible()
+  await expect(page).toHaveURL(/jobid=42/)
+  failClients = false
+  await page.getByTestId('restore-clients-error').getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByTestId('restore-source-error')).toContainText('Backup lookup failed')
+  await expect(page).toHaveURL(/jobid=42/)
+  failBackups = false
+  await page.getByTestId('restore-source-error').getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByTestId('restore-backup-job')).toHaveValue('Backup 42')
+  await expect(page).toHaveURL(/jobid=42/)
+})
+
+test('allows browsing backups when restore-job access is denied', async ({ page }) => {
+  let authenticated = false
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        socket.send(JSON.stringify({ type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext' }))
+      } else if (message.type === 'ping') {
+        socket.send(JSON.stringify({ type: 'pong' }))
+      } else if (message.type === 'command') {
+        let result = {}
+        if (message.command === 'list clients') result = { clients: [{ name: 'client-a' }] }
+        if (message.command === '.jobs type=R') result = { error: { message: 'Access denied' } }
+        if (message.command.startsWith('llist backups')) result = { backups: [{ jobid: 42, name: 'Backup 42', level: 'F' }] }
+        if (message.command.startsWith('.bvfs_get_jobids')) result = { jobids: [{ id: 42 }] }
+        if (message.command.startsWith('.bvfs_lsdirs')) result = { directories: [{ name: 'folder', pathid: 7 }] }
+        if (message.command.startsWith('.bvfs_lsfiles')) result = { files: [] }
+        socket.send(JSON.stringify({ type: 'response', id: message.id, data: result }))
+      }
+    })
+  })
+  await login(page)
+  await page.goto('/bareos/#/restore?client=client-a&director=bareos-dir&jobid=42')
+  await expect(page.getByTestId('restore-jobs-error')).toContainText('Access denied')
+  await expect(page.getByTestId('restore-backup-job')).toHaveValue('Backup 42')
+  await expect(page.getByText('folder/', { exact: true })).toBeVisible()
+  await page.getByText('folder/', { exact: true })
+    .locator('xpath=ancestor::tr').locator('.q-checkbox').click()
+  await expect(page.getByRole('button', { name: 'Restore', exact: true })).toBeDisabled()
+})
+
+test('loads restore choices from the selected director without switching the shared session', async ({ page }) => {
+  let authenticated = false
+  let holdList = false
+  let pendingList
+  let holdAggregates = false
+  const pendingAggregates = []
+  const pending = []
+  const directors = [
+    { director: 'bareos-dir', username: 'admin' },
+    { director: 'other-dir', username: 'admin' },
+  ]
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: directors.map(item => item.director) } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: directors } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: directors } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    let target
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        target = message.director
+        socket.send(JSON.stringify({ type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext' }))
+        return
+      }
+      if (message.type === 'ping') {
+        socket.send(JSON.stringify({ type: 'pong' }))
+        return
+      }
+      if (message.type !== 'command') return
+      const reply = (data) => socket.send(JSON.stringify({ type: 'response', id: message.id, data }))
+      const clientName = target === 'bareos-dir' ? 'alpha-client' : 'beta-client'
+      if (message.command === 'list clients' || message.command === 'llist clients' || message.command === '.clients') {
+        if (holdAggregates && message.command === 'llist clients') {
+          const request = { closed: false }
+          pendingAggregates.push(request)
+          socket.onClose(() => { request.closed = true })
+        } else if (holdList && target === 'other-dir' && message.command === 'list clients') {
+          holdList = false
+          pendingList = { closed: false, reply }
+          socket.onClose(() => { pendingList.closed = true })
+        } else {
+          reply({ clients: [{ name: clientName }] })
+        }
+      } else if (message.command.startsWith('llist backups')) {
+        const request = { target, command: message.command, reply, closed: false }
+        pending.push(request)
+        socket.onClose(() => { request.closed = true })
+      } else if (message.command === '.jobs type=R') {
+        reply({ jobs: [{ name: `Restore-${target}` }] })
+      } else {
+        reply({})
+      }
+    })
+  })
+
+  await login(page)
+  await openNav(page, 'nav-restore', /#\/restore/)
+  await page.getByTestId('director-scope-control').click()
+  await page.getByTestId('director-scope-menu').getByRole('button', { name: 'Select all' }).click()
+  await page.keyboard.press('Escape')
+  await waitForQSelectReady(page, 'restore-source-client')
+  holdList = true
+  await page.getByTestId('director-scope-control').click()
+  await page.getByTestId('director-scope-menu').locator('.q-item').filter({ hasText: 'bareos-dir' }).first().click()
+  await expect.poll(() => Boolean(pendingList)).toBe(true)
+  if (await page.getByTestId('director-scope-control').getAttribute('aria-expanded') !== 'true') {
+    await page.getByTestId('director-scope-control').click()
+  }
+  await page.getByTestId('director-scope-menu').getByRole('button', { name: 'Select all' }).click()
+  await expect(page.getByTestId('director-scope-control')).toContainText('2 directors')
+  await expect.poll(() => pendingList.closed).toBe(true)
+  await page.keyboard.press('Escape')
+  await waitForQSelectReady(page, 'restore-source-client')
+  const activeDirector = await page.evaluate(() => JSON.parse(localStorage.getItem('bareos_settings')).directorName)
+  await selectFirstQOption(page, 'restore-source-director', { hasText: 'bareos-dir' })
+  await selectFirstQOption(page, 'restore-source-client', { hasText: 'alpha-client' })
+  await expect.poll(() => pending.length).toBe(1)
+  await selectFirstQOption(page, 'restore-source-director', { hasText: 'other-dir' })
+  await selectFirstQOption(page, 'restore-source-client', { hasText: 'beta-client' })
+  await expect.poll(() => pending.length).toBe(2)
+  await expect.poll(() => pending[0].closed).toBe(true)
+  expect(pending[1].target).toBe('other-dir')
+  expect(pending[1].command).toContain('beta-client')
+  pending[1].reply({ backups: [{ jobid: 44, name: 'Other backup', level: 'F' }] })
+  await waitForQSelectReady(page, 'restore-backup-job')
+  await expect(page.getByTestId('restore-job')).toHaveValue('Restore-other-dir')
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('bareos_settings')).directorName))
+    .toBe(activeDirector)
+  await page.goto('/bareos/#/restore?client=beta-client&director=other-dir')
+  await page.reload()
+  await expect.poll(() => pending.length).toBe(3)
+  expect(pending[2].target).toBe('other-dir')
+  pending[2].reply({ backups: [{ jobid: 44, name: 'Other backup', level: 'F' }] })
+  await waitForQSelectReady(page, 'restore-backup-job')
+  await expect(page.getByTestId('restore-source-client')).toHaveValue('other-dir / beta-client')
+
+  await selectFirstQOption(page, 'restore-source-director', { hasText: 'bareos-dir' })
+  pendingList = null
+  holdList = true
+  await page.getByTestId('director-scope-control').click()
+  await page.getByTestId('director-scope-menu').locator('.q-item').filter({ hasText: 'bareos-dir' }).first().click()
+  await expect.poll(() => Boolean(pendingList)).toBe(true)
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    window.location.hash = '#/restore?client=alpha-client&director=bareos-dir'
+  })
+  await expect(page.getByTestId('restore-source-client')).toHaveValue('')
+  expect(pending).toHaveLength(3)
+  await page.evaluate(() => {
+    window.location.hash = '#/restore?client=beta-client&director=other-dir'
+  })
+  await expect.poll(() => pending.length).toBe(4)
+  pendingList.reply({ clients: [{ name: 'new-client' }] })
+  await expect(page.getByTestId('restore-source-client')).toHaveValue('beta-client')
+  pending[3].reply({ backups: [{ jobid: 44, name: 'Other backup', level: 'F' }] })
+  await waitForQSelectReady(page, 'restore-backup-job')
+  await selectFirstQOption(page, 'restore-source-client', { hasText: 'new-client' })
+  await expect.poll(() => pending.length).toBe(5)
+
+  holdAggregates = true
+  await page.getByTestId('director-scope-control').click()
+  await page.getByTestId('director-scope-menu').getByRole('button', { name: 'Select all' }).click()
+  await expect.poll(() => pendingAggregates.length).toBe(2)
+  await page.keyboard.press('Escape')
+  await openNav(page, 'nav-jobs', /#\/jobs/)
+  await expect.poll(() => pendingAggregates.every(request => request.closed)).toBe(true)
+})
+
+test('waits for the restore cache and reports errors before listing files', async ({ page }) => {
+  await page.clock.install()
+  let authenticated = false
+  const updates = []
+  const commands = []
+  const pingSockets = []
+  let failListing = true
+  let failNavigation = true
+  let failFallback = true
+  let emptyFallback = false
+  let validJobids = true
+  let holdBackups = false
+  let pendingBackups
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        socket.send(JSON.stringify({ type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext' }))
+        return
+      }
+      if (message.type === 'ping') {
+        pingSockets.push(socket)
+        socket.send(JSON.stringify({ type: 'pong' }))
+        return
+      }
+      if (message.type !== 'command') return
+      commands.push(message.command)
+      const reply = (data) => socket.send(JSON.stringify({ type: 'response', id: message.id, data }))
+      if (message.command.startsWith('.bvfs_update')) {
+        const update = { reply, socket, command: message, closed: false }
+        updates.push(update)
+        socket.onClose(() => { update.closed = true })
+      } else if (message.command.startsWith('.bvfs_get_jobids')) {
+        const jobid = message.command.match(/jobid=(\d+)/)?.[1]
+        reply(validJobids === 'empty' ? { jobids: [] }
+          : validJobids ? { jobids: [{ id: jobid }] } : {})
+      } else if (message.command.startsWith('.bvfs_lsfiles')) {
+        if (failNavigation && message.command.includes('pathid=7')) {
+          reply({ error: { message: 'Navigation failed' } })
+        } else if (failFallback && message.command.includes('path=@')) {
+          reply({ error: { message: 'Fallback failed' } })
+        } else if (failListing === 'invalid') {
+          reply({})
+        } else if (failListing) {
+          reply({ jsonrpc: '2.0', error: { message: 'Listing failed' } })
+        } else {
+          reply({ files: [] })
+        }
+      } else if (message.command.startsWith('.bvfs_lsdirs')) {
+        reply({ directories: message.command.includes('path=@') && !emptyFallback
+          ? [{ name: 'folder', pathid: 7 }] : [] })
+      } else if (message.command === 'list clients') {
+        reply({ clients: [{ name: 'client-fd' }] })
+      } else if (message.command.startsWith('llist backups')) {
+        const result = { backups: [
+          { jobid: 42, name: 'Backup 42', level: 'F' },
+          { jobid: 41, name: 'Backup 41', level: 'F' },
+        ] }
+        if (holdBackups) {
+          pendingBackups = () => reply(result)
+        } else {
+          reply(result)
+        }
+      } else if (message.command === '.jobs type=R') {
+        reply({ jobs: [{ name: 'RestoreFiles' }] })
+      } else {
+        reply({})
+      }
+    })
+  })
+
+  await login(page)
+  await openNav(page, 'nav-restore', /#\/restore/)
+  await waitForQSelectReady(page, 'restore-source-client')
+  await selectFirstQOption(page, 'restore-source-client', {
+    selected: () => waitForQSelectReady(page, 'restore-backup-job'),
+  })
+  await selectFirstQOption(page, 'restore-backup-job', { hasText: 'Backup 42' })
+  await expect.poll(() => updates.length).toBe(1)
+  await page.clock.fastForward(31_000)
+  expect(commands.some(command => command.startsWith('.bvfs_ls'))).toBe(false)
+  expect(pingSockets.some(socket => socket !== updates[0].socket)).toBe(true)
+  await expect(page.getByTestId('restore-cache-building')).toContainText('31s')
+  expect(updates[0].closed).toBe(false)
+
+  await selectFirstQOption(page, 'restore-backup-job', { hasText: 'Backup 41' })
+  await expect.poll(() => updates.length).toBe(2)
+  await expect.poll(() => updates[0].closed).toBe(true)
+  updates[1].reply({ jsonrpc: '2.0', error: {
+    message: 'Failed',
+    data: { messages: { error: ['BVFS cache update failed'] } },
+  } })
+  await expect(page.getByText('BVFS cache update failed')).toBeVisible()
+  expect(commands.some(command => command.startsWith('.bvfs_ls'))).toBe(false)
+
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => updates.length).toBe(3)
+  updates[2].reply({ ok: true })
+  await expect(page.getByText('Listing failed')).toBeVisible()
+  await expect(page.getByTestId('restore-browser')).toHaveCount(0)
+
+  failListing = 'invalid'
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => updates.length).toBe(4)
+  updates[3].reply({ ok: true })
+  await expect(page.getByText('Invalid response from director')).toBeVisible()
+
+  failListing = false
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => updates.length).toBe(5)
+  updates[4].reply({ ok: true })
+  await expect(page.getByTestId('restore-browser')).toBeVisible()
+  await expect(page.getByTestId('restore-root-warning')).toContainText('may be incomplete')
+  await expect(page.getByText('folder/', { exact: true })).toHaveCount(0)
+  failFallback = false
+  await page.getByTestId('restore-root-warning').getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByTestId('restore-root-warning')).toHaveCount(0)
+  expect(commands.some(command => command.includes('path=@'))).toBe(true)
+  await page.getByText('folder/', { exact: true })
+    .locator('xpath=ancestor::tr').locator('.q-checkbox').click()
+  await expect(page.getByTestId('restore-submit')).toBeEnabled()
+  await page.getByLabel('Include all client filesets').click()
+  await expect(page.getByTestId('restore-submit')).toBeDisabled()
+  await expect.poll(() => updates.length).toBe(6)
+  updates[5].reply({ ok: true })
+  await expect(page.getByTestId('restore-browser')).toBeVisible()
+  await expect(page.getByTestId('restore-submit')).toBeDisabled()
+  await page.getByText('folder/', { exact: true }).click()
+  await expect(page.getByText('Navigation failed')).toBeVisible()
+  failNavigation = false
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByTestId('restore-browser')).toBeVisible()
+  expect(updates).toHaveLength(6)
+  expect(commands.filter(command => command.includes('pathid=7'))).toHaveLength(4)
+
+  validJobids = false
+  await selectFirstQOption(page, 'restore-backup-job', { hasText: 'Backup 42' })
+  await expect(page.getByTestId('restore-submit')).toBeDisabled()
+  await expect(page.getByText('Invalid response from director')).toBeVisible()
+  expect(updates).toHaveLength(6)
+  validJobids = 'empty'
+  const jobidLookups = commands.filter(command => command.startsWith('.bvfs_get_jobids')).length
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => commands.filter(command => command.startsWith('.bvfs_get_jobids')).length)
+    .toBe(jobidLookups + 1)
+  await expect(page.getByText('Invalid response from director')).toBeVisible()
+  expect(updates).toHaveLength(6)
+  validJobids = true
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => updates.length).toBe(7)
+  updates[6].socket.close()
+  await expect(page.getByText('WebSocket closed')).toBeVisible()
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => updates.length).toBe(8)
+  await openNav(page, 'nav-jobs', /#\/jobs/)
+  await expect.poll(() => updates[7].closed).toBe(true)
+
+  holdBackups = true
+  await page.goto('/bareos/#/restore?client=client-fd&director=bareos-dir&jobid=42')
+  await expect.poll(() => Boolean(pendingBackups)).toBe(true)
+  await openNav(page, 'nav-jobs', /#\/jobs/)
+  pendingBackups()
+  await page.waitForTimeout(500)
+  expect(updates).toHaveLength(8)
+
+  pendingBackups = null
+  await page.goto('/bareos/#/restore?client=client-fd&director=bareos-dir&jobid=42')
+  await expect.poll(() => Boolean(pendingBackups)).toBe(true)
+  await page.evaluate(() => {
+    window.location.hash = '#/restore?client=client-fd&director=bareos-dir'
+  })
+  await expect(page).not.toHaveURL(/jobid=/)
+  await page.clock.fastForward(100)
+  pendingBackups()
+  await page.clock.fastForward(100)
+  expect(updates).toHaveLength(8)
+  await expect(page.getByTestId('restore-backup-job')).toHaveValue('')
+  await openNav(page, 'nav-jobs', /#\/jobs/)
+
+  holdBackups = false
+  emptyFallback = true
+  await openNav(page, 'nav-restore', /#\/restore/)
+  await waitForQSelectReady(page, 'restore-source-client')
+  await selectFirstQOption(page, 'restore-source-client', {
+    selected: () => waitForQSelectReady(page, 'restore-backup-job'),
+  })
+  await selectFirstQOption(page, 'restore-backup-job', { hasText: 'Backup 42' })
+  await expect.poll(() => updates.length).toBe(9)
+  updates[8].reply({ ok: true })
+  await expect(page.getByTestId('restore-browser')).toBeVisible()
+  await expect(page.getByTestId('restore-root-warning')).toHaveCount(0)
+  await expect(page.getByText('folder/', { exact: true })).toHaveCount(0)
+  await selectFirstQOption(page, 'restore-backup-job', { hasText: 'Backup 41' })
+  await expect.poll(() => updates.length).toBe(10)
+  await page.clock.fastForward(30_001)
+  expect(updates[9].closed).toBe(false)
+  updates[9].reply({ ok: true })
+  await expect(page.getByTestId('restore-browser')).toBeVisible()
+})
+
 test('restores a real file from a backup', async ({ page }) => {
   test.skip(profile !== 'admin', 'Restore requires the admin profile')
   test.setTimeout(180000)

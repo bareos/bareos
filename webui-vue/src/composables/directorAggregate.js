@@ -46,6 +46,7 @@ export async function createDirectorCommandClient(credentials, options = {}) {
     authTimeoutMs: options.authTimeoutMs ?? DIRECTOR_COMMAND_AUTH_TIMEOUT_MS,
     commandTimeoutMs: options.commandTimeoutMs ?? DIRECTOR_COMMAND_TIMEOUT_MS,
     mode: options.mode ?? 'json',
+    signal: options.signal,
   })
 
   return {

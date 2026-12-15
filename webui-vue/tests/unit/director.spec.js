@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '../../src/stores/auth.js'
 import { useDirectorStore } from '../../src/stores/director.js'
+import { createDirectorCommandSession } from '../../src/utils/directorCommandSocket.js'
 
 class FakeWebSocket {
   static instances = []
@@ -56,6 +57,47 @@ class FakeWebSocket {
     this.onclose?.()
   }
 }
+
+describe('director command session', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = []
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('allows a command with no timeout to remain pending past the default limit', async () => {
+    const connecting = createDirectorCommandSession({ director: 'bareos-dir' })
+    const socket = FakeWebSocket.instances[0]
+    socket.open()
+    socket.onmessage({ data: JSON.stringify({ type: 'auth_ok' }) })
+    const session = await connecting
+    const longCommand = session.call('.bvfs_update jobid=42', { timeoutMs: null })
+    const normalCommand = session.call('list jobs')
+    const normalFailure = expect(normalCommand).rejects.toThrow('Command timed out')
+
+    expect(JSON.parse(socket.sent[1])).not.toHaveProperty('keepalive')
+    await vi.advanceTimersByTimeAsync(31_000)
+    await normalFailure
+    socket.onmessage({ data: JSON.stringify({ type: 'response', id: '1', data: { ok: true } }) })
+    await expect(longCommand).resolves.toEqual({ ok: true })
+    session.close()
+  })
+
+  it('closes an authentication attempt when aborted', async () => {
+    const controller = new AbortController()
+    const connecting = createDirectorCommandSession(
+      { director: 'bareos-dir' }, { signal: controller.signal }
+    )
+    const failure = expect(connecting).rejects.toThrow('Connection cancelled')
+    controller.abort()
+    await failure
+    expect(FakeWebSocket.instances[0].readyState).toBe(FakeWebSocket.CLOSED)
+  })
+})
 
 describe('director store', () => {
   let fetchMock
