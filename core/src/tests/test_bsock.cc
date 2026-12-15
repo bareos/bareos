@@ -596,6 +596,36 @@ struct dummy_auth : ::TlsConfigProvider {
   TlsResource res{};
 };
 
+struct test_job_auth : ::TlsConfigProvider {
+  test_job_auth(const TlsResource& job_tls_resource, std::string job_name_value)
+      : job_tls{job_tls_resource}, job_name{std::move(job_name_value)}
+  {
+  }
+
+  const TlsResource* get(global_resource::Type type,
+                         std::string_view res_name) override
+  {
+    if (type != global_resource::Type::Job || res_name != job_name) {
+      return nullptr;
+    }
+
+    return &job_tls;
+  }
+
+  const TlsResource& job_tls;
+  std::string job_name;
+};
+
+static std::optional<ParsedHello> accept_storage_job_connection(
+    BareosSocket* socket,
+    const TlsResource& initial_tls,
+    const TlsResource& job_tls)
+{
+  test_job_auth auth{job_tls, "test-job"};
+  return BareosAccept(socket, global_resource::Type::Storage, &initial_tls,
+                      &auth);
+}
+
 static void start_tls_handshake_server(std::promise<bool>* promise,
                                        const listening_socket& ls)
 {
@@ -810,6 +840,126 @@ std::string client_cons_password;
 
 std::string server_cons_name;
 std::string server_cons_password;
+
+TEST(BareosAccept, AllowsCleartextClientToStorageJobWhenTlsIsOptional)
+{
+  InitForTest();
+
+  auto sockets = create_connected_server_and_client_bareos_socket();
+  ASSERT_NE(sockets, nullptr);
+
+  TlsResource server_tls;
+  server_tls.tls_enable_ = true;
+  TlsResource job_tls = server_tls;
+  std::string password{"correct-password"};
+  job_tls.password_ = {p_encoding_md5, password.data()};
+
+  TlsResource client_tls;
+  client_tls.password_ = {p_encoding_md5, password.data()};
+
+  std::promise<std::optional<ParsedHello>> promise;
+  auto future = promise.get_future();
+  std::thread server_thread([&] {
+    promise.set_value(accept_storage_job_connection(sockets->server.get(),
+                                                    server_tls, job_tls));
+  });
+
+  JobControlRecord jcr;
+  bool authenticated = BareosConnect<global_resource::Type::Client,
+                                     global_resource::Type::Storage>(
+      &jcr, sockets->client.get(), "test-job", &client_tls);
+
+  server_thread.join();
+  auto parsed_hello = future.get();
+
+  EXPECT_TRUE(authenticated);
+  ASSERT_TRUE(parsed_hello);
+  EXPECT_EQ(parsed_hello->from, global_resource::Type::Client);
+  EXPECT_EQ(parsed_hello->type, global_resource::Type::Job);
+  EXPECT_FALSE(sockets->client->TlsEstablished());
+}
+
+TEST(BareosAccept, RejectsCleartextClientToStorageJobWhenTlsIsRequired)
+{
+  InitForTest();
+
+  auto sockets = create_connected_server_and_client_bareos_socket();
+  ASSERT_NE(sockets, nullptr);
+
+  TlsResource server_tls;
+  server_tls.tls_enable_ = true;
+  server_tls.tls_require_ = true;
+  TlsResource job_tls = server_tls;
+  std::string password{"correct-password"};
+  job_tls.password_ = {p_encoding_md5, password.data()};
+
+  auto hello
+      = hello_formatter<global_resource::Type::Client,
+                        global_resource::Type::Storage>::format("test-job");
+  ASSERT_TRUE(static_cast<BareosSocket*>(sockets->client.get())
+                  ->send(hello.data(), static_cast<uint32_t>(hello.size())));
+
+  EXPECT_FALSE(accept_storage_job_connection(sockets->server.get(), server_tls,
+                                             job_tls));
+}
+
+TEST(BareosAccept, RejectsCleartextStorageToStorageJob)
+{
+  InitForTest();
+
+  auto sockets = create_connected_server_and_client_bareos_socket();
+  ASSERT_NE(sockets, nullptr);
+
+  TlsResource server_tls;
+  server_tls.tls_enable_ = true;
+  TlsResource job_tls = server_tls;
+  std::string password{"correct-password"};
+  job_tls.password_ = {p_encoding_md5, password.data()};
+
+  auto hello
+      = hello_formatter<global_resource::Type::Storage,
+                        global_resource::Type::Storage>::format("test-job");
+  ASSERT_TRUE(static_cast<BareosSocket*>(sockets->client.get())
+                  ->send(hello.data(), static_cast<uint32_t>(hello.size())));
+
+  EXPECT_FALSE(accept_storage_job_connection(sockets->server.get(), server_tls,
+                                             job_tls));
+}
+
+TEST(BareosAccept, StillAuthenticatesCleartextClientToStorageJob)
+{
+  InitForTest();
+
+  auto sockets = create_connected_server_and_client_bareos_socket();
+  ASSERT_NE(sockets, nullptr);
+
+  TlsResource server_tls;
+  server_tls.tls_enable_ = true;
+  TlsResource job_tls = server_tls;
+  std::string correct_password{"correct-password"};
+  std::string wrong_password{"wrong-password"};
+  job_tls.password_ = {p_encoding_md5, correct_password.data()};
+
+  TlsResource client_tls;
+  client_tls.password_ = {p_encoding_md5, wrong_password.data()};
+
+  std::promise<std::optional<ParsedHello>> promise;
+  auto future = promise.get_future();
+  std::thread server_thread([&] {
+    promise.set_value(accept_storage_job_connection(sockets->server.get(),
+                                                    server_tls, job_tls));
+  });
+
+  JobControlRecord jcr;
+  bool authenticated = BareosConnect<global_resource::Type::Client,
+                                     global_resource::Type::Storage>(
+      &jcr, sockets->client.get(), "test-job", &client_tls);
+
+  server_thread.join();
+
+  EXPECT_FALSE(authenticated);
+  EXPECT_FALSE(future.get());
+}
 
 TEST(bsock, auth_works)
 {

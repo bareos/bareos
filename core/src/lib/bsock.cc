@@ -1005,7 +1005,13 @@ std::optional<ParsedHello> BareosAccept(BareosSocket* socket,
   }
 
   if (received_clear_text_handshake) {
-    if (parsed_hello->type == global_resource::Type::Client
+    /* When TLS is enabled but optional, the compatibility fallback covers
+     * File Daemon Client authentication to the Director and Job
+     * authentication to the Storage Daemon. This lets TLS-incapable File
+     * Daemons connect when the matching resource sets TlsRequire = no. That
+     * opt-in permits an on-path downgrade; the default TlsRequire = yes
+     * rejects cleartext. */
+    if (parsed_hello->cleartext_fallback_eligible
         && !tls_resource->tls_require_) {
       Dmsg0(200, "Accepting cleartext handshake for client\n");
     } else if (tls_resource->tls_enable_) {
