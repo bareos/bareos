@@ -193,6 +193,7 @@
               row-key="scopeKey"
               binary-state-sort
               dense flat
+              :rows-per-page-options="jobsRowsPerPageOptions"
               :loading="loading"
               v-model:pagination="pagination"
               @request="onRequest"
@@ -773,13 +774,14 @@ const clientFilterOptions = ref([])
 const directorErrors = ref([])
 const fmtBytes  = formatBytes
 const fmtSpeed  = formatSpeed
+const jobsRowsPerPageOptions = [10, 25, 50]
 const pagination = usePersistedTablePagination('jobs.list', {
   page: 1,
   rowsPerPage: 25,
   sortBy: 'id',
   descending: true,
   rowsNumber: 0,
-})
+}, { allowedRowsPerPage: jobsRowsPerPageOptions })
 const jobDefsPagination = usePersistedTablePagination('jobs.defs', {
   rowsPerPage: 15,
 })
