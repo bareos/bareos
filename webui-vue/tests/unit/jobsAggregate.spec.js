@@ -150,6 +150,28 @@ describe('jobs aggregate helpers', () => {
     ])
   })
 
+  it('places jobs without any timestamp after dated jobs', () => {
+    expect(sortJobsByPagination([
+      {
+        id: 13088,
+        director: 'director-a',
+        status: 'f',
+        starttime: '',
+        endtime: '',
+        schedtime: '',
+      },
+      {
+        id: 13087,
+        director: 'director-b',
+        status: 'T',
+        starttime: '2026-12-01 09:09:08',
+      },
+    ], {}).map(job => job.id)).toEqual([
+      13087,
+      13088,
+    ])
+  })
+
   it('merges and paginates jobs across multiple directors', async () => {
     const loading = fetchAggregatedJobsPage(
       {

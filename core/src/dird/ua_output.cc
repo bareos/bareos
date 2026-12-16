@@ -1491,6 +1491,8 @@ static bool ParseListBackupsCmd(UaContext* ua,
     }
   }
 
+  PmStrcat(criteria, " NULLS LAST");
+
   // add range settings
   PmStrcat(criteria, range);
 
