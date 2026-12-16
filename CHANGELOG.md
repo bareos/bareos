@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [26.0.0] - 2026-12-16
 
-
-### Breaking changes
-- Bareos 26 and later do **not allow a cleartext downgrade** of the connection from the file daemon to the storage daemon **unless** the storage daemon specifically has `TLS Require = no` set.
-
 ### Breaking changes
 - Bareos 26 and later do **not allow a cleartext downgrade** of the connection from the file daemon to the storage daemon **unless** the storage daemon specifically has `TLS Require = no` set.
 - Bareos will now verify a TLS peer when a certificate is presented, i.e. when not using the default TLS-PSK connections. The previous behavior can be maintained by setting the `TLS Verify Peer = Disabled` option.
