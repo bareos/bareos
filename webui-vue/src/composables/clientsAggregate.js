@@ -54,12 +54,10 @@ function sortClients(clients) {
   })
 }
 
-export async function fetchAggregatedClients(credentials, directors) {
+export async function fetchAggregatedClients(credentials, directors, options = {}) {
   const results = await runDirectorAggregates(credentials, directors, async ({ client, director }) => {
-    const [listResult, dotResult] = await Promise.all([
-      client.call('llist clients'),
-      client.call('.clients'),
-    ])
+    const listResult = await client.call('llist clients')
+    const dotResult = await client.call('.clients')
 
     const enabledMap = Object.fromEntries(
       directorCollection(dotResult?.clients).map(item => [item.name, item.enabled])
@@ -69,7 +67,7 @@ export async function fetchAggregatedClients(credentials, directors) {
       director,
       clients: decorateClients(listResult?.clients, enabledMap, director),
     }
-  })
+  }, options)
 
   return {
     clients: sortClients(fulfilledDirectorValues(results).flatMap(value => value.clients)),

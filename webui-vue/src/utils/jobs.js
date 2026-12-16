@@ -44,6 +44,17 @@ export function normaliseJobId(value) {
   return Number.isSafeInteger(jobId) && jobId > 0 ? jobId : null
 }
 
+export function buildRestoreJobLocation(job) {
+  return {
+    name: 'restore',
+    query: {
+      client: job.client,
+      director: job.director,
+      jobid: job.id,
+    },
+  }
+}
+
 export function normaliseJobStatusFilter(value) {
   if (typeof value !== 'string') {
     return ''

@@ -61,4 +61,18 @@ grep -F '2 | backup-bareos-fd | bareos-fd' "$tmp/list-backups.out"
 
 echo "Checking llist backups for jobtype=archive"
 grep -F 'jobid: 2' "$tmp/llist-backups.out"
+
+run_query "UPDATE Job SET StartTime = NULL WHERE JobId = 2"
+cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out $tmp/list-backups-limited.out
+list backups client=bareos-fd order=desc limit=1
+@$out $tmp/llist-backups-limited.out
+llist backups client=bareos-fd order=desc limit=1
+quit
+END_OF_DATA
+run_bconsole
+
+echo "Checking that backups without a start time are sorted last"
+grep -F '1 | backup-bareos-fd | bareos-fd' "$tmp/list-backups-limited.out"
+grep -F 'jobid: 1' "$tmp/llist-backups-limited.out"
 end_test
