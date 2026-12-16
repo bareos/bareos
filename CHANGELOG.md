@@ -103,6 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - dird: remember sent read volumes [PR #2974]
 - stored: accept optional cleartext job connections [PR #2978]
 - matrix: Remove EOL OS from build [PR #2980]
+- Vue WebUI: Handle slow restore tree builds [PR #2979]
 
 ### Removed
 - dird: deprecate Pool->FileRetention, Pool->JobRetention, WriteVerifyList [PR #2567]
@@ -2498,5 +2499,6 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2974]: https://github.com/bareos/bareos/pull/2974
 [PR #2975]: https://github.com/bareos/bareos/pull/2975
 [PR #2978]: https://github.com/bareos/bareos/pull/2978
+[PR #2979]: https://github.com/bareos/bareos/pull/2979
 [PR #2980]: https://github.com/bareos/bareos/pull/2980
 [unreleased]: https://github.com/bareos/bareos/tree/master
