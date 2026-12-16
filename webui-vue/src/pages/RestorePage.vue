@@ -691,6 +691,7 @@ let clientsGeneration = 0
 let clientsRequest = null
 let routeSelectionReady = false
 let routeGeneration = 0
+let deferredRouteSelection = null
 
 const scopedSourceClients = computed(() => (
   sourceClients.value.filter(client => activeDirectors.value.includes(client.director))
@@ -937,6 +938,7 @@ function clearSelectedSourceData({ keepRestoreClient = false } = {}) {
 async function loadClients() {
   const generation = ++clientsGeneration
   const sourceAtStart = sourceSelectionGeneration
+  let loaded = false
   const directors = [...activeDirectors.value]
   clientsRequest?.controller.abort()
   clientsRequest?.client?.disconnect()
@@ -952,6 +954,7 @@ async function loadClients() {
       restoreClients.value = []
       sourceClientKey.value = ''
       clearSelectedSourceData()
+      loaded = true
       return true
     }
 
@@ -995,6 +998,7 @@ async function loadClients() {
       sourceClientKey.value = ''
       clearSelectedSourceData()
     }
+    loaded = true
     return true
   } catch (error) {
     if (!isCurrent()) return false
@@ -1010,7 +1014,15 @@ async function loadClients() {
   } finally {
     request.client?.disconnect()
     if (clientsRequest === request) clientsRequest = null
-    if (!pageUnmounted && generation === clientsGeneration) loadingClients.value = false
+    if (!pageUnmounted && generation === clientsGeneration) {
+      loadingClients.value = false
+      const deferred = deferredRouteSelection
+      deferredRouteSelection = null
+      if (loaded && deferred?.route === routeGeneration
+        && deferred.source === sourceSelectionGeneration) {
+        await initializeRouteSelection()
+      }
+    }
   }
 }
 
@@ -1087,7 +1099,8 @@ async function onClientChange(clientName, fromRoute = false) {
   backups.value = []
   pluginFilesets.value = new Map()
 
-  const selectedClient = scopedSourceClients.value.find(client => client.scopeKey === clientName) ?? null
+  const selectedClient = scopedSourceClients.value.find(client => client.scopeKey === clientName)
+    ?? (selectedSourceClient.value?.scopeKey === clientName ? selectedSourceClient.value : null)
   retainedSourceClient.value = selectedClient
   form.value.client = selectedClient?.name ?? ''
   form.value.restoreclient = selectedClient?.name ?? ''
@@ -2172,7 +2185,7 @@ watch(() => [route.query.client, route.query.director, route.query.jobid, route.
     directorName: routeDirector,
     currentDirector: auth.user?.director || settings.directorName,
   })) {
-    routeGeneration++
+    deferredRouteSelection = { route: ++routeGeneration, source: sourceSelectionGeneration }
     return
   }
   await initializeRouteSelection()

@@ -284,6 +284,8 @@ const volumeDetailsByName = ref({})
 const error         = ref(null)
 const rerunLoading  = ref(false)
 const cancelLoading = ref(false)
+let pageUnmounted = false
+let jobSelectionGeneration = 0
 const volumesPagination = usePersistedTablePagination('job-details.volumes', {
   rowsPerPage: 15,
   sortBy: 'volumename',
@@ -378,6 +380,7 @@ async function loadJob() {
 }
 
 watch(() => `${currentJobId.value}\u0000${requestedDirector.value}`, async () => {
+  jobSelectionGeneration++
   loading.value = true
   error.value = null
   jobData.value = null
@@ -470,7 +473,10 @@ watch(isRunning, (running) => {
   else stopPolling()
 }, { immediate: true })
 
-onUnmounted(stopPolling)
+onUnmounted(() => {
+  pageUnmounted = true
+  stopPolling()
+})
 
 // ── actions ───────────────────────────────────────────────────────────────────
 function escapeHtml(value) {
@@ -565,18 +571,25 @@ async function doCancel() {
 }
 
 async function openRestoreJob() {
+  const generation = jobSelectionGeneration
+  const selectedJob = {
+    client: job.value.client,
+    director: currentJobDirector.value,
+    id: currentJobId.value,
+  }
+  const isCurrent = () => !pageUnmounted && generation === jobSelectionGeneration
+    && currentJobId.value === selectedJob.id
+    && currentJobDirector.value === selectedJob.director
   try {
-    await switchActiveDirector(currentJobDirector.value)
-    await router.push(buildRestoreJobLocation({
-      client: job.value.client,
-      director: currentJobDirector.value,
-      id: currentJobId.value,
-    }))
+    await switchActiveDirector(selectedJob.director)
+    if (!isCurrent()) return
+    await router.push(buildRestoreJobLocation(selectedJob))
   } catch (error) {
+    if (!isCurrent()) return
     $q.notify({
       type: 'negative',
       message: t('Could not switch to director {director}: {message}', {
-        director: currentJobDirector.value || t('unknown'),
+        director: selectedJob.director || t('unknown'),
         message: error.message,
       }),
     })

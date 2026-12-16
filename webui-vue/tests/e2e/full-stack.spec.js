@@ -869,6 +869,249 @@ test('retries client and routed backup loads without losing the requested job', 
   await expect(page).toHaveURL(/jobid=42/)
 })
 
+test('applies the latest restore route after clients finish loading', async ({ page }) => {
+  let authenticated = false
+  let holdClients = false
+  let failClients = false
+  let pendingClients
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        socket.send(JSON.stringify({ type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext' }))
+      } else if (message.type === 'ping') {
+        socket.send(JSON.stringify({ type: 'pong' }))
+      } else if (message.type === 'command') {
+        const reply = (data) => socket.send(JSON.stringify({ type: 'response', id: message.id, data }))
+        if (message.command === 'list clients' && holdClients && !pendingClients) {
+          pendingClients = reply
+        } else if (message.command === 'list clients' && failClients) {
+          reply({ error: { message: 'Client lookup failed' } })
+        } else if (message.command === 'list clients') {
+          reply({ clients: [{ name: 'client-a' }, { name: 'client-b' }] })
+        } else if (message.command.startsWith('llist backups')) {
+          reply({ backups: [
+            { jobid: 42, name: 'Backup A', level: 'F' },
+            { jobid: 43, name: 'Backup B', level: 'F' },
+          ] })
+        } else if (message.command.startsWith('.bvfs_get_jobids')) {
+          reply({ jobids: [{ id: message.command.includes('jobid=42') ? 42 : 43 }] })
+        } else {
+          reply({})
+        }
+      }
+    })
+  })
+
+  await login(page)
+  holdClients = true
+  await page.goto('/bareos/#/restore?client=client-a&director=bareos-dir&jobid=42')
+  await expect.poll(() => Boolean(pendingClients)).toBe(true)
+  await page.evaluate(() => {
+    window.location.hash = '#/restore?client=client-b&director=bareos-dir&jobid=43'
+  })
+  await expect(page).toHaveURL(/client=client-b.*jobid=43/)
+  await page.evaluate(() => new Promise(requestAnimationFrame))
+  pendingClients({ clients: [{ name: 'client-a' }, { name: 'client-b' }] })
+  await expect(page.getByTestId('restore-source-client')).toHaveValue('client-b')
+  await expect(page.getByTestId('restore-backup-job')).toHaveValue('Backup B')
+  await expect(page).toHaveURL(/jobid=43/)
+
+  await openNav(page, 'nav-jobs', /#\/jobs/)
+  holdClients = false
+  failClients = true
+  await page.goto('/bareos/#/restore?client=client-b&director=bareos-dir&jobid=43')
+  await expect(page.getByTestId('restore-clients-error')).toBeVisible()
+  failClients = false
+  holdClients = true
+  pendingClients = null
+  await page.getByTestId('restore-clients-error').getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => Boolean(pendingClients)).toBe(true)
+  await page.evaluate(() => {
+    window.location.hash = '#/restore?client=client-a&director=bareos-dir&jobid=42'
+  })
+  await expect(page).toHaveURL(/client=client-a.*jobid=42/)
+  await page.evaluate(() => new Promise(requestAnimationFrame))
+  pendingClients({ clients: [{ name: 'client-a' }, { name: 'client-b' }] })
+  await expect(page.getByTestId('restore-source-client')).toHaveValue('client-a')
+  await expect(page.getByTestId('restore-backup-job')).toHaveValue('Backup A')
+  await expect(page).toHaveURL(/jobid=42/)
+})
+
+test('retries a retained restore client after a partial director refresh', async ({ page }) => {
+  let authenticated = false
+  let holdAggregates = false
+  let failBackups = true
+  const pendingAggregates = []
+  const directors = [
+    { director: 'bareos-dir', username: 'admin' },
+    { director: 'other-dir', username: 'admin' },
+  ]
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: directors.map(item => item.director) } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: directors } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: directors } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    let target
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        target = message.director
+        socket.send(JSON.stringify({ type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext' }))
+        return
+      }
+      if (message.type === 'ping') {
+        socket.send(JSON.stringify({ type: 'pong' }))
+        return
+      }
+      if (message.type !== 'command') return
+      const reply = (data) => socket.send(JSON.stringify({ type: 'response', id: message.id, data }))
+      if (message.command === 'llist clients' && holdAggregates) {
+        pendingAggregates.push({ target, reply, fail: () => socket.send(JSON.stringify({
+          type: 'error', id: message.id, message: 'Client lookup failed',
+        })) })
+      } else if (message.command === 'list clients' || message.command === 'llist clients' || message.command === '.clients') {
+        reply({ clients: target === 'bareos-dir' ? [{ name: 'alpha-client' }, { name: 'retained-client' }] : [{ name: 'beta-client' }] })
+      } else if (message.command.startsWith('llist backups')) {
+        reply(failBackups ? { error: { message: 'Backup lookup failed' } }
+          : { backups: [{ jobid: 42, name: 'Retained backup', level: 'F' }] })
+      } else {
+        reply({})
+      }
+    })
+  })
+
+  await login(page)
+  await openNav(page, 'nav-restore', /#\/restore/)
+  await waitForQSelectReady(page, 'restore-source-client')
+  await page.getByTestId('director-scope-control').click()
+  await page.getByTestId('director-scope-menu').locator('.q-item').filter({ hasText: 'other-dir' }).first().click()
+  await page.keyboard.press('Escape')
+  await waitForQSelectReady(page, 'restore-source-client')
+  holdAggregates = true
+  await page.getByTestId('director-scope-control').click()
+  await page.getByTestId('director-scope-menu').getByRole('button', { name: 'Select all' }).click()
+  await page.keyboard.press('Escape')
+  await expect.poll(() => pendingAggregates.length).toBe(2)
+  await page.evaluate(() => {
+    window.location.hash = '#/restore?client=retained-client&director=bareos-dir&jobid=42'
+  })
+  await expect(page.getByTestId('restore-source-error')).toContainText('Backup lookup failed')
+  pendingAggregates.find(request => request.target === 'bareos-dir').fail()
+  pendingAggregates.find(request => request.target === 'other-dir').reply({ clients: [{ name: 'beta-client' }] })
+  await expect(page.getByTestId('restore-source-client')).toHaveValue('bareos-dir / retained-client')
+  failBackups = false
+  await page.getByTestId('restore-source-error').getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByTestId('restore-backup-job')).toHaveValue('Retained backup')
+  await expect(page.getByTestId('restore-source-client')).toHaveValue('bareos-dir / retained-client')
+})
+
+for (const destination of ['restore', 'settings', 'another job']) {
+  const description = destination === 'restore'
+    ? 'opens restore for the selected job'
+    : `does not open restore after navigating to ${destination} during reconnect`
+  test(description, async ({ page }) => {
+    let authenticated = false
+    let activeSocket
+    const pendingAuth = []
+    let holdAuth = false
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname.endsWith('/directors')) {
+        await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+      } else if (url.pathname.endsWith('/login')) {
+        authenticated = true
+        await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+      } else if (url.pathname.endsWith('/session') && authenticated) {
+        await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+      } else {
+        await route.fulfill({ status: 401, json: {} })
+      }
+    })
+    await page.routeWebSocket('**/ws', (socket) => {
+      socket.onMessage((data) => {
+        const message = JSON.parse(data)
+        if (message.type === 'session') {
+          if (holdAuth) {
+            const request = { closed: false, reply: () => socket.send(JSON.stringify({
+              type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext',
+            })) }
+            socket.onClose(() => { request.closed = true })
+            pendingAuth.push(request)
+          } else {
+            socket.send(JSON.stringify({ type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext' }))
+          }
+        } else if (message.type === 'ping') {
+          socket.send(JSON.stringify({ type: 'pong' }))
+        } else if (message.type === 'command') {
+          let result = {}
+          if (message.command.startsWith('llist jobid=')) {
+            activeSocket = socket
+            const jobid = Number(message.command.match(/jobid=(\d+)/)?.[1]) || 42
+            result = { jobs: [{ jobid, name: 'Backup', client: 'client-a', type: 'B', jobstatus: 'T' }] }
+          } else if (message.command === 'list clients') {
+            result = { clients: [{ name: 'client-a' }] }
+          } else if (message.command.startsWith('llist backups')) {
+            result = { backups: [{ jobid: 42, name: 'Backup', level: 'F' }] }
+          } else if (message.command.startsWith('.bvfs_get_jobids')) {
+            result = { jobids: [{ id: 42 }] }
+          }
+          socket.send(JSON.stringify({ type: 'response', id: message.id, data: result }))
+        }
+      })
+    })
+
+    await login(page)
+    await page.goto('/bareos/#/jobs/42?director=bareos-dir')
+    await expect(page.getByTestId('job-details-restore')).toBeVisible()
+    if (destination === 'restore') {
+      await page.getByTestId('job-details-restore').click()
+      await expect(page).toHaveURL(/#\/restore\?client=client-a&director=bareos-dir&jobid=42/)
+      return
+    }
+
+    holdAuth = true
+    activeSocket.close()
+    await expect(page.getByTestId('director-status-label')).not.toContainText('Connected')
+    await page.getByTestId('job-details-restore').click()
+    await expect.poll(() => pendingAuth.some(request => !request.closed)).toBe(true)
+    await page.goto(destination === 'settings'
+      ? '/bareos/#/settings'
+      : '/bareos/#/jobs/43?director=bareos-dir')
+    holdAuth = false
+    pendingAuth.filter(request => !request.closed).forEach(request => request.reply())
+    await expect(page.getByTestId('director-status-label')).toContainText('Connected')
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)))
+    await expect(page).toHaveURL(destination === 'settings' ? /#\/settings$/ : /#\/jobs\/43\?/)
+    if (destination === 'another job') {
+      await expect(page.getByText('Job #43', { exact: false })).toBeVisible()
+    }
+    await expect(page.locator('.q-notification')).toHaveCount(0)
+  })
+}
+
 test('allows browsing backups when restore-job access is denied', async ({ page }) => {
   let authenticated = false
   await page.route('**/api/**', async (route) => {
