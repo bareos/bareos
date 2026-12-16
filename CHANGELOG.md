@@ -3,6 +3,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
 ## [26.0.0] - 2026-12-16
 
 
@@ -2521,3 +2523,4 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2978]: https://github.com/bareos/bareos/pull/2978
 [PR #2979]: https://github.com/bareos/bareos/pull/2979
 [PR #2980]: https://github.com/bareos/bareos/pull/2980
+[unreleased]: https://github.com/bareos/bareos/tree/master
