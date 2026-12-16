@@ -56,9 +56,11 @@ add_subdirectory(plugins)
 if(${traymonitor})
   add_subdirectory(qt-tray-monitor)
 endif()
+# FreeBSD packages do not ship the Vue WebUI or its proxy.
 if(NOT HAVE_WIN32
    AND NOT HAVE_DARWIN_OS
    AND NOT client-only
+   AND NOT CMAKE_SYSTEM_NAME MATCHES "FreeBSD"
 )
   add_subdirectory(webui-proxy)
 endif()

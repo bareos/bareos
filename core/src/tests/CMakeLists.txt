@@ -163,7 +163,6 @@ if(BUILD_TESTING AND TARGET webui-proxy-objects)
     PRIVATE Bareos::Lib OpenSSL::SSL OpenSSL::Crypto Jansson::Jansson
             GTest::gtest GTest::gtest_main Threads::Threads
   )
-  target_link_options(test_webui_proxy PRIVATE "LINKER:--wrap=send")
   target_compile_definitions(
     test_webui_proxy
     PRIVATE

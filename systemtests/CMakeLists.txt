@@ -168,7 +168,6 @@ set(ALL_BINARIES_BEING_USED_BY_SYSTEMTESTS
     bareos-fd
     bareos-test-fd
     bareos-sd
-    bareos-webui-proxy
     bcopy
     btape
     bextract
@@ -192,6 +191,10 @@ set(ALL_BINARIES_BEING_USED_BY_SYSTEMTESTS
 
 if(TARGET bareos_vadp_dumper)
   list(APPEND ALL_BINARIES_BEING_USED_BY_SYSTEMTESTS bareos_vadp_dumper)
+endif()
+
+if(TARGET bareos-webui-proxy)
+  list(APPEND ALL_BINARIES_BEING_USED_BY_SYSTEMTESTS bareos-webui-proxy)
 endif()
 
 if(TARGET bareos-tray-monitor)
