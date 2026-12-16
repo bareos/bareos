@@ -93,8 +93,61 @@ describe('jobs aggregate helpers', () => {
       9,
     ])
 
-    expect(usesDefaultJobsSorting({ sortBy: 'id', descending: true })).toBe(true)
+    expect(usesDefaultJobsSorting({ sortBy: 'starttime', descending: true })).toBe(true)
+    expect(usesDefaultJobsSorting({ sortBy: 'id', descending: true })).toBe(false)
     expect(usesDefaultJobsSorting({ sortBy: 'name', descending: false })).toBe(false)
+  })
+
+  it('orders jobs by start time', () => {
+    expect(sortJobsByPagination([
+      {
+        id: 31227,
+        director: 'director-a',
+        starttime: '2026-12-01 09:09:08',
+        status: 'f',
+      },
+      {
+        id: 31226,
+        director: 'director-b',
+        starttime: '2026-12-02 09:09:08',
+        status: 'T',
+      },
+    ], { sortBy: 'starttime', descending: true }).map(job => job.id)).toEqual([
+      31226,
+      31227,
+    ])
+  })
+
+  it('uses the end time of a failed job that never started', () => {
+    expect(usesDefaultJobsSorting({})).toBe(true)
+    expect(sortJobsByPagination([
+      {
+        id: 13088,
+        director: 'director-a',
+        status: 'f',
+        starttime: '',
+        endtime: '2026-11-03 11:39:03',
+      },
+      {
+        id: 13087,
+        director: 'director-b',
+        status: 'T',
+        starttime: '2026-12-01 09:09:08',
+        endtime: '2026-12-01 09:12:00',
+      },
+      {
+        id: 13086,
+        director: 'director-c',
+        status: 'f',
+        starttime: '',
+        endtime: '',
+        schedtime: '2026-11-02 11:39:03',
+      },
+    ], {}).map(job => job.id)).toEqual([
+      13087,
+      13088,
+      13086,
+    ])
   })
 
   it('merges and paginates jobs across multiple directors', async () => {
@@ -166,7 +219,7 @@ describe('jobs aggregate helpers', () => {
         id: commandsA.get('status director'),
         data: {
           running: [
-            { jobid: '10', status: 'is waiting for a mount request' },
+            { jobid: '13088', status: 'is waiting for a mount request' },
           ],
         },
       }),
@@ -189,7 +242,7 @@ describe('jobs aggregate helpers', () => {
         id: jobsCommandsA.get('llist jobs reverse limit=2 offset=0 jobstatus=T joblevel=F jobtype=B job="CommonJob" client="common-fd"'),
         data: {
           jobs: [
-            { jobid: '10', name: 'CommonJob', clientname: 'common-fd', jobstatus: 'T', starttime: '2026-04-29 10:00:00' },
+            { jobid: '13088', name: 'CommonJob', clientname: 'common-fd', jobstatus: 'T', starttime: '', endtime: '2026-04-29 10:00:00' },
             { jobid: '9', name: 'CommonJob', clientname: 'common-fd', jobstatus: 'T', starttime: '2026-04-29 08:00:00' },
           ],
         },
@@ -201,7 +254,7 @@ describe('jobs aggregate helpers', () => {
         id: jobsCommandsB.get('llist jobs reverse limit=2 offset=0 jobstatus=T joblevel=F jobtype=B job="CommonJob" client="common-fd"'),
         data: {
           jobs: [
-            { jobid: '11', name: 'CommonJob', clientname: 'common-fd', jobstatus: 'T', starttime: '2026-04-29 11:00:00' },
+            { jobid: '13087', name: 'CommonJob', clientname: 'common-fd', jobstatus: 'T', starttime: '2026-04-29 11:00:00' },
             { jobid: '8', name: 'CommonJob', clientname: 'common-fd', jobstatus: 'T', starttime: '2026-04-29 07:00:00' },
           ],
         },
@@ -210,11 +263,11 @@ describe('jobs aggregate helpers', () => {
 
     await expect(loading).resolves.toEqual({
       jobs: [
-        expect.objectContaining({ scopeKey: 'prod-b:11', director: 'prod-b', id: 11 }),
+        expect.objectContaining({ scopeKey: 'prod-b:13087', director: 'prod-b', id: 13087 }),
         expect.objectContaining({
-          scopeKey: 'prod-a:10',
+          scopeKey: 'prod-a:13088',
           director: 'prod-a',
-          id: 10,
+          id: 13088,
           runtimeStatus: 'is waiting for a mount request',
         }),
       ],

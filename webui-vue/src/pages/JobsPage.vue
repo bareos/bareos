@@ -778,7 +778,7 @@ const jobsRowsPerPageOptions = [10, 25, 50]
 const pagination = usePersistedTablePagination('jobs.list', {
   page: 1,
   rowsPerPage: 25,
-  sortBy: 'id',
+  sortBy: 'starttime',
   descending: true,
   rowsNumber: 0,
 }, { allowedRowsPerPage: jobsRowsPerPageOptions })
@@ -1000,9 +1000,7 @@ async function fetchPage() {
           scopeKey: `${currentDirector}:${normalized.id}`,
         }
       })
-      const sortedJobs = useDefaultSorting
-        ? fetchedJobs
-        : sortJobsByPagination(fetchedJobs, currentPagination)
+      const sortedJobs = sortJobsByPagination(fetchedJobs, currentPagination)
       const matchingJobs = filterJobsBySearch(sortedJobs, normalizedSearchTerm)
       const visibleJobs = fetchAllJobs
         ? paginateJobs(matchingJobs, currentPagination)

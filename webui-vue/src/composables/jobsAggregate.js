@@ -64,15 +64,30 @@ function compareStrings(left, right) {
   return stringValue(left).localeCompare(stringValue(right))
 }
 
+function jobSortTimestamp(job) {
+  const starttime = stringValue(job.starttime)
+  if (starttime && !starttime.startsWith('0000')) {
+    return starttime
+  }
+
+  const endtime = stringValue(job.endtime)
+  if (endtime && !endtime.startsWith('0000')) {
+    return endtime
+  }
+
+  const schedtime = stringValue(job.schedtime)
+  return schedtime.startsWith('0000') ? '' : schedtime
+}
+
 function compareJobsDefault(left, right) {
   const directorCompare = compareStrings(left.director, right.director)
   if (directorCompare !== 0) {
     return directorCompare
   }
 
-  const startCompare = compareStrings(left.starttime, right.starttime)
-  if (startCompare !== 0) {
-    return startCompare
+  const timeCompare = compareStrings(jobSortTimestamp(left), jobSortTimestamp(right))
+  if (timeCompare !== 0) {
+    return timeCompare
   }
 
   return numberValue(left.id) - numberValue(right.id)
@@ -93,7 +108,7 @@ function compareJobsByField(left, right, sortBy) {
   case 'level':
     return compareStrings(left.level, right.level)
   case 'starttime':
-    return compareStrings(left.starttime, right.starttime)
+    return compareStrings(jobSortTimestamp(left), jobSortTimestamp(right))
   case 'duration':
     return parseDurationSecs(left.duration) - parseDurationSecs(right.duration)
   case 'files':
@@ -112,12 +127,12 @@ function compareJobsByField(left, right, sortBy) {
 }
 
 export function usesDefaultJobsSorting(pagination) {
-  const { sortBy = 'id', descending = true } = pagination ?? {}
-  return sortBy === 'id' && descending === true
+  const { sortBy = 'starttime', descending = true } = pagination ?? {}
+  return sortBy === 'starttime' && descending === true
 }
 
 export function sortJobsByPagination(jobs, pagination) {
-  const { sortBy = 'id', descending = true } = pagination ?? {}
+  const { sortBy = 'starttime', descending = true } = pagination ?? {}
 
   return [...jobs].sort((left, right) => {
     const compare = compareJobsByField(left, right, sortBy)
