@@ -1,1 +1,0 @@
-../../../../../module/Application/language/de_DE.mo
