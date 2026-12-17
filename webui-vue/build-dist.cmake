@@ -57,9 +57,7 @@ if(NOT NPM_EXECUTABLE)
 endif()
 
 set(PROJECT_SOURCE_DIR "${REPO_ROOT_DIR}")
-set(CMAKE_MODULE_PATH "${REPO_ROOT_DIR}/cmake" "${REPO_ROOT_DIR}/core/cmake"
-                      "${REPO_ROOT_DIR}/webui/cmake"
-)
+set(CMAKE_MODULE_PATH "${REPO_ROOT_DIR}/cmake" "${REPO_ROOT_DIR}/core/cmake")
 
 find_package(Git QUIET)
 include(BareosVersionFromGit)

@@ -310,47 +310,6 @@ endif()
 
 message(STATUS "Looking for webui test requirements ...")
 
-# Admin selenium test method names (without the "test_" prefix). All run in a
-# single director instance under the webui:admin ctest entry.
-set(ADMIN_WEBUI_SELENIUM_TESTNAMES
-    "login_after_failed_login"
-    "client_link_on_dashboard"
-    "rerun_job"
-    "restore"
-    "run_configured_job"
-    "run_default_job"
-    "job_list_page"
-    "job_timeline_page"
-    "schedule_page"
-    "schedule_overview_page"
-    "schedule_status_page"
-    "storage_devices_page"
-    "pool_page"
-    "media_page"
-    "director_status_page"
-    "director_messages_page"
-    "fileset_page"
-    "console_page"
-    "analytics_page"
-)
-
-# Readonly selenium test method names (without the "test_" prefix). All run in a
-# single director instance under the webui:readonly ctest entry.
-set(READONLY_WEBUI_SELENIUM_TESTNAMES
-    "client_disabling"
-    "rerun_job"
-    "restore"
-    "run_configured_job"
-    "run_default_job"
-    "job_list_page"
-    "schedule_page"
-    "storage_devices_page"
-    "pool_page"
-    "media_page"
-    "fileset_page"
-)
-
-find_program(PHP php)
 find_program(CHROMEDRIVER chromedriver)
 find_program(NODE node)
 set(WEBUI_VUE_MINIMUM_NODE_MAJOR 20)
@@ -401,7 +360,6 @@ find_program(
 check_pymodule_available(3 selenium) # sets PYMODULE_3_SELENIUM_FOUND to TRUE or
 # FALSE
 
-message("   PHP:                       " ${PHP})
 message("   PYTHON_EXECUTABLE:         " ${PYTHON_EXECUTABLE})
 message("   PYMODULE_3_SELENIUM_FOUND: " ${PYMODULE_3_SELENIUM_FOUND})
 message("   CHROMEDRIVER:              " ${CHROMEDRIVER})
@@ -412,133 +370,6 @@ message("   WEBUI_VUE_PLAYWRIGHT:      " ${WEBUI_VUE_PLAYWRIGHT})
 message("   WEBUI_VUE_VITE:            " ${WEBUI_VUE_VITE})
 message("   WEBUI_VUE_TEST_DIST:       " ${WEBUI_VUE_TEST_DIST})
 message("   WEBUI_VUE_USE_DIST_FIRST:  " ${WEBUI_VUE_PREFER_PREBUILT_DIST})
-
-if(PHP
-   AND PYTHON_EXECUTABLE
-   AND PYMODULE_3_SELENIUM_FOUND
-   AND CHROMEDRIVER
-)
-  set(ENABLE_WEBUI_SELENIUM_TEST TRUE)
-  message(STATUS "OK: all requirements for webui tests were met.")
-else()
-  set(ENABLE_WEBUI_SELENIUM_TEST FALSE)
-  message(
-    STATUS "NOT OK: disabling webui tests as not all requirements were found."
-  )
-endif()
-
-set(WEBUI_TEST_PREFIX "webui:")
-if(NOT ENABLE_WEBUI_SELENIUM_TEST)
-  # Disable both merged tests when requirements are missing.
-  foreach(profile admin readonly)
-    add_test(NAME ${WEBUI_TEST_PREFIX}${profile} COMMAND false)
-    set_tests_properties(
-      ${WEBUI_TEST_PREFIX}${profile} PROPERTIES DISABLED true
-    )
-    message(
-      STATUS "⛔ ${WEBUI_TEST_PREFIX}${profile} (baseport=${BASEPORT}, SKIPPED)"
-    )
-  endforeach()
-else()
-  # Helper macro: register one merged webui ctest test for the given profile.
-  # All test method names in testnames_var are run in a single Bareos director
-  # and PHP server instance.
-  macro(register_webui_profile_test profile testnames_var timeout)
-    set(TEST_NAME "${profile}")
-    set(BAREOS_WEBUI_PROFILE "${profile}")
-    set(BAREOS_WEBUI_USERNAME "${profile}")
-    set(BAREOS_WEBUI_PASSWORD "${profile}")
-    set(BAREOS_WEBUI_TESTNAME "")
-
-    message(STATUS "✓ ${WEBUI_TEST_PREFIX}${TEST_NAME} (baseport=${BASEPORT})")
-
-    prepare_test(${TEST_NAME} ${TEST_NAME} ${TEST_NAME})
-    prepare_testdir_for_daemon_run()
-    set(WEBUICONFDIR ${current_test_directory}/etc/bareos-webui)
-    file(MAKE_DIRECTORY ${WEBUICONFDIR})
-    configure_file(
-      "${CMAKE_SOURCE_DIR}/webui/config/autoload/global.php.in"
-      "${current_test_directory}/webui/config/autoload/global.php" @ONLY
-      NEWLINE_STYLE UNIX
-    )
-    configurefilestosystemtest(
-      "systemtests" "tests/${TEST_NAME}" "*" @ONLY "tests/webui-common"
-    )
-    configure_file(
-      "environment.in" "tests/${TEST_NAME}/environment" @ONLY
-      NEWLINE_STYLE UNIX
-    )
-    configure_file("bin/bconsole" "tests/${TEST_NAME}/bin/bconsole" COPYONLY)
-    configure_file("bin/bareos" "tests/${TEST_NAME}/bin/bareos" COPYONLY)
-
-    add_systemtest(
-      ${WEBUI_TEST_PREFIX}${TEST_NAME}:setup
-      ${tests_dir}/${TEST_NAME}/test-setup
-    )
-    set_tests_properties(
-      "${WEBUI_TEST_PREFIX}${TEST_NAME}:setup"
-      PROPERTIES FIXTURES_SETUP "${WEBUI_TEST_PREFIX}${TEST_NAME}-fixture"
-    )
-    add_systemtest(
-      ${WEBUI_TEST_PREFIX}${TEST_NAME}:create-backup
-      ${tests_dir}/${TEST_NAME}/testrunner-create-backup
-    )
-    set_tests_properties(
-      "${WEBUI_TEST_PREFIX}${TEST_NAME}:create-backup"
-      PROPERTIES FIXTURES_REQUIRED "${WEBUI_TEST_PREFIX}${TEST_NAME}-fixture"
-                 FIXTURES_SETUP
-                 "${WEBUI_TEST_PREFIX}${TEST_NAME}:backup-fixture"
-    )
-
-    foreach(BAREOS_WEBUI_TESTNAME ${${testnames_var}})
-      configure_file(
-        "tests/webui-common/testrunner.in"
-        "tests/${TEST_NAME}/testrunner-${BAREOS_WEBUI_TESTNAME}" @ONLY
-      )
-
-      add_systemtest(
-        ${WEBUI_TEST_PREFIX}${TEST_NAME}:${BAREOS_WEBUI_TESTNAME}
-        ${tests_dir}/${TEST_NAME}/testrunner-${BAREOS_WEBUI_TESTNAME}
-      )
-
-      set_tests_properties(
-        "${WEBUI_TEST_PREFIX}${TEST_NAME}:${BAREOS_WEBUI_TESTNAME}"
-        PROPERTIES
-          FIXTURES_REQUIRED
-          "${WEBUI_TEST_PREFIX}${TEST_NAME}:backup-fixture;${WEBUI_TEST_PREFIX}${TEST_NAME}-fixture"
-          RESOURCE_LOCK
-          "${WEBUI_TEST_PREFIX}${TEST_NAME}-lock"
-      )
-    endforeach()
-
-    add_systemtest(
-      ${WEBUI_TEST_PREFIX}${TEST_NAME}:cleanup
-      ${tests_dir}/${TEST_NAME}/test-cleanup
-    )
-    set_tests_properties(
-      "${WEBUI_TEST_PREFIX}${TEST_NAME}:cleanup"
-      PROPERTIES FIXTURES_CLEANUP "${WEBUI_TEST_PREFIX}${TEST_NAME}-fixture"
-    )
-
-    math(EXPR BASEPORT "${BASEPORT} + 10")
-  endmacro()
-
-  # One director instance for all admin tests, one for all readonly tests.
-  register_webui_profile_test(admin ADMIN_WEBUI_SELENIUM_TESTNAMES 600)
-  register_webui_profile_test(readonly READONLY_WEBUI_SELENIUM_TESTNAMES 600)
-
-  # unset variables, so that they are not set in other environments.
-  set(BAREOS_WEBUI_PROFILE "")
-  set(BAREOS_WEBUI_USERNAME "")
-  set(BAREOS_WEBUI_PASSWORD "")
-  set(BAREOS_WEBUI_EXPECTED_DIRECTOR_TRANSPORT "")
-  set(BAREOS_WEBUI_TESTNAME "")
-  set(BAREOS_WEBUI_TESTS "")
-endif()
-
-#
-# webui: end
-#
 
 set(AVAILABLE_WEBUI_VUE_PLAYWRIGHT_TESTS
     admin-smoke readonly-smoke testuser-smoke testuser-tls-psk-smoke
@@ -599,7 +430,6 @@ else()
 
     prepare_test(${TEST_NAME} ${TEST_NAME} ${TEST_NAME})
     set(BAREOS_WEBUI_PROFILE admin)
-    set(BAREOS_WEBUI_TESTNAME smoke)
     set(BAREOS_WEBUI_USERNAME admin)
     set(BAREOS_WEBUI_PASSWORD admin)
     set(BAREOS_WEBUI_EXPECTED_DIRECTOR_TRANSPORT TLS-PSK)
@@ -711,14 +541,12 @@ else()
   set(BAREOS_WEBUI_EXPECTED_DIRECTOR_TRANSPORT "")
   set(BAREOS_WEBUI_PROXY_DISABLE_TLS_PSK "")
   set(BAREOS_WEBUI_PROXY_ENABLE_MULTI_DIRECTOR "")
-  set(BAREOS_WEBUI_TESTNAME "")
 endif()
 
 #
 # webui-vue selenium tests Uses the same webui-vue-common setup (Node serves the
 # dist), but runs the Python/Selenium test instead of Playwright. Requires
-# Selenium + chromedriver (already needed for PHP webui tests), Node for serving
-# the frontend, and a dist or Vite.
+# Selenium, chromedriver, Node for serving the frontend, and a dist or Vite.
 #
 
 set(WEBUI_VUE_SELENIUM_TEST_NAME admin-selenium-smoke)
