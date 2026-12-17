@@ -5,21 +5,6 @@ WebUI Vue
 
 The Vue-based WebUI lives in :file:`webui-vue/`. It was introduced as a
 technical preview in Bareos 25.1 and is the default WebUI in Bareos 26.
-The classic PHP-based WebUI in :file:`webui/` remains available in parallel.
-
-Coexistence model
------------------
-
-The repository currently contains two different WebUI implementations:
-
-* :file:`webui/` for the classic PHP-based WebUI
-* :file:`webui-vue/` for the Vue-based WebUI
-
-Documentation, packaging, and operational guidance should reflect that both
-variants currently coexist.
-Changes to the Vue WebUI should not implicitly assume that it has already
-replaced the classic WebUI everywhere.
-
 Repository layout
 -----------------
 
@@ -30,7 +15,8 @@ The most relevant parts of the Vue WebUI are:
 * :file:`webui-vue/src/components/` for reusable UI components
 * :file:`webui-vue/src/composables/` for shared page and data-loading logic
 * :file:`webui-vue/src/stores/` for Pinia stores
-* :file:`webui-vue/src/generated/` for generated version and translation data
+* :file:`webui-vue/src/generated/` for generated version data
+* :file:`webui-vue/src/i18n/locales/` for translation catalogs
 * :file:`webui-vue/tests/unit/` for unit tests
 * :file:`webui-vue/tests/e2e/` for Playwright-based end-to-end tests
 
@@ -49,7 +35,7 @@ The build logic is implemented in:
 * :file:`webui-vue/build-dist.cmake`
 
 The Vue package is :file:`bareos-webui-vue`, which provides
-:file:`bareos-webui`. The PHP package is :file:`bareos-webui-php`.
+:file:`bareos-webui`.
 
 The installed Apache configuration is generated from:
 
@@ -59,14 +45,12 @@ The SPA is installed below
 :file:`${CMAKE_INSTALL_FULL_DATAROOTDIR}/bareos-webui-vue`
 (normally :file:`/usr/share/bareos-webui-vue/`) and exposed at :file:`/bareos/`.
 The root URL and the former :file:`/bareos-webui-new/` technical-preview URL
-redirect to :file:`/bareos/`; the PHP URL remains :file:`/bareos-webui`.
+redirect to :file:`/bareos/`.
 
 Runtime architecture
 --------------------
 
-Unlike the classic PHP WebUI, the Vue WebUI does not talk to the Director
-through PHP.
-Instead it uses :command:`bareos-webui-proxy` for both HTTP session handling
+The Vue WebUI uses :command:`bareos-webui-proxy` for both HTTP session handling
 and WebSocket-based director communication.
 
 The default Apache configuration:
@@ -162,21 +146,13 @@ The browser-based system tests use the shared WebUI Vue test setup under:
 Translations
 ------------
 
-The Vue WebUI currently reuses the legacy WebUI locale sources and generated
-catalog data.
-
-Relevant files are:
-
-* :file:`webui-vue/scripts/generate-webui-i18n.mjs`
-* :file:`webui-vue/src/generated/webui-locales.js`
-* :file:`webui-vue/src/generated/webui-messages.js`
-* :file:`webui/module/Application/language/`
-
-To regenerate the committed Vue translation catalog files, run:
-
-.. code-block:: shell-session
-
-   cd webui-vue && npm run generate:i18n
+The Vue WebUI maintains its Vue-i18n message catalogs as JSON files in
+:file:`webui-vue/src/i18n/locales/`. Update the appropriate catalog when adding
+or changing translations. Supported locales are listed in
+:file:`webui-vue/src/i18n/locales.js`, and imported by
+:file:`webui-vue/src/i18n/catalogs.js`. The existing
+``MESSAGE_OVERRIDES`` in :file:`webui-vue/src/i18n/index.js` take precedence
+over catalog entries for the same locale and message.
 
 Documentation guidance
 ----------------------
@@ -187,5 +163,3 @@ When documenting Vue WebUI work:
 * add implementation and workflow details here in the developer guide
 * distinguish the Bareos 25.1 technical preview from the default Vue WebUI in
   Bareos 26
-* avoid wording that implies the classic WebUI no longer exists unless that
-  product decision has changed

@@ -1,14 +1,14 @@
 # Bareos – Copilot Coding Agent Instructions
 
 ## What This Repository Is
-Bareos (Backup Archiving REcovery Open Sourced) is a cross-platform, AGPLv3-licensed enterprise backup solution. It consists of a Director daemon (`dird`), Storage Daemon (`stored`), File Daemon (`filed`/client), a PHP web UI (`webui/`), a Python module (`python-bareos/`), and a FastAPI REST API (`restapi/`). The primary languages are **C++20**, **Python**, **PHP**, and **CMake**.
+Bareos (Backup Archiving REcovery Open Sourced) is a cross-platform, AGPLv3-licensed enterprise backup solution. It consists of a Director daemon (`dird`), Storage Daemon (`stored`), File Daemon (`filed`/client), a Vue web UI (`webui-vue/`), a Python module (`python-bareos/`), and a FastAPI REST API (`restapi/`). The primary languages are **C++20**, **Python**, **JavaScript**, and **CMake**.
 
 ## Repository Layout
 ```
 core/src/         – C++ source (dird/, filed/, stored/, lib/, cats/, plugins/, tests/)
 core/src/include/ – Global headers (bareos.h, config.h)
 systemtests/      – Integration/system tests (require running daemons + PostgreSQL)
-webui/            – PHP/Laminas web interface
+webui-vue/        – Vue web interface
 python-bareos/    – Python module (bareos/)
 restapi/          – FastAPI REST API (bareos_restapi/)
 devtools/         – Developer tooling scripts and pip-tools
@@ -38,14 +38,15 @@ Key CMake options:
 
 ## Running Tests
 
-```bash
-# Unit tests only (fast, ~6 seconds, no daemons needed):
-ctest --test-dir cmake-build --parallel --exclude-regex "system:" --output-on-failure
+Run focused tests relevant to the changes. Replace `<test-regex>` with a
+pattern matching the tests to run:
 
-# System tests require a full build with PostgreSQL and will start the daemons as required
-cd cmake-build && ctest --test-dir cmake-build --parallel --exclude-regex "webui:readonly" --output-on-failure
+```bash
+ctest --test-dir cmake-build --parallel --tests-regex "<test-regex>" --output-on-failure
 ```
-Unit tests use **GoogleTest** and are in `core/src/tests/`. System tests are in `systemtests/tests/`.
+Unit tests use **GoogleTest** and are in `core/src/tests/`. System tests are in
+`systemtests/tests/`; they require a full build with PostgreSQL and start the
+daemons as required.
 
 ## Code Style & Linting
 
@@ -65,7 +66,6 @@ What it enforces:
 - **C/C++**: `clang-format` (Google style, 80-col, see `.clang-format`)
 - **CMake**: `cmake-format` (80-col, 2-space tabs, see `.cmake-format.py`)
 - **Python**: `black` formatter
-- **PHP** (webui only): PSR-12 via `devtools/php-cs-fixer/run-php-cs-fixer.sh`
 - Copyright headers, no trailing whitespace, no DOS line endings, no merge conflict markers
 
 ## Copyright Headers
@@ -86,9 +86,9 @@ Every new source file **must** include an AGPLv3 copyright header. Use the year 
 ## CI / Validation Pipeline
 GitHub Actions are in `.github/workflows/`. The macOS package build workflow (`build-macos.yml`) is manually triggered. The main validation is done via an external Jenkins/CDash instance (cdash.bareos.org).
 
-Before any PR is merged, these checks must pass locally:
-1. `cmake --build cmake-build` – zero errors (warnings are errors: `-Werror`)
-2. `ctest` – all tests pass including systemtests
+Before committing or merging, these checks must pass locally:
+1. `cmake --build cmake-build --parallel` – zero errors (warnings are errors: `-Werror`)
+2. Focused unit and system tests relevant to the changes
 3. `bareos-check-sources --since-merge` – no formatting or copyright violations
 
 ## Vue WebUI (webui-vue)
@@ -119,7 +119,6 @@ directory. `dist/.build-env` is a test-runner artefact and is listed in
 - **System tests are heavyweight**: They start real daemons and require PostgreSQL. `--exclude-regex "system:"` for development iteration.
 - `devtools/pip-tools/` contains the `check_sources`, `pr-tool`, and `changelog_utils` pip packages.
 - Files listed in `.bareos-check-sources-ignore` (e.g. vendored code, generated files, `core/src/ndmp/`) are exempt from source checks.
-- All tests (unit and systemtests) need to pass before commiting.
 - If possible, create constexpression compile-time tests for functions
 - All new functions need to have a test. Either a constexrpession compile-time test or a unit test.
 - Use c++20 when creating c++ code

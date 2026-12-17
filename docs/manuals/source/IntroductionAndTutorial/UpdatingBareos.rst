@@ -364,10 +364,8 @@ In most cases, a Bareos major upgrade can be achieved by:
 It is generally sufficient to upgrade directly to the latest release, without having to install any intermediate releases.
 However, it is required to read the release notes of all intermediate releases.
 
-For automatic preservation of an existing PHP WebUI when upgrading to
-Bareos 26 from any earlier version, first upgrade to **Bareos 25.1.3 or
-a later Bareos 25 release**, then to Bareos 26. See
-:ref:`section-WebuiMigration26` before switching repositories.
+For WebUI package migration, see :ref:`section-WebuiMigration26` before
+switching repositories.
 
 One exception is when using a |mysql| Bareos catalog,
 which have been removed with Bareos :sinceVersion:`21.0.0: MySQL backend removed`.
@@ -385,95 +383,33 @@ If you not have already done those steps, please refer to instructions in :ref:`
 
 .. _section-WebuiMigration26:
 
-WebUI package migration to Bareos 26
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+WebUI package migration
+~~~~~~~~~~~~~~~~~~~~~~~
 
-In older Bareos 25 releases, :file:`bareos-webui` contains the PHP WebUI.
-In Bareos 26, this name selects Vue instead, so a direct upgrade may not
-retain PHP. The package names change as follows:
+Bareos 25 used :file:`bareos-webui` for the PHP WebUI, later renamed to
+:file:`bareos-webui-php`. Starting with Bareos 26, :file:`bareos-webui`
+selects the Vue WebUI. The Vue preview package :file:`bareos-webui-new` also
+transitions to :file:`bareos-webui-vue` in Bareos 26. The transitional Debian
+package is no longer shipped in Bareos 27.
 
-.. list-table::
-   :header-rows: 1
-   :widths: 20 27 27 26
-
-   * - WebUI
-     - Bareos 25 before 25.1.3
-     - Bareos 25.1.3 and later
-     - Bareos 26
-   * - PHP
-     - :file:`bareos-webui`
-     - :file:`bareos-webui-php`
-     - :file:`bareos-webui-php`
-   * - Vue
-     - :file:`bareos-webui-new` (25.1 preview)
-     - :file:`bareos-webui-new` (preview)
-     - :file:`bareos-webui-vue`
-   * - :file:`bareos-webui` selects
-     - PHP
-     - PHP (compatibility package)
-     - Vue
-
-The :file:`admin.conf.example` Console template is now shipped by
-:file:`bareos-webui-vue` for new configurations. Package upgrades do not
-replace active Console resources under :file:`/etc/bareos/`. Existing PHP
-WebUI Console resources with ``TLS Enable = No`` remain compatible with Vue:
-the Vue proxy still negotiates TLS-PSK by default. The
-``webui-vue:admin-smoke`` system test verifies this using the legacy Console
-configuration.
-
-We highly recommend installing and moving to the :ref:`Vue WebUI
-<section-webui-vue>`, as the PHP WebUI will be discontinued.
+The PHP WebUI is no longer shipped. Existing PHP-only installations require
+manual migration: back up their configuration, remove the old PHP package
+without purging configuration files, and install :file:`bareos-webui` or
+:file:`bareos-webui-vue` and :file:`bareos-webui-proxy`. Review the package
+manager's proposed changes before confirming, particularly when both WebUIs
+are installed. Debian package removal normally retains configuration files;
+RPM may save modified files with an :file:`.rpmsave` suffix. Verify the backup
+before proceeding. PHP configuration is not converted automatically.
+Configure the proxy, Director consoles and Apache as described in
+:ref:`section-webui-vue`, and verify HTTPS and login before retiring the old
+service.
 
 .. warning::
 
-   A backup of the webui configuration is highly recommended.
-
-Upgrade through the latest Bareos 25
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-The latest Bareos 25 packages make the transition easier by installing
-:file:`bareos-webui-php` before the upgrade to Bareos 26.
-
-#. Upgrade all Bareos packages, including the Director, to the latest
-   Bareos 25 release (**25.1.3 or later**).
-#. Verify that :file:`bareos-webui-php` is installed. On Debian-based
-   systems, keep the :file:`bareos-webui` compatibility package installed.
-#. Switch to the Bareos 26 repositories and upgrade the Bareos packages.
-   The PHP WebUI is retained; Vue and its proxy are also installed.
-
-The WebUI package upgrade is complete. PHP remains at
-:file:`/bareos-webui/`; Vue uses :file:`/bareos/`. The following section is
-only needed if upgrading through the latest Bareos 25 is not possible.
-
-Upgrade directly to Bareos 26
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-If upgrading through the latest Bareos 25 is not possible, first switch to
-the Bareos 26 repositories and refresh the package metadata. Then install
-:file:`bareos-webui-php` from the Bareos 26 repository to retain PHP.
-Review the proposed changes before confirming.
-
-On Debian and Ubuntu:
-
-.. code-block:: shell-session
-
-   sudo apt-get install bareos-webui bareos-webui-php
-
-On EL-based systems:
-
-.. code-block:: shell-session
-
-   sudo dnf install bareos-webui-php
-
-On SUSE-based systems:
-
-.. code-block:: shell-session
-
-   sudo zypper install bareos-webui-php
-
-If not already installed, install :file:`bareos-webui-vue`. Upgrade both
-WebUI packages together to matching versions. Complete the Bareos upgrade
-and check the configuration and login pages at the URLs above.
+   Disable the old PHP WebUI Apache configuration when retiring it, and
+   check the Apache configuration before reloading. Do not leave an old
+   PHP alias active without a working PHP handler: the web server could
+   expose PHP source files.
 
 .. _sectionUgradeMajorRepository:
 

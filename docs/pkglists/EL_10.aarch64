@@ -32,7 +32,6 @@ aarch64/bareos-storage-python3-plugin
 aarch64/bareos-storage-tape
 aarch64/bareos-tools
 aarch64/bareos-traymonitor
-aarch64/bareos-webui-php
 aarch64/bareos-webui-proxy
 aarch64/bareos-webui-vue
 debug/aarch64/bareos-barri-cli-debuginfo

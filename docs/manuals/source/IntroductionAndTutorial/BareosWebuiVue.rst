@@ -1,3 +1,4 @@
+.. _section-webui:
 .. _section-webui-vue:
 
 Bareos WebUI Vue
@@ -11,22 +12,7 @@ The Vue-based Bareos WebUI is a new single-page application located in
 :file:`webui-vue/`.
 It was introduced as a technical preview in Bareos 25.1.
 Starting with Bareos 26, it is the default interface selected by the
-:file:`bareos-webui` package name. The classic PHP-based
-:ref:`section-webui` remains available separately.
-
-Coexistence with the classic WebUI
-----------------------------------
-
-The current Bareos documentation distinguishes between two WebUI variants:
-
-* :ref:`section-webui` documents the classic PHP-based WebUI.
-* This page documents the Vue-based WebUI.
-
-The two interfaces are designed to exist in parallel.
-In a typical Apache deployment they use separate URLs:
-
-* classic WebUI: :file:`/bareos-webui`
-* Vue WebUI: :file:`/bareos/`
+:file:`bareos-webui` package name.
 
 .. note::
 
@@ -66,15 +52,14 @@ Every configuration file, with or without PAM settings, must meet the
 :ref:`webui-proxy-config-permissions` requirements. Missing implicit configuration
 still uses built-in defaults.
 
+.. _section-install-webui:
+
 Installation and access
 -----------------------
 
-The Vue WebUI is installed separately from the classic PHP WebUI via the
-:file:`bareos-webui-vue` package and keeps its own Apache configuration file
-:file:`bareos-webui-vue.conf`. In Bareos 26, installing
+The WebUI is installed via the :file:`bareos-webui-vue` package and uses
+the Apache configuration file :file:`bareos-webui-vue.conf`. Installing
 :file:`bareos-webui` selects the Vue WebUI.
-The classic PHP WebUI package is named :file:`bareos-webui-php`; its URL and
-installation directory remain unchanged.
 
 After installation, open the WebUI at:
 
@@ -99,6 +84,15 @@ existing resource, replace the password placeholder with a unique, strong
 password, and reload the Director.
 The example uses the Director's default TLS-PSK settings.
 
+.. _WebuiSubscription:
+
+Subscriptions
+-------------
+
+To view the Backup Unit Report, open **Director > Subscription** in the
+WebUI. The report can be downloaded as JSON or PDF, with anonymized options
+available to omit client names.
+
 HTTPS configuration
 -------------------
 
@@ -122,8 +116,6 @@ Upgrading from Bareos 25
 
 For package migration and upgrade instructions, see
 :ref:`section-WebuiMigration26`.
-If the PHP WebUI is installed, upgrade it together with the Vue package so
-the package manager can transfer ownership of the example configuration files.
 
 Upgrading existing installations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -415,10 +407,7 @@ The Vue WebUI covers important day-to-day workflows, including:
 Known differences and current limitations
 -----------------------------------------
 
-Compared to the classic PHP WebUI, the Vue WebUI should currently be
-viewed as a parallel implementation under active development.
-
-Important differences are:
+Important limitations are:
 
 * documentation and operational guidance are still catching up
 * some workflows are intentionally presented differently than in the classic

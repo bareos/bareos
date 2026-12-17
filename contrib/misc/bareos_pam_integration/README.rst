@@ -109,39 +109,10 @@ Test to connect via bconsole to the bareos-dir::
    Enter a period to cancel a command.
    *
 
-After successfully testing with bconsole, the Bareos WebUI can be tested.
-
-Reuse your existing PamConsole or create an additional one::
-
-   Console {
-     Name = "pam-webui"
-     Password = "secret"
-     UsePamAuthentication = yes
-     TLS Enable = no
-   }
-
-As PHP does not yet support TLS-PSK, the setting ``TLS Enable = no`` is required.
-Therefore it is advised to run the Bareos Director and Bareos WebUI on the same host.
-
-Configure the ``pam_console_name`` and the ``pam_console_password`` in :file:`/etc/bareos-webui/directors.ini`
-as defined in the Console Resource, see above.
-
-You may want to add an additional Bareos Director section like this or add the
-parameters to an already existing one if heading for PAM usage only.
-
-::
-
-   [localhost-dir-pam]
-   enabled              = "yes"
-   diraddress           = "localhost"
-   dirport              = 9101
-   tls_verify_peer      = false
-   server_can_do_tls    = false
-   server_requires_tls  = false
-   client_can_do_tls    = false
-   client_requires_tls  = false
-   pam_console_name     = "pam-webui"
-   pam_console_password = "secret"
+After successfully testing with bconsole, configure the WebUI proxy for PAM
+using a Console with ``UsePamAuthentication = yes``. The proxy uses TLS-PSK
+and its server-side Console credentials to connect to the Director. See the
+WebUI proxy PAM documentation for the required configuration and permissions.
 
 PAM users require a dedicated User Resource, see https://docs.bareos.org/Configuration/Director.html#user-resource .
 
