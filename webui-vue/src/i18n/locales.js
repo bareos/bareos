@@ -19,8 +19,6 @@
    02110-1301, USA.
  */
 
-// Generated from the legacy PHP WebUI locale list.
-
 export const DEFAULT_WEBUI_LOCALE = 'en_EN'
 
 export const WEBUI_LOCALES = [

@@ -19,36 +19,18 @@
    02110-1301, USA.
  */
 
-import { readFileSync } from 'node:fs'
-
 import { describe, expect, it } from 'vitest'
 
-import {
-  collectVueMessageIds,
-  generateWebUiI18n,
-  generatedLocalesPath,
-  generatedMessagesPath,
-} from '../../scripts/generate-webui-i18n.mjs'
+import { WEBUI_MESSAGES } from '../../src/i18n/catalogs.js'
+import { WEBUI_LOCALES } from '../../src/i18n/locales.js'
 
-describe('webui i18n generation', () => {
-  it('keeps generated locales in sync with legacy locale definitions', () => {
-    const { localesSource } = generateWebUiI18n()
-
-    expect(readFileSync(generatedLocalesPath, 'utf8')).toBe(localesSource)
-  })
-
-  it('keeps generated messages in sync with legacy catalogs and vue msgids', () => {
-    const { messagesSource } = generateWebUiI18n()
-
-    expect(readFileSync(generatedMessagesPath, 'utf8')).toBe(messagesSource)
-  })
-
-  it('collects newer vue-only msgids into the generated catalog', () => {
-    const vueMessageIds = collectVueMessageIds()
-
-    expect(vueMessageIds).toContain('All known plugin hints')
-    expect(vueMessageIds).toContain('Catalog Maintenance')
-    expect(vueMessageIds).toContain('Configuration Status')
-    expect(vueMessageIds).toContain('Professional support')
+describe('webui locale catalogs', () => {
+  it('loads a catalog for every selectable locale', () => {
+    expect(Object.keys(WEBUI_MESSAGES).sort()).toEqual(
+      WEBUI_LOCALES.map(({ value }) => value).sort()
+    )
+    for (const { value } of WEBUI_LOCALES) {
+      expect(WEBUI_MESSAGES[value].Restore).toBeTruthy()
+    }
   })
 })

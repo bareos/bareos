@@ -22,11 +22,11 @@
 import {
   DEFAULT_WEBUI_LOCALE,
   WEBUI_LOCALES,
-} from '../generated/webui-locales.js'
+} from '../i18n/locales.js'
 
 const AVAILABLE_LOCALES = new Set(WEBUI_LOCALES.map(({ value }) => value))
 
-const PHP_TO_INTL_LOCALE = Object.freeze({
+const WEBUI_TO_INTL_LOCALE = Object.freeze({
   cn_CN: 'zh-CN',
   cs_CZ: 'cs-CZ',
   nl_BE: 'nl-BE',
@@ -44,7 +44,7 @@ const PHP_TO_INTL_LOCALE = Object.freeze({
   uk_UA: 'uk-UA',
 })
 
-const BROWSER_TO_PHP_LOCALE = Object.freeze({
+const BROWSER_TO_WEBUI_LOCALE = Object.freeze({
   cn: 'cn_CN',
   'cn-cn': 'cn_CN',
   zh: 'cn_CN',
@@ -138,14 +138,14 @@ export function normalizeWebUiLocale(locale) {
   }
 
   const browserKey = locale.toLowerCase().replace('_', '-')
-  return BROWSER_TO_PHP_LOCALE[browserKey]
-    ?? BROWSER_TO_PHP_LOCALE[browserKey.split('-')[0]]
+  return BROWSER_TO_WEBUI_LOCALE[browserKey]
+    ?? BROWSER_TO_WEBUI_LOCALE[browserKey.split('-')[0]]
     ?? DEFAULT_WEBUI_LOCALE
 }
 
 export function localeToIntl(locale = DEFAULT_WEBUI_LOCALE) {
   const normalized = normalizeWebUiLocale(locale)
-  return PHP_TO_INTL_LOCALE[normalized] ?? normalized.replace('_', '-')
+  return WEBUI_TO_INTL_LOCALE[normalized] ?? normalized.replace('_', '-')
 }
 
 export function detectPreferredLocale(languages) {
@@ -166,8 +166,8 @@ export function detectPreferredLocale(languages) {
     if (AVAILABLE_LOCALES.has(underscoreLocale)) return underscoreLocale
 
     const browserKey = language.toLowerCase().replace('_', '-')
-    const mappedLocale = BROWSER_TO_PHP_LOCALE[browserKey]
-      ?? BROWSER_TO_PHP_LOCALE[browserKey.split('-')[0]]
+    const mappedLocale = BROWSER_TO_WEBUI_LOCALE[browserKey]
+      ?? BROWSER_TO_WEBUI_LOCALE[browserKey.split('-')[0]]
 
     if (mappedLocale && AVAILABLE_LOCALES.has(mappedLocale)) {
       return mappedLocale

@@ -23,10 +23,14 @@ import { describe, expect, it } from 'vitest'
 import { translate } from '../../src/i18n/index.js'
 
 describe('webui translations', () => {
-  it('reuses PHP WebUI translations for shared labels', () => {
+  it('translates shared labels', () => {
     expect(translate('de_DE', 'Restore')).toBe('Wiederherstellen')
     expect(translate('de_DE', 'Schedules')).toBe('Zeitpläne')
     expect(translate('de_DE', 'Storages')).toBe('Speicher')
+  })
+
+  it('uses existing overrides instead of catalog fallback entries', () => {
+    expect(translate('de_DE', 'Authentication failed')).toBe('Authentifizierung fehlgeschlagen')
   })
 
   it('falls back to the English msgid for Vue-only labels', () => {

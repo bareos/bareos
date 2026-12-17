@@ -13,9 +13,6 @@
           </q-item-section>
           <q-item-section>
             <q-item-label>{{ t('WebUI Language') }}</q-item-label>
-            <q-item-label caption>
-              {{ t('Reuses the locale catalog from the legacy PHP WebUI.') }}
-            </q-item-label>
           </q-item-section>
         </q-item>
         <div class="q-px-md q-pb-sm">
