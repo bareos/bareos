@@ -3,13 +3,16 @@ set -e
 
 [ "$1" = configure ] || exit 0
 
-command -v a2enmod >/dev/null
-a2enmod rewrite proxy proxy_http proxy_wstunnel
+# The dependency is "apache2 | httpd": Apache is configured when it is
+# installed, any other web server is left to the administrator.
+if command -v a2enmod >/dev/null; then
+  a2enmod rewrite proxy proxy_http proxy_wstunnel
 
-command -v a2enconf >/dev/null
-a2enconf bareos-webui-vue
+  command -v a2enconf >/dev/null
+  a2enconf bareos-webui-vue
 
-apache2ctl configtest
-if command -v systemctl >/dev/null && systemctl is-active --quiet apache2; then
-  systemctl reload apache2
+  apache2ctl configtest
+  if command -v systemctl >/dev/null && systemctl is-active --quiet apache2; then
+    systemctl reload apache2
+  fi
 fi

@@ -6,7 +6,7 @@ Breaks: bareos-webui-php (<< ${binary:Version})
 Replaces: bareos-webui (<< ${binary:Version}),
    bareos-webui-new (<< 26~),
    bareos-webui-php (<< ${binary:Version})
-Depends: apache2,
+Depends: apache2 | httpd,
    bareos-webui-proxy,
    ${misc:Depends}
 Description: Backup Archiving Recovery Open Sourced - Vue webui
