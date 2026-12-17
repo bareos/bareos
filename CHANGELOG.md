@@ -11,8 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking changes
 - Bareos 26 and later do **not allow a cleartext downgrade** of the connection from the file daemon to the storage daemon **unless** the storage daemon specifically has `TLS Require = no` set.
 
-### Breaking changes
-- Bareos 26 and later do **not allow a cleartext downgrade** of the connection from the file daemon to the storage daemon **unless** the storage daemon specifically has `TLS Require = no` set.
 - Bareos will now verify a TLS peer when a certificate is presented, i.e. when not using the default TLS-PSK connections. The previous behavior can be maintained by setting the `TLS Verify Peer = Disabled` option.
 - Support for Basefiles has been completely removed, the catalog update will fail in case your catalog still contains base jobs
 - Repository URIs for Ubuntu packages are now `Ubuntu_XX.YY` instead of `xUbuntu_XX.YY`
@@ -92,7 +90,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - matrix: Remove EOL OS from build [PR #2980]
 - Vue WebUI: Handle slow restore tree builds [PR #2979]
 - core: move complete authentication into the library [PR #2765]
-- stored: accept optional cleartext job connections [PR #2978]
 
 ### Removed
 - dird: deprecate Pool->FileRetention, Pool->JobRetention, WriteVerifyList [PR #2567]
