@@ -271,6 +271,8 @@ allows switching between them or viewing data from all Directors at once.
      - Shared password of the PAM Console resource, stored only on the proxy.
        Users enter their individual PAM passwords, not this secret.
 
+.. _webui-proxy-pam:
+
 PAM login
 ---------
 
