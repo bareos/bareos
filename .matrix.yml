@@ -20,7 +20,7 @@ OS:
   ULC_deb:
     "OpenSSL_3.0":
       TYPE: scripted
-      IMAGE: "ubuntu24.04"
+      IMAGE: "ubuntu22.04"
       BUILD_SCRIPT: CD/deb/build-ulc.sh
       FINISH_SCRIPT: CD/deb/finish-ulc.sh
       CUSTOM_TEST_IMAGES: [ "Ubuntu-24.04", "Debian-12" ]
