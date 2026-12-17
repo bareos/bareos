@@ -38,11 +38,6 @@ OS:
       IMAGE: "ubuntu24.04"
       ARCH:
         - x86_64
-    "22.04":
-      TYPE: deb
-      IMAGE: "ubuntu22.04"
-      ARCH:
-        - x86_64
   SUSE:
     "15":
       TYPE: rpm
