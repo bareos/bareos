@@ -41,6 +41,7 @@
 #include "dird/migration.h"
 #include "dird/pthread_detach_if_not_detached.h"
 #include "dird/restore.h"
+#include "dird/resume.h"
 #include "dird/sd_cmds.h"
 #include "dird/stats.h"
 #include "dird/storage.h"
@@ -199,7 +200,10 @@ bool SetupJob(JobControlRecord* jcr, bool suppress_output)
     if (!GetOrCreateClientRecord(jcr)) { goto bail_out; }
   }
 
-  if (DbLocker _{jcr->db}; !jcr->db->CreateJobRecord(jcr, &jcr->dir_impl->jr)) {
+  if (jcr->dir_impl->resume_jobid) {
+    if (!SetupResumedJob(jcr)) { goto bail_out; }
+  } else if (DbLocker _{jcr->db};
+             !jcr->db->CreateJobRecord(jcr, &jcr->dir_impl->jr)) {
     Jmsg(jcr, M_FATAL, 0, "%s", jcr->db->strerror());
     goto bail_out;
   }
@@ -233,12 +237,16 @@ bool SetupJob(JobControlRecord* jcr, bool suppress_output)
     case JT_BACKUP:
       if (!jcr->is_JobLevel(L_VIRTUAL_FULL)) {
         if (GetOrCreateFilesetRecord(jcr)) {
-          /* See if we need to upgrade the level. If GetLevelSinceTime returns
-           * true it has updated the level of the backup and we run
-           * apply_pool_overrides with the force flag so the correct pool (full,
-           * diff, incr) is selected. For all others we respect any set ignore
-           * flags. */
-          if (GetLevelSinceTime(jcr)) {
+          if (jcr->dir_impl->resume_jobid) {
+            // A resumed job stays a full backup of the same fileset.
+            if (!CheckResumedFileset(jcr)) { goto bail_out; }
+            ApplyPoolOverrides(jcr, false);
+          } else if (GetLevelSinceTime(jcr)) {
+            /* See if we need to upgrade the level. If GetLevelSinceTime
+             * returns true it has updated the level of the backup and we run
+             * apply_pool_overrides with the force flag so the correct pool
+             * (full, diff, incr) is selected. For all others we respect any set
+             * ignore flags. */
             ApplyPoolOverrides(jcr, true);
           } else {
             ApplyPoolOverrides(jcr, false);
@@ -422,7 +430,9 @@ static void* job_thread(void* arg)
   jcr->setJobStatusWithPriorityCheck(
       JS_Running);              /* this will be set only if no error */
   jcr->start_time = time(NULL); /* set the real start time */
-  jcr->dir_impl->jr.StartTime = jcr->start_time;
+  /* A resumed job keeps the start time of its interrupted run in the catalog,
+   * the next incremental backup takes everything changed since from there. */
+  if (!jcr->rerunning) { jcr->dir_impl->jr.StartTime = jcr->start_time; }
 
   // Let the statistics subsystem know a new Job was started.
   stats_job_started();
@@ -467,7 +477,7 @@ static void* job_thread(void* arg)
    * Without this, they will be backed up in this job and in the next job run
    * because in that case, their date is after the start of this run. */
   jcr->start_time = time(NULL);
-  jcr->dir_impl->jr.StartTime = jcr->start_time;
+  if (!jcr->rerunning) { jcr->dir_impl->jr.StartTime = jcr->start_time; }
   if (DbLocker _{jcr->db};
       !jcr->db->UpdateJobStartRecord(jcr, &jcr->dir_impl->jr)) {
     Jmsg(jcr, M_FATAL, 0, "%s", jcr->db->strerror());

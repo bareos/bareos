@@ -54,6 +54,9 @@ static bool OpenAttrSpoolFile(JobControlRecord* jcr, BareosSocket* bs);
 static bool CloseAttrSpoolFile(JobControlRecord* jcr, BareosSocket* bs);
 static bool WriteSpoolHeader(DeviceControlRecord* dcr);
 static bool WriteSpoolData(DeviceControlRecord* dcr);
+static bool SendAttributesSpooledSoFar(JobControlRecord* jcr);
+static bool BlastAttrSpoolFile(JobControlRecord* jcr, boffset_t);
+static void UpdateAttrSpoolSize(ssize_t size);
 
 struct spool_stats_t {
   uint32_t data_jobs; /* current jobs spooling data */
@@ -344,14 +347,29 @@ static bool DespoolData(DeviceControlRecord* dcr, bool commit)
     Dmsg1(100, "======= Set FI=%" PRId32 "\n", dir->get_FileIndex());
   }
 
-  if (!dcr->DirCreateJobmediaRecord(false)) {
-    Jmsg2(jcr, M_FATAL, 0,
-          T_("Could not create JobMedia record for Volume=\"%s\" Job=%s\n"),
-          dcr->getVolCatName(), jcr->Job);
-    jcr->setJobStatus(JS_FatalError); /* override any Incomplete */
+  /* With checkpoints at file marks, the despooled data is closed by a file
+   * mark, so that it is safe on tape, and the files in it go into the
+   * catalog. A resumed job can then continue from here. When committing, the
+   * end of the job takes care of both. */
+  const bool checkpoint = ok && !commit && me->checkpoint_at_file_mark;
+  if (checkpoint) {
+    if (!WriteFileMark(dcr)) {
+      Jmsg2(jcr, M_FATAL, 0, T_("Fatal append error on device %s: ERR=%s\n"),
+            dcr->dev->print_name(), dcr->dev->bstrerror());
+      jcr->setJobStatus(JS_FatalError); /* override any Incomplete */
+      ok = false;
+    }
+    dcr->FileMarkWritten = false;
+  } else {
+    if (!dcr->DirCreateJobmediaRecord(false)) {
+      Jmsg2(jcr, M_FATAL, 0,
+            T_("Could not create JobMedia record for Volume=\"%s\" Job=%s\n"),
+            dcr->getVolCatName(), jcr->Job);
+      jcr->setJobStatus(JS_FatalError); /* override any Incomplete */
+    }
+    /* Set new file/block parameters for current dcr */
+    SetNewFileParameters(dcr);
   }
-  /* Set new file/block parameters for current dcr */
-  SetNewFileParameters(dcr);
 
   /* Subtracting run_time give us elapsed time - wait_time since
    * we started despooling. Note, don't use time_t as it is 32 or 64
@@ -369,6 +387,15 @@ static bool DespoolData(DeviceControlRecord* dcr, bool commit)
            jcr->sd_impl->dcr->job_spool_size / despool_elapsed, ec1));
 
   dcr->block = block; /* reset block */
+
+  if (checkpoint && ok) {
+    Jmsg(jcr, M_INFO, 0,
+         T_("Despooled data is closed by a file mark, doing checkpoint\n"));
+    if (!SendAttributesSpooledSoFar(jcr) || !dcr->DirAskToUpdateJobRecord()
+        || !dcr->DirAskToUpdateFileList()) {
+      Jmsg(jcr, M_WARNING, 0, T_("Checkpoint after despooling failed\n"));
+    }
+  }
 
   // See if we are using secure erase.
   if (me->secure_erase_cmdline) {
@@ -734,6 +761,44 @@ static bool BlastAttrSpoolFile(JobControlRecord* jcr, boffset_t)
 
   if (!bstrcmp(jcr->dir_bsock->msg, "1000 OK BlastAttr\n")) { return false; }
 
+  return true;
+}
+
+/* Send the attributes spooled so far to the director and start the spool
+ * file over. All their data is on the volume when this is called after
+ * despooling. */
+static bool SendAttributesSpooledSoFar(JobControlRecord* jcr)
+{
+  if (!AttributesAreSpooled(jcr)) { return true; }
+
+  BareosSocket* dir = jcr->dir_bsock;
+  boffset_t size = lseek(dir->spool_fd_, 0, SEEK_END);
+  if (size < 0) {
+    BErrNo be;
+
+    Jmsg(jcr, M_ERROR, 0, T_("lseek on attributes file failed: ERR=%s\n"),
+         be.bstrerror());
+    return false;
+  }
+  if (size == 0) { return true; }
+
+  lock_mutex(mutex);
+  spool_stats.attr_size += size;
+  unlock_mutex(mutex);
+
+  if (!BlastAttrSpoolFile(jcr, size)) {
+    if (!dir->despool(UpdateAttrSpoolSize, size)) { return false; }
+  }
+
+  if (ftruncate(dir->spool_fd_, 0) != 0) {
+    BErrNo be;
+
+    Jmsg(jcr, M_FATAL, 0, T_("Truncate on attributes file failed: ERR=%s\n"),
+         be.bstrerror());
+    jcr->setJobStatus(JS_FatalError);
+    return false;
+  }
+  lseek(dir->spool_fd_, 0, SEEK_SET);
   return true;
 }
 

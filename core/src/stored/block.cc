@@ -538,7 +538,30 @@ static bool DoNewFileBookkeeping(DeviceControlRecord* dcr)
   }
   // Set new file/block parameters for current dcr
   SetNewFileParameters(dcr);
+  dcr->FileMarkWritten = true;
   return true;
+}
+
+/**
+ * Write a file mark behind the data written so far and do the bookkeeping
+ * for the new file, as when the maximum file size is reached.
+ */
+bool WriteFileMark(DeviceControlRecord* dcr)
+{
+  Device* dev = dcr->dev;
+
+  dev->file_size = 0;
+  if (!dev->weof(1)) {
+    Jmsg(dcr->jcr, M_FATAL, 0, T_("Unable to write EOF. ERR=%s\n"),
+         dev->bstrerror());
+    TerminateWritingVolume(dcr);
+    dev->dev_errno = ENOSPC;
+    return false;
+  }
+  if (!WriteAnsiIbmLabels(dcr, ANSI_EOF_LABEL, dev->VolHdr.VolumeName)) {
+    return false;
+  }
+  return DoNewFileBookkeeping(dcr);
 }
 
 #ifdef DEBUG_BLOCK_CHECKSUM

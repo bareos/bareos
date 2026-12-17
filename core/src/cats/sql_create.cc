@@ -99,7 +99,11 @@ bool BareosDb::CreateJobmediaRecord(JobControlRecord* jcr, JobMediaDbRecord* jm)
 {
   DbLocker _{this};
 
-  Mmsg(cmd, "SELECT count(*) from JobMedia WHERE JobId=%" PRIu32, jm->JobId);
+  /* Not count(*): resuming a job deletes its last JobMedia records, and the
+   * next index must still follow all records that remain. */
+  Mmsg(cmd,
+       "SELECT COALESCE(MAX(VolIndex),0) FROM JobMedia WHERE JobId=%" PRIu32,
+       jm->JobId);
   int count = GetSqlRecordMax(jcr);
   if (count < 0) { count = 0; }
   count++;

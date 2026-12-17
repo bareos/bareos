@@ -1,0 +1,39 @@
+#!/bin/bash
+
+#   BAREOS® - Backup Archiving REcovery Open Sourced
+#
+#   Copyright (C) 2026-2026 Bareos GmbH & Co. KG
+#
+#   This program is Free Software; you can redistribute it and/or
+#   modify it under the terms of version three of the GNU Affero General Public
+#   License as published by the Free Software Foundation and included
+#   in the file LICENSE.
+#
+#   This program is distributed in the hope that it will be useful, but
+#   WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+#   Affero General Public License for more details.
+#
+#   You should have received a copy of the GNU Affero General Public License
+#   along with this program; if not, write to the Free Software
+#   Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+#   02110-1301, USA.
+
+readonly CHANGER_DEVICE0="@CHANGER_DEVICE0@"
+readonly TAPE_DEVICES0=(@TAPE_DEVICES0@)
+
+# A single drive without changer (-Dresume-tape-device=...) takes precedence
+# over the changer. It holds one tape, the runners that need more are skipped.
+readonly SINGLE_TAPE_DEVICE="@RESUME_TAPE_DEVICE@"
+
+readonly USE_TAPE_DEVICE=0 # use this tape device to invalidate tapes
+
+# slots 1 and 2 go to pool Tape, slots 3 to 6 to pool TapeSmall
+readonly FIRST_SLOT_NUMBER=1
+readonly LAST_SLOT_NUMBER=6
+readonly TAPE_SLOTS="1-2"
+readonly TAPE_SMALL_SLOTS="3-6"
+
+# Capacity of the tapes in MB. Only with small tapes, as with mhvtl, does the
+# end-of-tape runner fill one; it is skipped otherwise.
+readonly TAPE_CAPACITY_MB="${RESUME_TAPE_CAPACITY_MB:-}"
