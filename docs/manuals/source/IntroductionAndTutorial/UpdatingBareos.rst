@@ -392,6 +392,11 @@ selects the Vue WebUI. The Vue preview package :file:`bareos-webui-new` also
 transitions to :file:`bareos-webui-vue` in Bareos 26. The transitional Debian
 package is no longer shipped in Bareos 27.
 
+When upgrading an older installation to Bareos 26, consult the
+`Bareos 26 WebUI migration guide
+<https://docs.bareos.org/bareos-26/IntroductionAndTutorial/UpdatingBareos.html#section-webuimigration26>`_
+before switching repositories to retain access to the PHP WebUI.
+
 The PHP WebUI is no longer shipped with Bareos 27. Before upgrading to
 Bareos 27, migrate to the Vue WebUI while still using Bareos 26, where both
 WebUIs can coexist. Back up the existing configuration and install
