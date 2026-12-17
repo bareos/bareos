@@ -392,17 +392,18 @@ selects the Vue WebUI. The Vue preview package :file:`bareos-webui-new` also
 transitions to :file:`bareos-webui-vue` in Bareos 26. The transitional Debian
 package is no longer shipped in Bareos 27.
 
-The PHP WebUI is no longer shipped. Existing PHP-only installations require
-manual migration: back up their configuration, remove the old PHP package
-without purging configuration files, and install :file:`bareos-webui` or
-:file:`bareos-webui-vue` and :file:`bareos-webui-proxy`. Review the package
-manager's proposed changes before confirming, particularly when both WebUIs
-are installed. Debian package removal normally retains configuration files;
-RPM may save modified files with an :file:`.rpmsave` suffix. Verify the backup
-before proceeding. PHP configuration is not converted automatically.
-Configure the proxy, Director consoles and Apache as described in
-:ref:`section-webui-vue`, and verify HTTPS and login before retiring the old
-service.
+The PHP WebUI is no longer shipped with Bareos 27. Before upgrading to
+Bareos 27, migrate to the Vue WebUI while still using Bareos 26, where both
+WebUIs can coexist. Back up the existing configuration and install
+:file:`bareos-webui-vue` and :file:`bareos-webui-proxy`. PHP configuration is
+not converted automatically. Configure the proxy, Director consoles and
+Apache as described in :ref:`section-webui-vue`, and verify HTTPS and login
+before retiring the old service.
+
+Review the package manager's proposed changes before upgrading, particularly
+when both WebUIs are installed. Debian package removal normally retains
+configuration files; RPM may save modified files with an :file:`.rpmsave`
+suffix.
 
 .. warning::
 
