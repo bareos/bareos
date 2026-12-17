@@ -2,8 +2,8 @@ publiccodeYmlVersion: 0.5.0
 name: Bareos
 url: https://github.com/bareos/bareos
 landingURL: https://www.bareos.com/
-softwareVersion: 25.1.1
-releaseDate: 2026-09-03
+softwareVersion: 26.0.0
+releaseDate: 2026-12-16
 logo: core/src/images/bareos-logo-full.svg
 platforms:
   - linux
