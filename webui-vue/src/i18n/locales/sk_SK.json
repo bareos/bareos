@@ -636,7 +636,6 @@
   "Retry the remaining directors or skip them.": "Retry the remaining directors or skip them.",
   "Retry the remaining directors.": "Retry the remaining directors.",
   "Reuse current credentials": "Reuse current credentials",
-  "Reuses the locale catalog from the legacy PHP WebUI.": "Reuses the locale catalog from the legacy PHP WebUI.",
   "Run and defaults lookups in this tab use the selected director while the jobs list stays aggregated.": "Run and defaults lookups in this tab use the selected director while the jobs list stays aggregated.",
   "Run Directives": "Run Directives",
   "Run Job": "Run Job",

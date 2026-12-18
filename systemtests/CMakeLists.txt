@@ -461,12 +461,9 @@ else()
     endif()
 
     configurefilestosystemtest(
-      "systemtests" "tests/${TEST_NAME}" "*" @ONLY "tests/webui-common"
-    )
-    configurefilestosystemtest("systemtests" "tests/${TEST_NAME}" "*" @ONLY "")
-    configurefilestosystemtest(
       "systemtests" "tests/${TEST_NAME}" "*" @ONLY "tests/webui-vue-common"
     )
+    configurefilestosystemtest("systemtests" "tests/${TEST_NAME}" "*" @ONLY "")
 
     configure_file(
       "environment.in" "tests/${TEST_NAME}/environment" @ONLY
@@ -592,12 +589,9 @@ else()
 
   prepare_test(${TEST_NAME} ${TEST_NAME} ${TEST_NAME})
   configurefilestosystemtest(
-    "systemtests" "tests/${TEST_NAME}" "*" @ONLY "tests/webui-common"
-  )
-  configurefilestosystemtest("systemtests" "tests/${TEST_NAME}" "*" @ONLY "")
-  configurefilestosystemtest(
     "systemtests" "tests/${TEST_NAME}" "*" @ONLY "tests/webui-vue-common"
   )
+  configurefilestosystemtest("systemtests" "tests/${TEST_NAME}" "*" @ONLY "")
   configure_file(
     "environment.in" "tests/${TEST_NAME}/environment" @ONLY NEWLINE_STYLE UNIX
   )
