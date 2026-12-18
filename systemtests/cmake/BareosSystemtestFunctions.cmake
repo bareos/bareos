@@ -28,7 +28,6 @@ macro(create_systemtests_directory)
   configurefilestosystemtest(
     "systemtests" "scripts" "run_python_unittests.sh" @ONLY ""
   )
-  configurefilestosystemtest("systemtests" "scripts" "webui.sh" @ONLY "")
   configurefilestosystemtest("systemtests" "scripts" "setup" @ONLY "")
   configurefilestosystemtest("systemtests" "scripts" "start_bareos.sh" @ONLY "")
   configurefilestosystemtest("systemtests" "scripts" "start_minio.sh" @ONLY "")
@@ -190,7 +189,6 @@ macro(find_systemtests_binary_paths SYSTEMTESTS_BINARIES)
     set(FD_PLUGINS_DIR_TO_TEST ${PLUGINS_DIR_TO_TEST})
     set(SD_PLUGINS_DIR_TO_TEST ${PLUGINS_DIR_TO_TEST})
     set(DIR_PLUGINS_DIR_TO_TEST ${PLUGINS_DIR_TO_TEST})
-    set(WEBUI_PUBLIC_DIR_TO_TEST /usr/share/bareos-webui/public)
 
   else() # run systemtests on source and compiled files
 
@@ -209,7 +207,6 @@ macro(find_systemtests_binary_paths SYSTEMTESTS_BINARIES)
     endif()
 
     set(SCRIPTS_DIR_TO_TEST ${CMAKE_BINARY_DIR}/core/scripts)
-    set(WEBUI_PUBLIC_DIR_TO_TEST ${PROJECT_SOURCE_DIR}/../webui/public)
 
   endif()
 
@@ -217,7 +214,6 @@ macro(find_systemtests_binary_paths SYSTEMTESTS_BINARIES)
   cmake_print_variables(SD_PLUGINS_DIR_TO_TEST)
   cmake_print_variables(DIR_PLUGINS_DIR_TO_TEST)
   cmake_print_variables(SD_BACKEND_DIR_TO_TEST)
-  cmake_print_variables(WEBUI_PUBLIC_DIR_TO_TEST)
 
 endmacro()
 
@@ -520,8 +516,6 @@ macro(prepare_testdir_for_daemon_run)
   else()
     set(sd_backend_config "")
   endif()
-  set(BAREOS_WEBUI_PUBLIC_DIR ${WEBUI_PUBLIC_DIR_TO_TEST})
-
   set(dbHost ${current_test_directory}/tmp)
   string(LENGTH ${dbHost} dbHostLength)
   if(${dbHostLength} GREATER 90)
@@ -675,7 +669,7 @@ macro(prepare_test test_name test_srcdir test_dir)
   math(EXPR sd_port "${BASEPORT} + 2")
   math(EXPR fd2_port "${BASEPORT} + 3")
   math(EXPR sd2_port "${BASEPORT} + 4")
-  math(EXPR php_port "${BASEPORT} + 5")
+  math(EXPR webui_port "${BASEPORT} + 5")
   math(EXPR test_db_port "${BASEPORT} + 6")
   math(EXPR minio_port "${BASEPORT} + 7")
   math(EXPR restapi_port "${BASEPORT} + 8")

@@ -31,7 +31,6 @@ define CONFIGURE_COMMON
   -Dworkingdir=/var/lib/bareos \
   -Dlogdir=/var/log/bareos \
   -DSHARE_INSTALL_PREFIX:PATH=/usr/share \
-  -Dwebuiconfdir=/etc/bareos-webui \
   -Dscsi-crypto=yes \
   -Dndmp=yes \
   -Ddir-user=$(DIRECTOR_DAEMON_USER) \

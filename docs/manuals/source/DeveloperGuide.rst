@@ -33,8 +33,6 @@ Developer Guide
    DeveloperGuide/jobexec.rst
    DeveloperGuide/Python.rst
    DeveloperGuide/PythonBareos.rst
-   DeveloperGuide/PHP.rst
-   DeveloperGuide/Webui.rst
    DeveloperGuide/WebuiVue.rst
    DeveloperGuide/BarriFormat.rst
    DeveloperGuide/developerFAQ.rst

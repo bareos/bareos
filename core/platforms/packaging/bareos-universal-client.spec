@@ -280,7 +280,6 @@ cmake  .. \
 %if !0%{?webui}
   -DENABLE_WEBUI=no \
 %endif
-  -Dwebuiconfdir=%{_sysconfdir}/bareos-webui \
   -DVERSION_STRING=%version \
   -DBUILD_UNIVERSAL_CLIENT=yes
 %if 0%{?make_build:1}

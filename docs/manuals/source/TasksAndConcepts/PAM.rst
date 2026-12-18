@@ -186,5 +186,5 @@ This is an example of a User resource (Bareos Director Configuration):
   }
 
 
-Additional information can be found at
-https://github.com/bareos/bareos/tree/master/contrib/misc/bareos_pam_integration
+For testing PAM and automatically creating users, see
+:doc:`PAMIntegration`.
