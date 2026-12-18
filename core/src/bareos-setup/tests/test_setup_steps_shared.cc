@@ -103,7 +103,7 @@ TEST(BareosSetupStepsShared, BuildsDefaultPackageListForDnf)
                 "bareos-storage-tape", "bareos-storage-dedupable",
                 "bareos-database-tools", "bareos-tools", "bareos-bconsole",
                 "bareos-webui-new", "bareos-webui-proxy", "policycoreutils",
-                "mod_ssl", "postgresql-server"}));
+                "acl", "mod_ssl", "postgresql-server"}));
 }
 
 TEST(BareosSetupStepsShared, BuildsDefaultPackageListForApt)
@@ -114,7 +114,7 @@ TEST(BareosSetupStepsShared, BuildsDefaultPackageListForApt)
                 "bareos-storage-tape", "bareos-storage-dedupable",
                 "bareos-database-tools", "bareos-tools", "bareos-bconsole",
                 "bareos-webui-new", "bareos-webui-proxy", "policycoreutils",
-                "postgresql"}));
+                "acl", "postgresql"}));
 }
 
 TEST(BareosSetupStepsShared, BuildsDefaultPackageListForZypper)
@@ -125,30 +125,32 @@ TEST(BareosSetupStepsShared, BuildsDefaultPackageListForZypper)
                 "bareos-storage-tape", "bareos-storage-dedupable",
                 "bareos-database-tools", "bareos-tools", "bareos-bconsole",
                 "bareos-webui-new", "bareos-webui-proxy", "policycoreutils",
-                "postgresql-server"}));
+                "acl", "postgresql-server"}));
 }
 
 TEST(BareosSetupStepsShared, BuildsPackageListWithoutPostgresServer)
 {
-  EXPECT_EQ(BuildPackageListWithoutPostgresServer(PackageManager::Apt),
-            (std::vector<std::string>{
-                "bareos-filedaemon", "bareos-director", "bareos-storage",
-                "bareos-storage-tape", "bareos-storage-dedupable",
-                "bareos-database-tools", "bareos-tools", "bareos-bconsole",
-                "bareos-webui-new", "bareos-webui-proxy", "policycoreutils"}));
+  EXPECT_EQ(
+      BuildPackageListWithoutPostgresServer(PackageManager::Apt),
+      (std::vector<std::string>{
+          "bareos-filedaemon", "bareos-director", "bareos-storage",
+          "bareos-storage-tape", "bareos-storage-dedupable",
+          "bareos-database-tools", "bareos-tools", "bareos-bconsole",
+          "bareos-webui-new", "bareos-webui-proxy", "policycoreutils", "acl"}));
   EXPECT_EQ(BuildPackageListWithoutPostgresServer(PackageManager::Dnf),
             (std::vector<std::string>{
                 "bareos-filedaemon", "bareos-director", "bareos-storage",
                 "bareos-storage-tape", "bareos-storage-dedupable",
                 "bareos-database-tools", "bareos-tools", "bareos-bconsole",
                 "bareos-webui-new", "bareos-webui-proxy", "policycoreutils",
-                "mod_ssl"}));
-  EXPECT_EQ(BuildPackageListWithoutPostgresServer(PackageManager::Zypper),
-            (std::vector<std::string>{
-                "bareos-filedaemon", "bareos-director", "bareos-storage",
-                "bareos-storage-tape", "bareos-storage-dedupable",
-                "bareos-database-tools", "bareos-tools", "bareos-bconsole",
-                "bareos-webui-new", "bareos-webui-proxy", "policycoreutils"}));
+                "acl", "mod_ssl"}));
+  EXPECT_EQ(
+      BuildPackageListWithoutPostgresServer(PackageManager::Zypper),
+      (std::vector<std::string>{
+          "bareos-filedaemon", "bareos-director", "bareos-storage",
+          "bareos-storage-tape", "bareos-storage-dedupable",
+          "bareos-database-tools", "bareos-tools", "bareos-bconsole",
+          "bareos-webui-new", "bareos-webui-proxy", "policycoreutils", "acl"}));
 }
 
 TEST(BareosSetupStepsShared, BuildsCatalogInitScriptsOnlyWhenNeeded)

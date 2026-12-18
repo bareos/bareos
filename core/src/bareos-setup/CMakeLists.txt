@@ -304,6 +304,17 @@ if(BUILD_TESTING AND GTest_FOUND)
   set_tests_properties(
     bareos-setup:unattended-without-webui
     PROPERTIES PASS_REGULAR_EXPRESSION "systemctl is-active bareos"
+               FAIL_REGULAR_EXPRESSION
+               "bareos-webui;HTTP listener;install[^\n]* acl([ \n]|$)"
+  )
+  add_test(
+    NAME bareos-setup:unattended-without-webui-extra-acl
+    COMMAND bareos-setup --unattended --dry --override-repo-url
+            https://ci.example/build/EL_9 --without-webui --extra-package acl
+  )
+  set_tests_properties(
+    bareos-setup:unattended-without-webui-extra-acl
+    PROPERTIES PASS_REGULAR_EXPRESSION "install[^\n]* acl([ \n]|$)"
                FAIL_REGULAR_EXPRESSION "bareos-webui;HTTP listener"
   )
   add_test(NAME bareos-setup:unattended-default-repository

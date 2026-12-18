@@ -232,7 +232,8 @@ std::vector<std::string> BuildDefaultPackageList(PackageManager pkg_mgr)
                                        "bareos-bconsole",
                                        "bareos-webui-new",
                                        "bareos-webui-proxy",
-                                       "policycoreutils"};
+                                       "policycoreutils",
+                                       "acl"};
   if (pkg_mgr == PackageManager::Dnf || pkg_mgr == PackageManager::Yum) {
     packages.push_back("mod_ssl");
   }

@@ -510,7 +510,7 @@ static int RunWizard(SetupContext& context,
   if (!webui) {
     std::erase_if(packages, [](const std::string& package) {
       return package.starts_with("bareos-webui") || package == "mod_ssl"
-             || package == "policycoreutils";
+             || package == "policycoreutils" || package == "acl";
     });
   }
   if (unattended) {
