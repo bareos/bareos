@@ -427,13 +427,14 @@ class SeleniumTest(unittest.TestCase):
         # Clicks on file and navigates through the tree
         # by using the arrow-keys.
         pathlist = self.restorefile.split("/")
+        node_xpath = '//div[@id="filebrowser"]'
         for i in pathlist[:-1]:
-            self.wait_for_element(
-                By.XPATH, '//div[@id="filebrowser"]//a[text() = "%s/"]' % i
-            ).send_keys(Keys.ARROW_RIGHT)
+            node_xpath += '//li/a[text() = "%s/"]' % i
+            self.wait_for_element(By.XPATH, node_xpath).send_keys(Keys.ARROW_RIGHT)
+            node_xpath += "/.."
         self.wait_for_element(
             By.XPATH,
-            '//div[@id="filebrowser"]//a[text() = "%s"]' % pathlist[-1],
+            node_xpath + '//li/a[text() = "%s"]' % pathlist[-1],
         ).click()
         # Submit restore
         self.wait_and_click(By.XPATH, '//button[@id="btn-form-submit"]')
@@ -820,7 +821,7 @@ class SeleniumTest(unittest.TestCase):
         confirmation = form.get_attribute("data-confirmation")
         button.click()
         if confirmation:
-            alert = self.driver.switch_to_alert()
+            alert = self.driver.switch_to.alert
             self.assertEqual(confirmation, alert.text)
             alert.accept()
 
@@ -857,7 +858,7 @@ class SeleniumTest(unittest.TestCase):
     def close_alert_and_get_its_text(self, accept=True):
         logger = logging.getLogger()
         try:
-            alert = self.driver.switch_to_alert()
+            alert = self.driver.switch_to.alert
             alert_text = alert.text
         except NoAlertPresentException:
             return None

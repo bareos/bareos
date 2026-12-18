@@ -153,7 +153,9 @@ Typical local validation commands are:
 
    cd webui-vue && npm run build
    cd webui-vue && npm run test:unit
-   ctest --test-dir cmake-build --parallel "$(nproc)" --output-on-failure -R '^webui-vue:'
+
+For running the frontend unit tests through CTest, see
+:ref:`section-vue-unit-tests`.
 
 The browser-based system tests use the shared WebUI Vue test setup under:
 

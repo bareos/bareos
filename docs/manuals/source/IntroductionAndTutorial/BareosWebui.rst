@@ -314,6 +314,9 @@ For details, please read :ref:`section-webui-access-control-configuration` and :
 SELinux
 ~~~~~~~
 
+When SELinux is enforcing, :program:`bareos-setup` automatically enables the
+``httpd_can_network_connect`` boolean.
+
 .. index::
    single: SELinux; bareos-webui
 

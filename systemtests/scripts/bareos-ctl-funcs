@@ -25,7 +25,7 @@ pidfromfile()
     return 1
   fi
 
-  while true; do
+  for ((attempt = 0; attempt < 50; attempt++)); do
     pid=$(cat "$1")
     if [ "${pid}" != "" ]; then
       break
@@ -130,6 +130,8 @@ killproc()
     if [ "${pid}" != "${badpid}" ]; then
       echo "Got ${pid} from pidfile; would have gotten ${badpid} from pidofproc" >&2
     fi
+  elif [ -v BAREOS_PIDFILE ]; then
+    pid=""
   else
     # Get base program name
     base=$(basename "$1")
@@ -232,6 +234,9 @@ status()
     if [ "${pid}" != "${badpid}" ]; then
       echo "Got ${pid} from pidfile; would have gotten ${badpid} from pidofproc" >&2
     fi
+  elif [ -v BAREOS_PIDFILE ]; then
+    base=$(basename "$1")
+    pid=""
   else
     # Get base program name
     base=$(basename "$1")
