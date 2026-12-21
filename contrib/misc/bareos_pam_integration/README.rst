@@ -4,10 +4,11 @@ Bareos PAM Integration
 PAM, the *Pluggable Authentication Modules* used by Linux
 provide dynamic authentication support for applications and services in a Linux system.
 
-PAM authentication is included since Bareos >= 18.2, see https://docs.bareos.org/master/TasksAndConcepts/PAM.html#configuration
+PAM authentication is included since Bareos >= 18.2; see the
+`PAM configuration documentation <https://docs.bareos.org/master/TasksAndConcepts/PAM.html#configuration>`_.
 
 However, this supports only the authentication mechanism.
-That means, the user must be known in the backend system used by PAM  (:file:`/etc/passwd`, LDAP or ...)
+That means, the user must be known in the backend system used by PAM  (``/etc/passwd``, LDAP or ...)
 **and** the user has to exist in the Bareos Director.
 
 The PAM implementation of Bareos is only used for authentication of console connections.
@@ -16,12 +17,12 @@ Console access is only provided by the Bareos Director.
 PAM Configuration
 -----------------
 
-By default, PAM configuration files resides in the directory :file:`/etc/pam.d/`.
+By default, PAM configuration files resides in the directory ``/etc/pam.d/``.
 
 Authentication using PAM is requested by a service name.
 The Bareos Director uses the service name **bareos**.
-The corresponding configuration file is :file:`/etc/pam.d/bareos`.
-If this file does not exist, PAM uses the fallback file :file:`/etc/pam.d/other`.
+The corresponding configuration file is ``/etc/pam.d/bareos``.
+If this file does not exist, PAM uses the fallback file ``/etc/pam.d/other``.
 
 Often PAM is offered by system services, meaning the calling process has *root* priviliges.
 In contrast, the Bareos Director on Linux runs as user *bareos*,
@@ -32,14 +33,14 @@ Known Limitations of PAM Modules
 
 :pam_unix:
     When authenticating with pam_unix, it tries to read system files,
-    including the file :file:`/etc/shadow`.
+    including the file ``/etc/shadow``.
     By default, the user *bareos* do not have the permission to read this file.
     If this functionality is required, adapt the priviliges accordingly
     (e.g. add the user bareos to the group owning the file).
 
 :pam_ldap:
     When using pam_ldap make sure
-    your configuration does not require the rootbinddn and :file:`/etc/pam_ldap.secret` settings.
+    your configuration does not require the rootbinddn and ``/etc/pam_ldap.secret`` settings.
     Instead use the binddn/bindpw settings (if required).
 
 Another limitation is, that some PAM modules do not ask for a login name.
@@ -55,7 +56,7 @@ This credentials file is adressed by the bconsole -p parameter.
 Testing PAM Authentication
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-If you have configured the PAM settings for Bareos (:file:`/etc/pam.d/bareos`),
+If you have configured the PAM settings for Bareos (``/etc/pam.d/bareos``),
 you can test it outside of Bareos.
 
 Make sure, the program **pamtester** (package: pamtester on Debian) is installed.
@@ -92,9 +93,10 @@ Testing PAM Authentication of the Bareos Director
 After PAM has been successfully tested using pamtester,
 it can be tested using the bareos-dir.
 
-Configure the Bareos Director as described by https://docs.bareos.org/TasksAndConcepts/PAM.html#configuration.
+Configure the Bareos Director as described in the
+`PAM configuration documentation <https://docs.bareos.org/master/TasksAndConcepts/PAM.html#configuration>`_.
 
-Create a bconsole configuration file, name it :file:`bconsole-pam.conf`.
+Create a bconsole configuration file, name it ``bconsole-pam.conf``.
 
 Test to connect via bconsole to the bareos-dir::
 
@@ -109,43 +111,17 @@ Test to connect via bconsole to the bareos-dir::
    Enter a period to cancel a command.
    *
 
-After successfully testing with bconsole, the Bareos WebUI can be tested.
-
-Reuse your existing PamConsole or create an additional one::
-
-   Console {
-     Name = "pam-webui"
-     Password = "secret"
-     UsePamAuthentication = yes
-     TLS Enable = no
-   }
-
-As PHP does not yet support TLS-PSK, the setting ``TLS Enable = no`` is required.
-Therefore it is advised to run the Bareos Director and Bareos WebUI on the same host.
-
-Configure the ``pam_console_name`` and the ``pam_console_password`` in :file:`/etc/bareos-webui/directors.ini`
-as defined in the Console Resource, see above.
-
-You may want to add an additional Bareos Director section like this or add the
-parameters to an already existing one if heading for PAM usage only.
-
-::
-
-   [localhost-dir-pam]
-   enabled              = "yes"
-   diraddress           = "localhost"
-   dirport              = 9101
-   tls_verify_peer      = false
-   server_can_do_tls    = false
-   server_requires_tls  = false
-   client_can_do_tls    = false
-   client_requires_tls  = false
-   pam_console_name     = "pam-webui"
-   pam_console_password = "secret"
+After successfully testing with bconsole, configure the WebUI proxy for PAM
+using a Console with ``UsePamAuthentication = yes``. The proxy uses TLS-PSK
+and its server-side Console credentials to connect to the Director. See the
+`WebUI proxy PAM documentation <https://docs.bareos.org/master/IntroductionAndTutorial/BareosWebuiVue.html#pam-login>`_
+for the required configuration and
+`configuration file access rights <https://docs.bareos.org/master/IntroductionAndTutorial/BareosWebuiVue.html#configuration-file-access-rights>`_
+for the required permissions.
 
 PAM users require a dedicated User Resource, see https://docs.bareos.org/Configuration/Director.html#user-resource .
 
-A User Resource for a user named `alice` in the file :file:`/etc/bareos/bareos-dir.d/user/alice.conf` could
+A User Resource for a user named ``alice`` in the file ``/etc/bareos/bareos-dir.d/user/alice.conf`` could
 look like folllowing::
 
    User {
@@ -153,7 +129,7 @@ look like folllowing::
       Profile = "webui-admin"
    }
 
-Now you should be able to login using PAM user `alice` for example.
+Now you should be able to login using PAM user ``alice`` for example.
 
 
 Auto Create Bareos Users
@@ -172,9 +148,9 @@ Installation
 
 * Verify that ``pam_exec`` is installed. On Debian it is part of the PAM base package **libpam-modules**.
 * Install ``python-bareos``.
-* Copy ``pam_exec_add_bareos_user.py`` to :file:`/usr/local/bin/`.
+* Copy ``pam_exec_add_bareos_user.py`` to ``/usr/local/bin/``.
 
-Create a Bareos console for user pam-adduser (:file:`pam-adduser.conf`):
+Create a Bareos console for user pam-adduser (``pam-adduser.conf``):
 
 ::
 
@@ -186,7 +162,7 @@ Create a Bareos console for user pam-adduser (:file:`pam-adduser.conf`):
    }
 
 
-Add a pam_exec line to the PAM configuration file :file:`/etc/pam.d/bareos`.
+Add a pam_exec line to the PAM configuration file ``/etc/pam.d/bareos``.
 This example uses pam_ldap to authenticate.
 
 ::

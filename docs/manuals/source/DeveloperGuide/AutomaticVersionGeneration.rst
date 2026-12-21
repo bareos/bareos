@@ -36,7 +36,7 @@ Usually this happens when you obtain the sources with a tarball.
 Generating BareosVersion.cmake
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 You can generate the BareosVersion module using the command ``cmake -P write_version_files.cmake`` from a git checkout.
-A file called :file:`BareosVersion.cmake` will then be written to :file:`core/cmake` and :file:`webui/cmake`.
+A file called :file:`BareosVersion.cmake` will then be written to :file:`cmake/`.
 
 Git Metadata
 ~~~~~~~~~~~~
@@ -65,7 +65,7 @@ In this case it is probably a good idea to just install ``git``.
 
 Not a git repository
 ~~~~~~~~~~~~~~~~~~~~
-If the directory you're trying to build from is not a git repository and does not contain :file:`BareosVersion.cmake` in :file:`core/cmake` and :file:`core/webui`, then something in the process of retrieving the sources was flawed.
+If the directory you're trying to build from is not a git repository and does not contain :file:`cmake/BareosVersion.cmake`, then something in the process of retrieving the sources was flawed.
 If you retrieved the sources as a tarball, that tarball was not generated correctly.
 Right now only release-tags will yield a usable tarball with ``git archive``.
 If you want to build unreleased content, you should retrieve the sources by cloning the git repository.
@@ -85,12 +85,12 @@ You can verify this with ``git tag -l 'WIP/*'`` and ``cmake -P get_version.cmake
 
 Building in the wrong directory
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-If you try to run ``cmake`` in :file:`core/` or :file:`webui/` it will not be able to determine the version using git.
+Run ``cmake`` from the repository root.
 Either build in the top directory or :ref:`generate BareosVersion.cmake <section-generating-bareosversion>` so information is not retrieved from git.
 
 Last resort
 ~~~~~~~~~~~
-If all else fails, you can manually generate :file:`BareosVersion.cmake` that sets VERSION_STRING and VERSION_TIMESTAMP and copy it to :file:`core/cmake` and :file:`webui/cmake`.
+If all else fails, you can manually generate :file:`cmake/BareosVersion.cmake` that sets VERSION_STRING and VERSION_TIMESTAMP.
 
 .. code-block:: cmake
     :caption: cmake/BareosVersion.cmake
