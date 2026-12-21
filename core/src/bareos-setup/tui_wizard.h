@@ -31,6 +31,8 @@
 #include "command_runner.h"
 #include "setup_steps.h"
 
+struct OsInfo;
+
 std::string_view BorisArtwork(std::string_view lc_all,
                               std::string_view lc_ctype,
                               std::string_view lang);
@@ -45,6 +47,9 @@ struct UnattendedSetupOptions {
 /** Run the interactive terminal wizard. Returns 0 on success. */
 int RunTuiWizard(SetupContext& context);
 
+/** Run the interactive wizard in dry-run mode with a test platform. */
+int RunTuiWizardDryRunForTests(const OsInfo& os);
+
 /** Install a complete Linux server without prompts or printing credentials. */
 int RunUnattendedSetup(SetupContext& context,
                        const UnattendedSetupOptions& options);
@@ -53,6 +58,7 @@ int RunUnattendedSetup(SetupContext& context,
 int RunUnattendedSetupForTests(SetupContext& context,
                                const UnattendedSetupOptions& options,
                                std::string catalog_marker,
-                               std::string admin_config_path);
+                               std::string admin_config_path,
+                               const OsInfo& os);
 
 #endif  // BAREOS_BAREOS_SETUP_TUI_WIZARD_H_

@@ -218,6 +218,7 @@ OsInfo ParseOsRelease(const std::string& content)
   return info;
 }
 
+#ifndef BAREOS_SETUP_TEST_CLI
 OsInfo DetectOs()
 {
   OsInfo info;
@@ -232,7 +233,7 @@ OsInfo DetectOs()
   }
 
   // Architecture via uname
-  struct utsname uts{};
+  struct utsname uts {};
   if (uname(&uts) == 0) info.arch = uts.machine;
 
   const auto detection = DetectPackageManager(info);
@@ -241,3 +242,4 @@ OsInfo DetectOs()
 
   return info;
 }
+#endif

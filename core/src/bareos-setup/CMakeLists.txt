@@ -222,6 +222,30 @@ endif()
 if(BUILD_TESTING AND GTest_FOUND)
   include(GoogleTest)
 
+  add_executable(
+    bareos-setup-test-cli ${SETUP_SOURCES} tests/test_cli_os_detector.cc
+  )
+  add_dependencies(bareos-setup-test-cli bareos-setup-vue-build)
+  target_compile_features(bareos-setup-test-cli PRIVATE cxx_std_20)
+  target_compile_options(
+    bareos-setup-test-cli
+    PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-maybe-uninitialized>
+  )
+  target_compile_definitions(
+    bareos-setup-test-cli PRIVATE BAREOS_FULL_VERSION="${BAREOS_FULL_VERSION}"
+                                  BAREOS_SETUP_TEST_CLI
+  )
+  target_include_directories(
+    bareos-setup-test-cli PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+                                  "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+  target_link_libraries(
+    bareos-setup-test-cli
+    PRIVATE Bareos::HttpProtocol Bareos::HttpServer Bareos::WebSocket
+            OpenSSL::SSL OpenSSL::Crypto Jansson::Jansson Threads::Threads
+            CLI11::CLI11
+  )
+
   add_test(NAME bareos-setup:embed-assets
            COMMAND ${Python3_EXECUTABLE}
                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_embed_assets.py"
@@ -241,7 +265,10 @@ if(BUILD_TESTING AND GTest_FOUND)
     tui_wizard.cc
     "${EMBEDDED_ASSETS_CC}"
   )
-  add_dependencies(test_bareos_setup_steps bareos-setup bareos-setup-vue-build)
+  add_dependencies(
+    test_bareos_setup_steps bareos-setup bareos-setup-test-cli
+    bareos-setup-vue-build
+  )
   target_compile_features(test_bareos_setup_steps PRIVATE cxx_std_20)
   target_compile_options(
     test_bareos_setup_steps
@@ -269,7 +296,7 @@ if(BUILD_TESTING AND GTest_FOUND)
   add_test(
     NAME bareos-setup:unattended-dry-run
     COMMAND
-      bareos-setup --unattended --dry --override-repo-url
+      bareos-setup-test-cli --unattended --dry --override-repo-url
       https://ci.example/build/EL_9 --extra-package bareos --extra-package
       bareos-storage-droplet
   )
@@ -298,7 +325,7 @@ if(BUILD_TESTING AND GTest_FOUND)
                                                  "No supported package manager"
   )
   add_test(NAME bareos-setup:unattended-without-webui
-           COMMAND bareos-setup --unattended --dry --override-repo-url
+           COMMAND bareos-setup-test-cli --unattended --dry --override-repo-url
                    https://ci.example/build/EL_9 --without-webui
   )
   set_tests_properties(
@@ -309,7 +336,7 @@ if(BUILD_TESTING AND GTest_FOUND)
   )
   add_test(
     NAME bareos-setup:unattended-without-webui-extra-acl
-    COMMAND bareos-setup --unattended --dry --override-repo-url
+    COMMAND bareos-setup-test-cli --unattended --dry --override-repo-url
             https://ci.example/build/EL_9 --without-webui --extra-package acl
   )
   set_tests_properties(
@@ -318,7 +345,7 @@ if(BUILD_TESTING AND GTest_FOUND)
                FAIL_REGULAR_EXPRESSION "bareos-webui;HTTP listener"
   )
   add_test(NAME bareos-setup:unattended-default-repository
-           COMMAND bareos-setup --unattended --dry
+           COMMAND bareos-setup-test-cli --unattended --dry
   )
   set_tests_properties(
     bareos-setup:unattended-default-repository
@@ -331,7 +358,7 @@ if(BUILD_TESTING AND GTest_FOUND)
   add_test(
     NAME bareos-setup:unattended-without-tape-support
     COMMAND
-      bareos-setup --unattended --dry --override-repo-url
+      bareos-setup-test-cli --unattended --dry --override-repo-url
       https://ci.example/build/EL_9 --without-tape-support --without-webui
   )
   set_tests_properties(

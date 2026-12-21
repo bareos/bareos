@@ -63,6 +63,9 @@ struct SessionContext {
   bool peer_is_loopback = true;
   std::filesystem::path catalog_marker = "/var/lib/bareos/.catalog-initialized";
   std::filesystem::path admin_config_path = kAdminConfigPath;
+  const OsInfo* test_os = nullptr;
+
+  OsInfo GetOs() const { return test_os ? *test_os : DetectOs(); }
 };
 
 std::mutex& TerminalCredentialPromptMutex()
@@ -477,7 +480,7 @@ int InstallRepository(WsCodec& ws,
   const auto requested_repo_os_path = StringField(message, "repo_os_path");
   std::string login = StringField(message, "repository_login");
   std::string password = StringField(message, "repository_password");
-  const auto os = DetectOs();
+  const auto os = context.GetOs();
   if (distro != os.distro || version != os.version) {
     throw std::runtime_error(
         "The detected platform changed. Reload the setup wizard.");
@@ -574,7 +577,7 @@ TapeSupportOptions TapeOptions(json_t* message)
 
 int InstallPackages(WsCodec& ws, json_t* message, const SessionContext& context)
 {
-  const auto os = DetectOs();
+  const auto os = context.GetOs();
   auto tape = TapeOptions(message);
   if (!IsSupportedPackageManager(os.pkg_mgr)) {
     throw std::runtime_error(
@@ -609,7 +612,7 @@ int InstallPackages(WsCodec& ws, json_t* message, const SessionContext& context)
 
 int InitializeCatalog(WsCodec& ws, const SessionContext& context)
 {
-  const auto os = DetectOs();
+  const auto os = context.GetOs();
   const auto& marker = context.catalog_marker;
   std::error_code marker_error;
   const bool marker_exists = !context.setup.dry_run()
@@ -742,7 +745,7 @@ int CreateAdmin(WsCodec& ws, const SessionContext& context)
 
 int ConfigureProxy(WsCodec& ws, const SessionContext& context)
 {
-  const auto os = DetectOs();
+  const auto os = context.GetOs();
   if (!context.setup.dry_run()) {
     const auto missing = context.setup.MissingPostInstallTools(os.pkg_mgr);
     if (!missing.empty()) {
@@ -782,7 +785,7 @@ int ConfigureProxy(WsCodec& ws, const SessionContext& context)
 
 int RunSmokeTest(WsCodec& ws, const SessionContext& context)
 {
-  const auto os = DetectOs();
+  const auto os = context.GetOs();
   // Previously this ran "bareos-dir -t"/"bareos-sd -t" directly as
   // root to validate the config before checking daemon status. But
   // bareos-dir/bareos-sd connect to the catalog via PostgreSQL peer
@@ -827,7 +830,7 @@ void Handle(WsCodec& ws, json_t* message, const SessionContext& context)
 {
   const auto action = StringField(message, "action");
   if (action == "state") {
-    const auto os = DetectOs();
+    const auto os = context.GetOs();
     std::lock_guard lock(Progress().mutex);
     json_t* completed = json_array();
     for (const auto& step : Progress().completed) {
@@ -1029,14 +1032,16 @@ int RunSetupStepForTests(int fd,
                          bool peer_is_loopback,
                          bool dry_run,
                          std::filesystem::path catalog_marker,
-                         std::filesystem::path admin_config_path)
+                         std::filesystem::path admin_config_path,
+                         const OsInfo* os)
 {
   WsCodec ws = WsCodec::FromUpgradedConnection(fd);
   SetupContext setup_context(dry_run);
   const SessionContext context{
       setup_context, peer_is_loopback, std::move(catalog_marker),
       admin_config_path.empty() ? std::filesystem::path{kAdminConfigPath}
-                                : std::move(admin_config_path)};
+                                : std::move(admin_config_path),
+      os};
   json_error_t error{};
   std::unique_ptr<json_t, decltype(&json_decref)> message(
       json_loads(json_message.c_str(), 0, &error), &json_decref);

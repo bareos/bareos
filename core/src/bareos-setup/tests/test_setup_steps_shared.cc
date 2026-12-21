@@ -248,6 +248,54 @@ class FakeToolPath {
   std::optional<std::string> old_path_;
 };
 
+OsInfo TestOs(PackageManager manager = PackageManager::Dnf)
+{
+  OsInfo os;
+  switch (manager) {
+    case PackageManager::Apt:
+      os.distro = "debian";
+      os.version = "12";
+      break;
+    case PackageManager::Zypper:
+      os.distro = "opensuse-leap";
+      os.version = "15.6";
+      break;
+    default:
+      os.distro = "rocky";
+      os.version = "9";
+      break;
+  }
+  os.arch = "x86_64";
+  os.pkg_mgr = manager;
+  return os;
+}
+
+int RunFixtureUnattendedWithPaths(SetupContext& context,
+                                  const UnattendedSetupOptions& options,
+                                  const std::string& catalog_marker,
+                                  const std::string& admin_config_path,
+                                  const OsInfo& os = TestOs())
+{
+  return RunUnattendedSetupForTests(context, options, catalog_marker,
+                                    admin_config_path, os);
+}
+
+int RunFixtureUnattended(SetupContext& context,
+                         const UnattendedSetupOptions& options,
+                         const OsInfo& os = TestOs())
+{
+  SetupContext temporary_context;
+  const auto temporary = temporary_context.CreateTemporaryFile("setup-test");
+  const auto marker = temporary.parent_path() / "catalog-marker";
+  const auto admin_config = temporary.parent_path() / "admin.conf";
+  const int result = RunFixtureUnattendedWithPaths(
+      context, options, marker.string(), admin_config.string(), os);
+  std::filesystem::remove(marker);
+  std::filesystem::remove(admin_config);
+  temporary_context.Remove(temporary);
+  return result;
+}
+
 }  // namespace
 
 TEST(BareosSetupStepsShared, AptInstallDoesNotPromptForDatabaseConfiguration)
@@ -313,27 +361,24 @@ TEST(BareosSetupUnattended, RejectsInvalidOptionsBeforeExecutingCommands)
   UnattendedSetupOptions options;
   options.override_repository_urls
       = {"https://ci.example/Debian_12/", "https://ci.example/Debian_13"};
-  EXPECT_EQ(RunUnattendedSetup(context, options), 1);
+  EXPECT_EQ(RunFixtureUnattended(context, options), 1);
   options.override_repository_urls = {"https://ci.example/Debian_12/"};
-  EXPECT_EQ(RunUnattendedSetup(context, options), 1);
+  EXPECT_EQ(RunFixtureUnattended(context, options), 1);
   options.override_repository_urls = {"http://ci.example/Debian_12"};
-  EXPECT_EQ(RunUnattendedSetup(context, options), 1);
+  EXPECT_EQ(RunFixtureUnattended(context, options), 1);
   options.override_repository_urls = {"https://ci.example/Debian_12"};
   options.extra_packages = {"--allow-unauthenticated"};
-  EXPECT_EQ(RunUnattendedSetup(context, options), 1);
+  EXPECT_EQ(RunFixtureUnattended(context, options), 1);
   EXPECT_TRUE(tools.LoggedCommands().empty());
 }
 
 TEST(BareosSetupUnattended, UsesCommunityRepositoryWithoutOverrideOrPrompts)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "No automatically supported repository on this platform";
-  }
+  const auto os = TestOs();
   SetupContext context(true);
   UnattendedSetupOptions options;
   testing::internal::CaptureStdout();
-  const int result = RunUnattendedSetup(context, options);
+  const int result = RunFixtureUnattended(context, options);
   const auto output = testing::internal::GetCapturedStdout();
   EXPECT_EQ(result, 0);
   EXPECT_NE(output.find("https://download.bareos.org/current/"
@@ -347,10 +392,7 @@ TEST(BareosSetupUnattended, UsesCommunityRepositoryWithoutOverrideOrPrompts)
 
 TEST(BareosSetupUnattended, ReportsRepositoryDownloadFailure)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "No automatically supported repository on this platform";
-  }
+  const auto os = TestOs();
   FakeToolPath tools({"curl", "bash"});
   tools.SetToolScript("curl", "echo \"curl $*\" >> '"
                                   + (tools.directory() / "log.txt").string()
@@ -358,7 +400,7 @@ TEST(BareosSetupUnattended, ReportsRepositoryDownloadFailure)
   SetupContext context;
   UnattendedSetupOptions options;
   testing::internal::CaptureStderr();
-  const int result = RunUnattendedSetup(context, options);
+  const int result = RunFixtureUnattended(context, options);
   const auto error = testing::internal::GetCapturedStderr();
   EXPECT_NE(result, 0);
   EXPECT_NE(error.find(BuildRepoOsPath(os.distro, os.version)),
@@ -372,10 +414,7 @@ TEST(BareosSetupUnattended, ReportsRepositoryDownloadFailure)
 
 TEST(BareosSetupUnattended, RunsUnmodifiedHelperWithoutUrlAssignment)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "No automatically supported repository on this platform";
-  }
+  const auto os = TestOs();
   FakeToolPath tools({"curl", "apt-get", "dnf", "yum", "zypper", "systemctl",
                       "su", "postgresql-setup"});
   tools.SetToolScript("curl", R"(
@@ -396,7 +435,7 @@ exit 0
   UnattendedSetupOptions options;
   options.webui = false;
   testing::internal::CaptureStdout();
-  const int result = RunUnattendedSetup(context, options);
+  const int result = RunFixtureUnattended(context, options);
   const auto output = testing::internal::GetCapturedStdout();
   // Stop at PostgreSQL initialization rather than touching a real cluster.
   EXPECT_EQ(result, 1);
@@ -413,7 +452,7 @@ TEST(BareosSetupUnattended, DryRunInstallsFullServerWithoutPrompts)
   options.override_repository_urls = {"https://ci.example/build/Debian_12"};
   options.extra_packages = {"bareos-storage-droplet"};
   testing::internal::CaptureStdout();
-  const int result = RunUnattendedSetup(context, options);
+  const int result = RunFixtureUnattended(context, options);
   const auto output = testing::internal::GetCapturedStdout();
   EXPECT_EQ(result, 0) << output;
   EXPECT_NE(output.find("--proto-redir =https"), std::string::npos);
@@ -426,6 +465,39 @@ TEST(BareosSetupUnattended, DryRunInstallsFullServerWithoutPrompts)
   EXPECT_EQ(output.find("Initial WebUI password:"), std::string::npos);
 }
 
+TEST(BareosSetupUnattended, SimulatesSupportedPlatforms)
+{
+  for (const auto manager :
+       {PackageManager::Apt, PackageManager::Dnf, PackageManager::Zypper}) {
+    SCOPED_TRACE(PackageManagerName(manager));
+    SetupContext context(true);
+    UnattendedSetupOptions options;
+    options.webui = false;
+    testing::internal::CaptureStdout();
+    const int result = RunFixtureUnattended(context, options, TestOs(manager));
+    const auto output = testing::internal::GetCapturedStdout();
+    ASSERT_EQ(result, 0) << output;
+    EXPECT_NE(output.find(BuildRepoOsPath(TestOs(manager).distro,
+                                          TestOs(manager).version)),
+              std::string::npos);
+    const auto bareos = output.find("bareos-filedaemon");
+    const auto service = output.find("systemctl enable --now postgresql");
+    const auto daemons = output.find("systemctl enable --now bareos-");
+    ASSERT_NE(bareos, std::string::npos);
+    ASSERT_NE(service, std::string::npos);
+    ASSERT_NE(daemons, std::string::npos);
+    EXPECT_LT(service, daemons);
+    if (manager == PackageManager::Apt) {
+      const auto postgres = output.find("apt-get install -y postgresql");
+      ASSERT_NE(postgres, std::string::npos);
+      EXPECT_LT(postgres, service);
+      EXPECT_LT(service, bareos);
+    } else {
+      EXPECT_NE(output.find("postgresql-server"), std::string::npos);
+    }
+  }
+}
+
 TEST(BareosSetupUnattended, CanOmitWebUiWithoutOmittingCatalogOrDaemons)
 {
   SetupContext context(true);
@@ -433,7 +505,7 @@ TEST(BareosSetupUnattended, CanOmitWebUiWithoutOmittingCatalogOrDaemons)
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   options.webui = false;
   testing::internal::CaptureStdout();
-  const int result = RunUnattendedSetup(context, options);
+  const int result = RunFixtureUnattended(context, options);
   const auto output = testing::internal::GetCapturedStdout();
   EXPECT_EQ(result, 0);
   EXPECT_NE(output.find("postgresql"), std::string::npos);
@@ -451,7 +523,7 @@ TEST(BareosSetupUnattended, CanDisableTapeWithoutChangingOtherPackages)
   options.tape.enabled = false;
   options.extra_packages = {"bareos"};
   testing::internal::CaptureStdout();
-  EXPECT_EQ(RunUnattendedSetup(context, options), 0);
+  EXPECT_EQ(RunFixtureUnattended(context, options), 0);
   const auto output = testing::internal::GetCapturedStdout();
   EXPECT_EQ(output.find("dnf install -y bareos-filedaemon bareos-director "
                         "bareos-storage bareos-storage-tape"),
@@ -471,14 +543,14 @@ TEST(BareosSetupUnattended, CanDisableTapeWithoutChangingOtherPackages)
         "bareos-storage-tape-25.0.0-1.x86_64.rpm"}) {
     options.extra_packages = {package};
     testing::internal::CaptureStdout();
-    const int result = RunUnattendedSetup(context, options);
+    const int result = RunFixtureUnattended(context, options);
     const auto explicit_output = testing::internal::GetCapturedStdout();
     EXPECT_EQ(result, 0);
     EXPECT_NE(explicit_output.find(package), std::string::npos);
   }
   options.extra_packages.clear();
   options.tape.allow_repositories = true;
-  EXPECT_EQ(RunUnattendedSetup(context, options), 1);
+  EXPECT_EQ(RunFixtureUnattended(context, options), 1);
 }
 
 TEST(BareosSetupTape, BuildsOnlyVerifiedVendorRepositoryCommands)
@@ -726,7 +798,7 @@ TEST(BareosSetupUnattended, StopsIfRepositoryDownloadFails)
   SetupContext context;
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/Debian_12"};
-  EXPECT_EQ(RunUnattendedSetup(context, options), 1);
+  EXPECT_EQ(RunFixtureUnattended(context, options), 1);
   EXPECT_TRUE(tools.LoggedCommands().empty());
 }
 
@@ -737,7 +809,7 @@ TEST(BareosSetupUnattended, StopsIfRepositoryHelperCannotBeRewritten)
   SetupContext context;
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/Debian_12"};
-  EXPECT_EQ(RunUnattendedSetup(context, options), 1);
+  EXPECT_EQ(RunFixtureUnattended(context, options), 1);
   ASSERT_EQ(tools.LoggedCommands().size(), 1);
   EXPECT_TRUE(tools.LoggedCommands().front().starts_with("curl "));
 }
@@ -752,7 +824,7 @@ TEST(BareosSetupUnattended, RunsRepositoryPackagesCatalogAndDaemonSteps)
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   options.webui = false;
   EXPECT_EQ(
-      RunUnattendedSetupForTests(
+      RunFixtureUnattendedWithPaths(
           context, options, (tools.directory() / "catalog-marker").string(),
           (tools.directory() / "admin.conf").string()),
       0);
@@ -776,10 +848,7 @@ TEST(BareosSetupUnattended, RunsRepositoryPackagesCatalogAndDaemonSteps)
 
 TEST(BareosSetupUnattended, ValidatesCatalogBeforeWritingMarker)
 {
-  const auto manager = DetectOs().pkg_mgr;
-  if (manager == PackageManager::Unknown) {
-    GTEST_SKIP() << "No unambiguous supported package manager";
-  }
+  const auto manager = TestOs().pkg_mgr;
   const bool has_scripts = !BuildCatalogInitScripts(manager).empty();
   for (const bool initialize_success : {false, true}) {
     if (initialize_success && !has_scripts) continue;
@@ -804,7 +873,7 @@ TEST(BareosSetupUnattended, ValidatesCatalogBeforeWritingMarker)
     options.override_repository_urls = {"https://ci.example/build/EL_9"};
     options.webui = false;
     const auto marker = tools.directory() / "catalog-marker";
-    const int result = RunUnattendedSetupForTests(
+    const int result = RunFixtureUnattendedWithPaths(
         context, options, marker.string(),
         (tools.directory() / "admin.conf").string());
     EXPECT_EQ(result, initialize_success ? 0 : 1);
@@ -832,7 +901,7 @@ TEST(BareosSetupUnattended, ConfiguresWebUiWithoutPrintingAdminPassword)
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   testing::internal::CaptureStdout();
   testing::internal::CaptureStderr();
-  const int result = RunUnattendedSetupForTests(
+  const int result = RunFixtureUnattendedWithPaths(
       context, options, (tools.directory() / "catalog-marker").string(),
       config_path.string());
   const auto output = testing::internal::GetCapturedStdout();
@@ -873,9 +942,9 @@ TEST(BareosSetupUnattended, PropagatesServiceVerificationFailure)
   options.webui = false;
   const auto catalog_marker = (tools.directory() / "catalog-marker").string();
   testing::internal::CaptureStderr();
-  const int result
-      = RunUnattendedSetupForTests(context, options, catalog_marker,
-                                   (tools.directory() / "admin.conf").string());
+  const int result = RunFixtureUnattendedWithPaths(
+      context, options, catalog_marker,
+      (tools.directory() / "admin.conf").string());
   const auto output = testing::internal::GetCapturedStderr();
   EXPECT_EQ(result, 1);
   EXPECT_NE(output.find("Command failed (exit 9): systemctl is-active"),
@@ -898,7 +967,7 @@ TEST(BareosSetupUnattended, ReportsAdminConfigurationWriteFailure)
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   const auto config_path = (tools.directory() / "admin.conf").string();
   testing::internal::CaptureStderr();
-  const int result = RunUnattendedSetupForTests(
+  const int result = RunFixtureUnattendedWithPaths(
       context, options, (tools.directory() / "catalog-marker").string(),
       config_path);
   const auto output = testing::internal::GetCapturedStderr();
@@ -927,7 +996,7 @@ TEST(BareosSetupUnattended, RemovesCreatedAdminConfigAfterWebUiSetupFailure)
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   testing::internal::CaptureStdout();
   testing::internal::CaptureStderr();
-  const int result = RunUnattendedSetupForTests(
+  const int result = RunFixtureUnattendedWithPaths(
       context, options, (tools.directory() / "catalog-marker").string(),
       config_path.string());
   const auto output = testing::internal::GetCapturedStdout();
@@ -950,7 +1019,7 @@ TEST(BareosSetupUnattended, RemovesCreatedAdminConfigAfterWebUiSetupFailure)
 
   tools.SetToolScript("systemctl", "exit 0\n");
   EXPECT_EQ(
-      RunUnattendedSetupForTests(
+      RunFixtureUnattendedWithPaths(
           context, options, (tools.directory() / "catalog-marker").string(),
           config_path.string()),
       0);
@@ -979,7 +1048,7 @@ TEST(BareosSetupUnattended, PreservesChangedAdminConfigAfterSetupFailure)
     UnattendedSetupOptions options;
     options.override_repository_urls = {"https://ci.example/build/EL_9"};
     testing::internal::CaptureStderr();
-    const int result = RunUnattendedSetupForTests(
+    const int result = RunFixtureUnattendedWithPaths(
         context, options, (tools.directory() / "catalog-marker").string(),
         config_path.string());
     const auto errors = testing::internal::GetCapturedStderr();
@@ -1010,7 +1079,7 @@ TEST(BareosSetupUnattended, PreservesExistingAdminConfig)
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   testing::internal::CaptureStderr();
-  const int result = RunUnattendedSetupForTests(
+  const int result = RunFixtureUnattendedWithPaths(
       context, options, (tools.directory() / "catalog-marker").string(),
       config_path.string());
   const auto errors = testing::internal::GetCapturedStderr();
@@ -1038,7 +1107,7 @@ TEST(BareosSetupUnattended, PropagatesPackageInstallationFailure)
   UnattendedSetupOptions options;
   options.override_repository_urls = {"https://ci.example/build/EL_9"};
   options.webui = false;
-  EXPECT_EQ(RunUnattendedSetup(context, options), 1);
+  EXPECT_EQ(RunFixtureUnattended(context, options), 1);
   const auto commands = tools.LoggedCommands();
   EXPECT_TRUE(
       std::any_of(commands.begin(), commands.end(), [](const auto& command) {
@@ -1099,7 +1168,7 @@ TEST(BareosSetupBoris, PrintsOnceInUnattendedDryRun)
   const auto art = BorisArtwork(lc_all ? lc_all : "", lc_ctype ? lc_ctype : "",
                                 lang ? lang : "");
   testing::internal::CaptureStdout();
-  const int result = RunUnattendedSetup(context, options);
+  const int result = RunFixtureUnattended(context, options);
   const auto output = testing::internal::GetCapturedStdout();
   EXPECT_EQ(result, 0);
   EXPECT_TRUE(output.starts_with(art));
@@ -1109,28 +1178,31 @@ TEST(BareosSetupBoris, PrintsOnceInUnattendedDryRun)
 
 TEST(BareosSetupTui, PreservesInteractiveCommunityDryRun)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "Interactive test needs a recognized Linux distribution";
+  FakeToolPath tools({}, false);
+  for (const auto manager :
+       {PackageManager::Apt, PackageManager::Dnf, PackageManager::Zypper}) {
+    SCOPED_TRACE(PackageManagerName(manager));
+    const auto os = TestOs(manager);
+    std::istringstream input("yes\nno\ncommunity\n");
+    auto* original_input = std::cin.rdbuf(input.rdbuf());
+    testing::internal::CaptureStdout();
+    const int result = RunTuiWizardDryRunForTests(os);
+    std::cin.rdbuf(original_input);
+    const auto output = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(result, 0);
+    EXPECT_NE(output.find("Repository (community/subscription)"),
+              std::string::npos);
+    EXPECT_NE(output.find(BuildRepoOsPath(os.distro, os.version)),
+              std::string::npos);
+    EXPECT_NE(output.find("bareos-webui-proxy"), std::string::npos);
+    const char* lc_all = std::getenv("LC_ALL");
+    const char* lc_ctype = std::getenv("LC_CTYPE");
+    const char* lang = std::getenv("LANG");
+    const auto art = BorisArtwork(lc_all ? lc_all : "",
+                                  lc_ctype ? lc_ctype : "", lang ? lang : "");
+    EXPECT_TRUE(output.starts_with(art));
+    EXPECT_EQ(output.find(art, art.size()), std::string::npos);
   }
-  SetupContext context(true);
-  std::istringstream input("yes\nno\ncommunity\n");
-  auto* original_input = std::cin.rdbuf(input.rdbuf());
-  testing::internal::CaptureStdout();
-  const int result = RunTuiWizard(context);
-  std::cin.rdbuf(original_input);
-  const auto output = testing::internal::GetCapturedStdout();
-  EXPECT_EQ(result, 0);
-  EXPECT_NE(output.find("Repository (community/subscription)"),
-            std::string::npos);
-  EXPECT_NE(output.find("bareos-webui-proxy"), std::string::npos);
-  const char* lc_all = std::getenv("LC_ALL");
-  const char* lc_ctype = std::getenv("LC_CTYPE");
-  const char* lang = std::getenv("LANG");
-  const auto art = BorisArtwork(lc_all ? lc_all : "", lc_ctype ? lc_ctype : "",
-                                lang ? lang : "");
-  EXPECT_TRUE(output.starts_with(art));
-  EXPECT_EQ(output.find(art, art.size()), std::string::npos);
 }
 
 TEST(BareosSetupCommandRunner, FindsToolPresentInPath)
@@ -2472,7 +2544,8 @@ int RunStepDiscardingOutput(const std::string& step,
                             bool dry_run = false,
                             const std::filesystem::path& catalog_marker
                             = "/var/lib/bareos/.catalog-initialized",
-                            const std::filesystem::path& admin_config_path = {})
+                            const std::filesystem::path& admin_config_path = {},
+                            const OsInfo& os = TestOs())
 {
   int sockets[2];
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
@@ -2489,7 +2562,7 @@ int RunStepDiscardingOutput(const std::string& step,
   try {
     const int result
         = RunSetupStepForTests(sockets[0], step, json_message, peer_is_loopback,
-                               dry_run, catalog_marker, admin_config_path);
+                               dry_run, catalog_marker, admin_config_path, &os);
     close(sockets[0]);
     drain.join();
     return result;
@@ -2502,6 +2575,37 @@ int RunStepDiscardingOutput(const std::string& step,
 
 }  // namespace
 
+TEST(BareosSetupSessionOrchestration, InstallsPackagesForSupportedPlatforms)
+{
+  for (const auto manager :
+       {PackageManager::Apt, PackageManager::Dnf, PackageManager::Zypper}) {
+    SCOPED_TRACE(PackageManagerName(manager));
+    FakeToolPath tools({"apt-get", "dnf", "zypper", "systemctl"});
+    const auto os = TestOs(manager);
+    ASSERT_EQ(
+        RunStepDiscardingOutput("packages", "{}", true, false, {}, {}, os), 0);
+    const auto commands = tools.LoggedCommands();
+    const auto bareos = std::find_if(
+        commands.begin(), commands.end(), [](const auto& command) {
+          return command.find("bareos-filedaemon") != std::string::npos;
+        });
+    ASSERT_NE(bareos, commands.end());
+    if (manager == PackageManager::Apt) {
+      const auto postgres = std::find(commands.begin(), commands.end(),
+                                      "apt-get install -y postgresql");
+      const auto service = std::find(commands.begin(), commands.end(),
+                                     "systemctl enable --now postgresql");
+      ASSERT_NE(postgres, commands.end());
+      ASSERT_NE(service, commands.end());
+      EXPECT_LT(postgres, service);
+      EXPECT_LT(service, bareos);
+      EXPECT_EQ(bareos->find("postgresql"), std::string::npos);
+    } else {
+      EXPECT_NE(bareos->find("postgresql-server"), std::string::npos);
+    }
+  }
+}
+
 TEST(BareosSetupSessionOrchestration,
      CatalogStepEnablesDaemonsAfterInitialization)
 {
@@ -2510,10 +2614,7 @@ TEST(BareosSetupSessionOrchestration,
   // "systemctl restart bareos-dir" used to fail with "Unit cannot be
   // restarted because it is inactive." This asserts the catalog step's
   // command sequence still ends with enabling all three daemons.
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "bareos-setup orchestration is Linux-only";
-  }
+  const auto os = TestOs();
   FakeToolPath fake_tools(
       {"bash", "postgresql-setup", "systemctl", "su", "install", "bareos-dir"});
   const auto marker = fake_tools.directory() / "catalog-marker";
@@ -2540,10 +2641,7 @@ TEST(BareosSetupSessionOrchestration,
 
 TEST(BareosSetupSessionOrchestration, ValidatesCatalogBeforeWritingMarker)
 {
-  const auto manager = DetectOs().pkg_mgr;
-  if (manager == PackageManager::Unknown) {
-    GTEST_SKIP() << "No unambiguous supported package manager";
-  }
+  const auto manager = TestOs().pkg_mgr;
   const bool has_scripts = !BuildCatalogInitScripts(manager).empty();
   for (const bool initialize_success : {false, true}) {
     if (initialize_success && !has_scripts) continue;
@@ -2815,10 +2913,7 @@ TEST(BareosSetupSessionOrchestration, ProxyStepWritesNoProxyConfiguration)
   // also need an easy-to-forget chown to stay readable. Not writing it at
   // all avoids that class of bug and leaves an administrator's own
   // configuration untouched.
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "bareos-setup orchestration is Linux-only";
-  }
+  const auto os = TestOs();
   FakeToolPath fake_tools({"install", "chown", "systemctl", "a2enmod",
                            "a2ensite", "a2enflag", "openssl", "chmod", "cat",
                            "sh"});
@@ -2852,10 +2947,7 @@ TEST(BareosSetupSessionOrchestration, ProxyStepWritesNoProxyConfiguration)
 
 TEST(BareosSetupSessionOrchestration, InstallPackagesRunsThePackageManager)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "bareos-setup orchestration is Linux-only";
-  }
+  const auto os = TestOs();
   const auto install_cmd = BuildInstallCmd(os.pkg_mgr, {"bareos-filedaemon"});
   const auto install_argv = install_cmd.Argv();
   ASSERT_FALSE(install_argv.empty());
@@ -2881,7 +2973,7 @@ TEST(BareosSetupSessionOrchestration, StorageCustomizationStepIsRemoved)
 TEST(BareosSetupSessionOrchestration,
      RepositoryStepRejectsRemoteSubscriptionCredentials)
 {
-  const auto os = DetectOs();
+  const auto os = TestOs();
   const std::string json_message
       = "{\"distro\":\"" + os.distro + "\",\"version\":\"" + os.version
         + "\",\"repository\":\"subscription\",\"repository_login\":\"login\","
@@ -2891,13 +2983,25 @@ TEST(BareosSetupSessionOrchestration,
                std::runtime_error);
 }
 
+TEST(BareosSetupSessionOrchestration, RepositoryStepRejectsChangedPlatform)
+{
+  FakeToolPath tools({"curl", "bash"});
+  const std::string message
+      = R"({"distro":"debian","version":"12","repository":"community"})";
+  try {
+    RunStepDiscardingOutput("repository", message);
+    FAIL() << "Expected platform change to be rejected";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string(error.what()).find("detected platform changed"),
+              std::string::npos);
+  }
+  EXPECT_TRUE(tools.LoggedCommands().empty());
+}
+
 TEST(BareosSetupSessionOrchestration,
      DryRunRepositoryStepDoesNotExecuteCommands)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "bareos-setup orchestration is Linux-only";
-  }
+  const auto os = TestOs();
   FakeToolPath fake_tools({"curl", "bash", PackageManagerName(os.pkg_mgr),
                            "apt-get", "zypper", "dnf", "yum"});
   const std::string json_message = "{\"distro\":\"" + os.distro
@@ -2910,10 +3014,7 @@ TEST(BareosSetupSessionOrchestration,
 
 TEST(BareosSetupSessionOrchestration, RepositoryDownloadStopsOnFailure)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "bareos-setup orchestration is Linux-only";
-  }
+  const auto os = TestOs();
   FakeToolPath tools({"curl", "bash"});
   tools.SetToolScript("curl", "echo \"curl $*\" >> '"
                                   + (tools.directory() / "log.txt").string()
@@ -2940,10 +3041,7 @@ TEST(BareosSetupSessionOrchestration, RepositoryDownloadStopsOnFailure)
 
 TEST(BareosSetupSessionOrchestration, RepositoryDownloadDoesNotRequireHead)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "requires a recognised distribution";
-  }
+  const auto os = TestOs();
   FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper"});
   tools.SetToolScript("curl", "echo \"curl $*\" >> '"
                                   + (tools.directory() / "log.txt").string()
@@ -2961,10 +3059,7 @@ TEST(BareosSetupSessionOrchestration, RepositoryDownloadDoesNotRequireHead)
 
 TEST(BareosSetupSessionOrchestration, SubscriptionUsesAuthenticatedDownloads)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "requires a recognised distribution";
-  }
+  const auto os = TestOs();
   for (const bool succeeds : {false, true}) {
     FakeToolPath tools({"curl", "bash", "apt-get", "dnf", "yum", "zypper"});
     const auto stdin_marker = tools.directory() / "stdin-received";
@@ -3025,10 +3120,7 @@ TEST(BareosSetupSessionOrchestration,
   // successful "systemctl is-active" already implies the config parsed
   // and the daemon is running correctly -- so smoke_test must rely on
   // is-active alone and never invoke the daemon binaries directly.
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "bareos-setup orchestration is Linux-only";
-  }
+  const auto os = TestOs();
   FakeToolPath fake_tools({"systemctl"});
   ASSERT_EQ(RunStepDiscardingOutput("smoke_test"), 0);
   const auto commands = fake_tools.LoggedCommands();
@@ -3527,10 +3619,7 @@ TEST(BareosSetupStepsShared, NamesPackageManagers)
 
 TEST(BareosSetupSessionOrchestration, RejectsUnsafeSubscriptionCredentials)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "requires a recognised distribution";
-  }
+  const auto os = TestOs();
   FakeToolPath tools({"curl"});
   const std::string message
       = R"({"distro":")" + os.distro + R"(","version":")" + os.version
@@ -3543,10 +3632,7 @@ TEST(BareosSetupSessionOrchestration, RejectsUnsafeSubscriptionCredentials)
 
 TEST(BareosSetupSessionOrchestration, RepositoryStepRejectsOverrideWhenDetected)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "requires a recognised distribution";
-  }
+  const auto os = TestOs();
   // A recognised system must never be pointed at a mismatched repository.
   const auto detected_path = BuildRepoOsPath(os.distro, os.version);
   const auto mismatch = detected_path == "Debian_13" ? "EL_9" : "Debian_13";
@@ -3563,10 +3649,7 @@ TEST(BareosSetupSessionOrchestration, RepositoryStepRejectsOverrideWhenDetected)
 TEST(BareosSetupSessionOrchestration,
      RepositoryStepAcceptsTheDetectedPathAsOverride)
 {
-  const auto os = DetectOs();
-  if (!IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "requires a recognised distribution";
-  }
+  const auto os = TestOs();
   const std::string message
       = R"({"distro":")" + os.distro + R"(","version":")" + os.version
         + R"(","repository":"community",)"
@@ -3578,34 +3661,37 @@ TEST(BareosSetupSessionOrchestration,
 
 TEST(BareosSetupSessionOrchestration, RepositoryStepRejectsUnsafeOverridePaths)
 {
-  const auto os = DetectOs();
-  if (IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    // On a recognised system any override is refused already, which is
-    // asserted separately; the traversal rejection itself is covered by
-    // IsValidRepoOsPath's unit test.
-    GTEST_SKIP() << "requires an unrecognised distribution";
-  }
+  auto os = TestOs();
+  os.distro = "alpine";
   const std::string message = R"({"distro":")" + os.distro + R"(","version":")"
                               + os.version
                               + R"(","repository":"community",)"
                                 R"("repo_os_path":".."})";
 
-  EXPECT_THROW(RunStepDiscardingOutput("repository", message, true, true),
-               std::runtime_error);
+  try {
+    RunStepDiscardingOutput("repository", message, true, true, {}, {}, os);
+    FAIL() << "Expected invalid repository selection";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string(error.what()).find("Invalid Bareos repository"),
+              std::string::npos);
+  }
 }
 
 TEST(BareosSetupSessionOrchestration,
      RepositoryStepRequiresAChoiceOnUnknownDistributions)
 {
-  const auto os = DetectOs();
-  if (IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
-    GTEST_SKIP() << "requires an unrecognised distribution";
-  }
+  auto os = TestOs();
+  os.distro = "alpine";
   const std::string message = R"({"distro":")" + os.distro + R"(","version":")"
                               + os.version + R"(","repository":"community"})";
 
-  EXPECT_THROW(RunStepDiscardingOutput("repository", message, true, true),
-               std::runtime_error);
+  try {
+    RunStepDiscardingOutput("repository", message, true, true, {}, {}, os);
+    FAIL() << "Expected manual repository selection to be required";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string(error.what()).find("Select a compatible"),
+              std::string::npos);
+  }
 }
 
 TEST(BareosSetupStepsShared, CapturesCommandOutputLargerThanTheReadBuffer)

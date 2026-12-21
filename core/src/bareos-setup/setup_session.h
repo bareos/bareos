@@ -30,6 +30,8 @@
 
 #include "command_runner.h"
 
+struct OsInfo;
+
 /**
  * Handle one WebSocket connection. If request_headers is non-empty, validate
  * and complete the WebSocket upgrade before reading messages.
@@ -62,7 +64,8 @@ int RunSetupStepForTests(int fd,
                          bool dry_run = false,
                          std::filesystem::path catalog_marker
                          = "/var/lib/bareos/.catalog-initialized",
-                         std::filesystem::path admin_config_path = {});
+                         std::filesystem::path admin_config_path = {},
+                         const OsInfo* os = nullptr);
 
 /** Reset process-wide setup state between isolated unit-test scenarios. */
 void ResetSetupProgressForTests();

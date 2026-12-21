@@ -310,7 +310,8 @@ std::string_view BorisArtwork(std::string_view lc_all,
 static int RunWizard(SetupContext& context,
                      const UnattendedSetupOptions* unattended,
                      const std::string& catalog_marker,
-                     const std::string& admin_config_path)
+                     const std::string& admin_config_path,
+                     const OsInfo* test_os)
 {
   const char* lc_all = std::getenv("LC_ALL");
   const char* lc_ctype = std::getenv("LC_CTYPE");
@@ -318,7 +319,7 @@ static int RunWizard(SetupContext& context,
   std::cout << BorisArtwork(lc_all ? lc_all : "", lc_ctype ? lc_ctype : "",
                             lang ? lang : "");
   std::cout << "Bareos Setup\n\n";
-  const auto os = DetectOs();
+  const auto os = test_os ? *test_os : DetectOs();
   if (!IsSupportedPackageManager(os.pkg_mgr)) {
     std::cerr << PackageManagerDetectionError(os) << "\n";
     return 1;
@@ -667,21 +668,33 @@ static int RunWizard(SetupContext& context,
   return 0;
 }
 
-int RunTuiWizard(SetupContext& context)
+static int RunTuiWizardWithOs(SetupContext& context, const OsInfo* test_os)
 {
   try {
     return RunWizard(context, nullptr, "/var/lib/bareos/.catalog-initialized",
-                     SetupAdminConfigPath());
+                     SetupAdminConfigPath(), test_os);
   } catch (const std::exception& error) {
     std::cerr << "Setup failed: " << error.what() << "\n";
     return 1;
   }
 }
 
+int RunTuiWizard(SetupContext& context)
+{
+  return RunTuiWizardWithOs(context, nullptr);
+}
+
+int RunTuiWizardDryRunForTests(const OsInfo& os)
+{
+  SetupContext context(true);
+  return RunTuiWizardWithOs(context, &os);
+}
+
 static int RunUnattendedSetupWithPaths(SetupContext& context,
                                        const UnattendedSetupOptions& options,
                                        const std::string& catalog_marker,
-                                       const std::string& admin_config_path)
+                                       const std::string& admin_config_path,
+                                       const OsInfo* test_os)
 {
   if (options.override_repository_urls.size() > 1) {
     std::cerr << "Unattended setup accepts at most one --override-repo-url. "
@@ -708,7 +721,8 @@ static int RunUnattendedSetupWithPaths(SetupContext& context,
     return 1;
   }
   try {
-    return RunWizard(context, &options, catalog_marker, admin_config_path);
+    return RunWizard(context, &options, catalog_marker, admin_config_path,
+                     test_os);
   } catch (const std::exception& error) {
     std::cerr << "Setup failed: " << error.what() << "\n";
     return 1;
@@ -720,14 +734,15 @@ int RunUnattendedSetup(SetupContext& context,
 {
   return RunUnattendedSetupWithPaths(context, options,
                                      "/var/lib/bareos/.catalog-initialized",
-                                     SetupAdminConfigPath());
+                                     SetupAdminConfigPath(), nullptr);
 }
 
 int RunUnattendedSetupForTests(SetupContext& context,
                                const UnattendedSetupOptions& options,
                                std::string catalog_marker,
-                               std::string admin_config_path)
+                               std::string admin_config_path,
+                               const OsInfo& os)
 {
   return RunUnattendedSetupWithPaths(context, options, catalog_marker,
-                                     admin_config_path);
+                                     admin_config_path, &os);
 }
