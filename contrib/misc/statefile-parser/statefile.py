@@ -146,7 +146,7 @@ def parse_statefile(buffer):
 
 
 def find_statefiles():
-    return glob("/var/lib/bareos/bareos-*.*.state")
+    return sorted(glob("/var/lib/bareos/bareos-*.*.state"))
 
 
 if __name__ == "__main__":
