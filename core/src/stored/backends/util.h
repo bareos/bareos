@@ -60,13 +60,13 @@ struct LevelAndLocation {
   }
 };
 
-/* emit a fmt-formatted debug message */
-template <typename Fmt, typename... Args>
-void Dfmt(LevelAndLocation lal, Fmt fmt, Args&&... args)
+/* emit a std::format-formatted debug message */
+template <typename... Args>
+void Dfmt(LevelAndLocation lal, std::format_string<Args...> fmt,
+          Args&&... args)
 {
   if (debug_level >= lal.level) {
-    const auto formatted
-        = std::format(std::forward<Fmt>(fmt), std::forward<Args>(args)...);
+    const auto formatted = std::format(fmt, std::forward<Args>(args)...);
     d_msg(lal.loc.file_name(), lal.loc.line(), lal.level, "%s\n",
           formatted.c_str());
   }
