@@ -30,7 +30,7 @@ if(ENABLE_GRPC)
   set(_grpc_gcc_no_error_cpp "$<$<CXX_COMPILER_ID:GNU>:-Wno-error=cpp>")
 
   set(PROTO_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/proto")
-  make_directory(${PROTO_OUTPUT_DIR})
+  file(MAKE_DIRECTORY ${PROTO_OUTPUT_DIR})
   # Proto file
   function(target_add_proto_sources target)
     set(protosrcs)

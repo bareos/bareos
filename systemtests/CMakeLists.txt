@@ -200,7 +200,7 @@ endif()
 if(TARGET bareos-tray-monitor)
   list(APPEND ALL_BINARIES_BEING_USED_BY_SYSTEMTESTS bareos-tray-monitor)
 endif()
-cmake_print_variables(RUN_SYSTEMTESTS_ON_INSTALLED_FILES)
+cmake_language(PRINT_VARIABLES NAMED RUN_SYSTEMTESTS_ON_INSTALLED_FILES)
 
 message(STATUS "Looking for binaries and paths...")
 find_systemtests_binary_paths(${ALL_BINARIES_BEING_USED_BY_SYSTEMTESTS})

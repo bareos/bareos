@@ -210,10 +210,10 @@ macro(find_systemtests_binary_paths SYSTEMTESTS_BINARIES)
 
   endif()
 
-  cmake_print_variables(FD_PLUGINS_DIR_TO_TEST)
-  cmake_print_variables(SD_PLUGINS_DIR_TO_TEST)
-  cmake_print_variables(DIR_PLUGINS_DIR_TO_TEST)
-  cmake_print_variables(SD_BACKEND_DIR_TO_TEST)
+  cmake_language(PRINT_VARIABLES NAMED FD_PLUGINS_DIR_TO_TEST)
+  cmake_language(PRINT_VARIABLES NAMED SD_PLUGINS_DIR_TO_TEST)
+  cmake_language(PRINT_VARIABLES NAMED DIR_PLUGINS_DIR_TO_TEST)
+  cmake_language(PRINT_VARIABLES NAMED SD_BACKEND_DIR_TO_TEST)
 
 endmacro()
 
