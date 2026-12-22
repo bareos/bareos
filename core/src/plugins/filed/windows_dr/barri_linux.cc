@@ -19,6 +19,7 @@
    02110-1301, USA.
 */
 
+#include <climits>
 #include <cuchar>
 
 #include "logger.h"

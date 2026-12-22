@@ -24,6 +24,7 @@
 
 #include <string>
 #include <string_view>
+#include <climits>
 #include <cstdint>
 
 #include "format.h"
