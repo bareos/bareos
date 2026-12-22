@@ -25,9 +25,11 @@ import {
   BUILD_KINDS,
   classifyBinaryInfo,
   loadCachedBuildKind,
+  loadNoticesHidden,
   loadRibbonDismissalExpiry,
   shouldPromote,
   storeBuildKind,
+  storeNoticesHidden,
   storeRibbonDismissalExpiry,
   summariseBuildKinds,
 } from '../utils/commercialOffering.js'
@@ -41,6 +43,7 @@ export const useBuildInfoStore = defineStore('build-info', () => {
   const kindsByDirector = ref({})
   const reportedDirectors = ref({})
   const cachedKind = ref(loadCachedBuildKind())
+  const noticesHidden = ref(loadNoticesHidden())
   let ribbonDismissalExpiry = loadRibbonDismissalExpiry()
   const ribbonDismissed = ref(ribbonDismissalExpiry > 0)
   let ribbonTimer
@@ -52,6 +55,14 @@ export const useBuildInfoStore = defineStore('build-info', () => {
   const promote = computed(() => (
     kinds.value.length ? shouldPromote(kinds.value) : shouldPromote([cachedKind.value])
   ))
+
+  /** Unsupported build notices and offerings, unless the proxy hides them. */
+  const showNotices = computed(() => promote.value && !noticesHidden.value)
+
+  function setNoticesHidden(hidden) {
+    noticesHidden.value = hidden === true
+    storeNoticesHidden(noticesHidden.value)
+  }
 
   function cacheReportedBuildKind() {
     const reportedKinds = Object.keys(reportedDirectors.value)
@@ -134,7 +145,7 @@ export const useBuildInfoStore = defineStore('build-info', () => {
   })
 
   return {
-    kindsByDirector, kind, promote, ribbonDismissed,
-    record, recordStatus, retain, setRibbonDismissed,
+    kindsByDirector, kind, promote, ribbonDismissed, noticesHidden, showNotices,
+    record, recordStatus, retain, setRibbonDismissed, setNoticesHidden,
   }
 })

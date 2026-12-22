@@ -40,6 +40,7 @@ import {
   loadRibbonDismissalExpiry,
   storeRibbonDismissalExpiry,
   loadCachedBuildKind,
+  loadNoticesHidden,
   shouldPromote,
   storeBuildKind,
   summariseBuildKinds,
@@ -194,6 +195,31 @@ describe('build info store', () => {
     const store = useBuildInfoStore()
     expect(store.kind).toBe(BUILD_KINDS.unknown)
     expect(store.promote).toBe(true)
+  })
+
+  it('shows the notices unless the proxy configuration hides them', () => {
+    const store = useBuildInfoStore()
+    expect(store.noticesHidden).toBe(false)
+    expect(store.showNotices).toBe(true)
+
+    store.setNoticesHidden(true)
+    expect(store.promote).toBe(true)
+    expect(store.showNotices).toBe(false)
+    expect(loadNoticesHidden()).toBe(true)
+
+    setActivePinia(createPinia())
+    const reloaded = useBuildInfoStore()
+    expect(reloaded.showNotices).toBe(false)
+
+    reloaded.setNoticesHidden(undefined)
+    expect(reloaded.showNotices).toBe(true)
+    expect(loadNoticesHidden()).toBe(false)
+  })
+
+  it('never shows the notices for subscription builds', () => {
+    const store = useBuildInfoStore()
+    store.record('bareos-dir', 'Bareos subscription binary')
+    expect(store.showNotices).toBe(false)
   })
 
   it('hides the promotion once all directors are subscription builds and remembers it', () => {

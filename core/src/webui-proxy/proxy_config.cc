@@ -295,6 +295,19 @@ void ApplyProxySetting(ProxyConfig& cfg,
   }
 }
 
+void ApplyWebuiSetting(ProxyConfig& cfg,
+                       const std::string& key,
+                       const std::string& value,
+                       size_t line_number)
+{
+  if (key == "hide_subscription_notices") {
+    cfg.hide_subscription_notices = ParseBool(value, key, line_number);
+  } else {
+    throw ProxyConfigUnknownKeyError(
+        FormatUnknownKeyError("webui", key, line_number));
+  }
+}
+
 void ApplyDirectorSetting(DirectorTargetConfig& cfg,
                           std::string_view section_name,
                           const std::string& key,
@@ -329,6 +342,7 @@ ProxyConfig ParseProxyConfig(const std::string& ini)
   {
     kUnknown,
     kListen,
+    kWebui,
     kDirector
   };
 
@@ -367,6 +381,8 @@ ProxyConfig ParseProxyConfig(const std::string& ini)
       if (Bstrcasecmp(current_section.c_str(), "listen")) {
         current_section_kind = SectionKind::kListen;
         seen_listen = true;
+      } else if (Bstrcasecmp(current_section.c_str(), "webui")) {
+        current_section_kind = SectionKind::kWebui;
       } else {
         current_section_kind = SectionKind::kDirector;
         current_director_selector = current_section;
@@ -388,6 +404,9 @@ ProxyConfig ParseProxyConfig(const std::string& ini)
     switch (current_section_kind) {
       case SectionKind::kListen:
         ApplyProxySetting(cfg, key, value, line_number);
+        continue;
+      case SectionKind::kWebui:
+        ApplyWebuiSetting(cfg, key, value, line_number);
         continue;
       case SectionKind::kDirector: {
         auto [it, inserted] = parsed_directors.emplace(

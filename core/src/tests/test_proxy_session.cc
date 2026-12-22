@@ -424,6 +424,23 @@ std::string GetJsonStringField(std::string_view text, const char* key)
   return value ? std::string(value) : std::string();
 }
 
+bool GetJsonBoolField(std::string_view text, const char* key)
+{
+  json_error_t error{};
+  json_t* root = json_loadb(text.data(), text.size(), 0, &error);
+  if (!root) {
+    ADD_FAILURE() << "failed to parse JSON response";
+    return false;
+  }
+  std::unique_ptr<json_t, decltype(&json_decref)> guard(root, &json_decref);
+  const json_t* value = json_object_get(root, key);
+  if (!json_is_boolean(value)) {
+    ADD_FAILURE() << "missing JSON boolean field: " << key;
+    return false;
+  }
+  return json_is_true(value);
+}
+
 std::vector<std::string> GetJsonStringArrayField(std::string_view text,
                                                  const char* key)
 {
@@ -645,6 +662,21 @@ TEST(ProxySession, ListsConfiguredDirectors)
   EXPECT_EQ(GetJsonStringField(HttpBody(response), "type"), "director_list");
   EXPECT_EQ(GetJsonStringArrayField(HttpBody(response), "directors"),
             std::vector<std::string>({"bareos-dir", "site-b"}));
+  EXPECT_FALSE(
+      GetJsonBoolField(HttpBody(response), "hide_subscription_notices"));
+}
+
+TEST(ProxySession, ReportsHiddenSubscriptionNotices)
+{
+  ProxyConfig config;
+  config.hide_subscription_notices = true;
+
+  const auto response = ExchangeHttpRequest(config,
+                                            "GET /api/directors HTTP/1.1\r\n"
+                                            "Host: localhost\r\n\r\n");
+
+  EXPECT_TRUE(
+      GetJsonBoolField(HttpBody(response), "hide_subscription_notices"));
 }
 
 TEST(ProxySession, RejectsWsWithoutSessionCookie)

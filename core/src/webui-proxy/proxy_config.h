@@ -114,6 +114,8 @@ struct ProxyConfig {
   int max_unauthenticated_connections{100};
   // Minimum log level (default Info); overridden by --log-level CLI flag
   ProxyLogLevel log_level{ProxyLogLevel::Info};
+  // [webui]: hide the unsupported build notices and subscription offerings
+  bool hide_subscription_notices{false};
   // Keys are client-visible selectors; target.name is the Bareos director name.
   std::map<std::string, DirectorTargetConfig> configured_directors;
 };

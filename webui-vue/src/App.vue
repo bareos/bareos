@@ -20,7 +20,7 @@ const buildInfo = useBuildInfoStore()
 const route = useRoute()
 
 watch(
-  () => [route.meta?.title, buildInfo.promote],
+  () => [route.meta?.title, buildInfo.showNotices],
   ([pageTitle, unsupported]) => {
     document.title = formatDocumentTitle(pageTitle, unsupported)
     document.body.classList.toggle('bareos-unsupported-build', unsupported)

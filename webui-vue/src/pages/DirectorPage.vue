@@ -512,7 +512,7 @@
             </div>
             <q-inner-loading :showing="subscriptionLoading" />
             <div v-if="subscriptionError" class="text-negative">{{ subscriptionError }}</div>
-            <CommercialOfferingCard v-if="buildInfo.promote" :kind="buildInfo.kind" class="q-mb-md" />
+            <CommercialOfferingCard v-if="buildInfo.showNotices" :kind="buildInfo.kind" class="q-mb-md" />
             <template v-if="!subscriptionError && subscriptionData">
               <SubscriptionReport :data="subscriptionData" />
 

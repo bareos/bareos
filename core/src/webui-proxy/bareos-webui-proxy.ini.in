@@ -1,6 +1,7 @@
 # bareos-webui-proxy configuration
 #
 # [listen] configures where the proxy accepts WebSocket connections.
+# [webui] configures the WebUI for all users.
 # Every other section defines one selectable Bareos Director target.
 # The section name is shown in the WebUI and is used as the real
 # director name by default. Set director_name only when the real
@@ -18,6 +19,10 @@
 # session_idle_timeout_minutes = 30
 # session_absolute_lifetime_hours = 8
 # max_unauthenticated_connections = 100
+
+[webui]
+# Hide the unsupported build notices and the subscription offerings.
+# hide_subscription_notices = no
 
 [bareos-dir]
 # address = localhost

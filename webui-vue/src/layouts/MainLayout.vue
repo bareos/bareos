@@ -237,7 +237,7 @@
 
       </q-toolbar>
       <SubscriptionPreviewBanner />
-      <div v-if="buildInfo.promote && !buildInfo.ribbonDismissed"
+      <div v-if="buildInfo.showNotices && !buildInfo.ribbonDismissed"
            class="unsupported-build-ribbon row items-center justify-center no-wrap"
            data-testid="unsupported-build-ribbon">
         <q-icon name="warning" size="14px" class="q-mr-xs" />
@@ -292,7 +292,7 @@
 
       <q-space />
 
-      <template v-if="buildInfo.promote">
+      <template v-if="buildInfo.showNotices">
         <a :href="EVALUATION_URL" target="_blank" rel="noopener noreferrer"
            class="statusbar-offering gt-xs" data-testid="statusbar-commercial-offering">
           <q-icon name="rocket_launch" size="13px" />

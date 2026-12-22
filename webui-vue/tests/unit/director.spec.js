@@ -22,6 +22,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '../../src/stores/auth.js'
+import { useBuildInfoStore } from '../../src/stores/buildInfo.js'
 import { useDirectorStore } from '../../src/stores/director.js'
 import { createDirectorCommandSession } from '../../src/utils/directorCommandSocket.js'
 
@@ -154,6 +155,27 @@ describe('director store', () => {
     await expect(loading).resolves.toEqual(['bareos-dir', 'bareos-dir-2'])
     expect(director.availableDirectors).toEqual(['bareos-dir', 'bareos-dir-2'])
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('applies the notice setting the proxy reports with the director list', async () => {
+    const buildInfo = useBuildInfoStore()
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        type: 'director_list',
+        directors: ['bareos-dir'],
+        hide_subscription_notices: true,
+      }),
+    })
+
+    await useDirectorStore().fetchAvailableDirectors()
+    expect(buildInfo.noticesHidden).toBe(true)
+    expect(buildInfo.showNotices).toBe(false)
+
+    mockDirectorList()
+    await useDirectorStore().fetchAvailableDirectors({ forceReload: true })
+    expect(buildInfo.noticesHidden).toBe(false)
+    expect(buildInfo.showNotices).toBe(true)
   })
 
   it('deduplicates concurrent director list requests', async () => {

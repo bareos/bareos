@@ -18,6 +18,7 @@ import {
   DEFAULT_DIRECTOR_NAME,
   useAuthStore,
 } from './auth.js'
+import { useBuildInfoStore } from './buildInfo.js'
 import { createDirectorCommandClient } from '../composables/directorAggregate.js'
 import {
   createDirectorCommandSession,
@@ -137,6 +138,7 @@ export const useDirectorStore = defineStore('director', () => {
           return
         }
 
+        useBuildInfoStore().setNoticesHidden(payload.hide_subscription_notices === true)
         availableDirectors.value = [...payload.directors]
         availableDirectorsLoaded.value = true
         finish(resolve, [...availableDirectors.value])

@@ -220,6 +220,8 @@ std::string JsonDirectorList(const ProxyConfig& config)
     AppendJsonString(directors.get(), selector);
   }
   SetJsonValue(obj.get(), "directors", std::move(directors));
+  SetJsonValue(obj.get(), "hide_subscription_notices",
+               JsonPtr(json_boolean(config.hide_subscription_notices)));
   return DumpJson(obj.get());
 }
 

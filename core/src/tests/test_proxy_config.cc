@@ -586,6 +586,39 @@ address = prod.example.test
   EXPECT_EQ(cfg.max_unauthenticated_connections, 100);
 }
 
+TEST(ProxyConfig, ParsesWebuiSection)
+{
+  const std::string director = "[bareos-dir]\naddress = localhost\n";
+
+  EXPECT_FALSE(LoadProxyConfigFromString("[listen]\n" + director)
+                   .hide_subscription_notices);
+  EXPECT_FALSE(LoadProxyConfigFromString("[listen]\n[webui]\n" + director)
+                   .hide_subscription_notices);
+
+  const ProxyConfig cfg = LoadProxyConfigFromString(
+      "[listen]\n[WebUI]\nhide_subscription_notices = yes\n" + director);
+
+  EXPECT_TRUE(cfg.hide_subscription_notices);
+  ASSERT_EQ(cfg.configured_directors.size(), 1U);
+  EXPECT_TRUE(cfg.configured_directors.contains("bareos-dir"));
+}
+
+TEST(ProxyConfig, RejectsInvalidWebuiSettings)
+{
+  const std::string director = "[bareos-dir]\naddress = localhost\n";
+
+  EXPECT_THROW(
+      LoadProxyConfigFromString(
+          "[listen]\n[webui]\nhide_subscription_notices = maybe\n" + director),
+      ProxyConfigInvalidBooleanError);
+  EXPECT_THROW(LoadProxyConfigFromString(
+                   "[listen]\n[webui]\naddress = localhost\n" + director),
+               ProxyConfigUnknownKeyError);
+  EXPECT_THROW(LoadProxyConfigFromString(
+                   "[listen]\n[webui]\nhide_subscription_notices = yes\n"),
+               ProxyConfigMissingDirectorSectionError);
+}
+
 TEST(ProxyConfig, BuiltInDefaultsMatchTemplateDefaults)
 {
   ProxyConfig cfg = LoadBuiltInDefaultProxyConfig();
@@ -595,6 +628,7 @@ TEST(ProxyConfig, BuiltInDefaultsMatchTemplateDefaults)
   EXPECT_EQ(cfg.session_idle_timeout_minutes, 30);
   EXPECT_EQ(cfg.session_absolute_lifetime_hours, 8);
   EXPECT_EQ(cfg.max_unauthenticated_connections, 100);
+  EXPECT_FALSE(cfg.hide_subscription_notices);
   ASSERT_EQ(cfg.configured_directors.size(), 1U);
   ASSERT_TRUE(cfg.configured_directors.contains("bareos-dir"));
 

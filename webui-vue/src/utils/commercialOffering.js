@@ -37,6 +37,7 @@ export const BUILD_KINDS = Object.freeze({
 export const WEBUI_BUILD_KIND = import.meta.env.VITE_BAREOS_BUILD_KIND || BUILD_KINDS.selfcompiled
 
 export const BUILD_KIND_STORAGE_KEY = 'bareos-webui.buildKind'
+export const NOTICES_HIDDEN_STORAGE_KEY = 'bareos-webui.subscriptionNoticesHidden'
 export const RIBBON_DISMISSED_STORAGE_KEY = 'bareos-webui.unsupportedRibbonDismissed'
 
 export const SERVICES_URL = 'https://www.bareos.com/services/'
@@ -194,6 +195,29 @@ export function loadCachedBuildKind(storageImpl) {
     return Object.values(BUILD_KINDS).includes(value) ? value : BUILD_KINDS.unknown
   } catch {
     return BUILD_KINDS.unknown
+  }
+}
+
+/*
+ * The proxy reports "hide_subscription_notices" from the [webui] section of
+ * its configuration together with the director list. It is remembered, so
+ * pages do not show the notices until that list is loaded.
+ */
+export function loadNoticesHidden(storageImpl) {
+  try {
+    return storage(storageImpl)?.getItem(NOTICES_HIDDEN_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function storeNoticesHidden(hidden, storageImpl) {
+  try {
+    const store = storage(storageImpl)
+    if (hidden) store?.setItem(NOTICES_HIDDEN_STORAGE_KEY, 'true')
+    else store?.removeItem(NOTICES_HIDDEN_STORAGE_KEY)
+  } catch {
+    /* Without storage, the notices show until the director list is loaded. */
   }
 }
 

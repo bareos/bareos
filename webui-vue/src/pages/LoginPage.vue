@@ -135,7 +135,7 @@
     <div v-if="isSubscriptionPackage" class="login-offering" data-testid="login-subscription-offering">
       <CommercialOfferingCard subscription compact />
     </div>
-    <div v-else class="login-offering" data-testid="login-commercial-offering">
+    <div v-else-if="!buildInfo.noticesHidden" class="login-offering" data-testid="login-commercial-offering">
       <CommercialOfferingCard :kind="WEBUI_BUILD_KIND" compact />
     </div>
 
@@ -175,11 +175,13 @@ import LanguageSelect from '../components/LanguageSelect.vue'
 import CommercialOfferingCard from '../components/CommercialOfferingCard.vue'
 import { WEBUI_BUILD_KIND } from '../utils/commercialOffering.js'
 import { useSubscriptionPreviewStore } from '../stores/subscriptionPreview.js'
+import { useBuildInfoStore } from '../stores/buildInfo.js'
 import bareosLogo from '../assets/bareos-logo-small.png'
 
 const auth     = useAuthStore()
 const director = useDirectorStore()
 const preview = useSubscriptionPreviewStore()
+const buildInfo = useBuildInfoStore()
 const isSubscriptionPackage = computed(() => preview.showSubscription)
 const route    = useRoute()
 const settings = useSettingsStore()

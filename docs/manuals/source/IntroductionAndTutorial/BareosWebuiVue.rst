@@ -236,6 +236,24 @@ allows switching between them or viewing data from all Directors at once.
      - ``100``
      - Maximum concurrent connections that have not yet completed login.
 
+``[webui]`` section options
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The optional ``[webui]`` section configures the WebUI for all users. A
+Director section can therefore not be named ``webui``.
+
+.. list-table::
+   :widths: 35 15 50
+   :header-rows: 1
+
+   * - Option
+     - Default
+     - Description
+   * - ``hide_subscription_notices``
+     - ``no``
+     - Set to ``yes`` to hide the unsupported build notices and the
+       subscription offerings in the WebUI.
+
 .. _webui-vue-director-options:
 
 ``[<director>]`` section options
