@@ -21,11 +21,6 @@ include(BareosCompilerFlags)
 include(BareosConfigureFile)
 
 add_library(format INTERFACE)
-if(HAVE_WIN32)
-  target_compile_options(format INTERFACE "-DUSE_STD_FMT=1")
-else()
-  target_link_libraries(format INTERFACE fmt::fmt)
-endif()
 
 add_library(progress-bar-logger OBJECT logger.cc)
 target_link_libraries(progress-bar-logger PRIVATE format)
