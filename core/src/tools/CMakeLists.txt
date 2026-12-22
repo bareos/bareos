@@ -97,7 +97,7 @@ if(NOT client-only)
 endif()
 
 add_executable(random-commands random_commands.cc)
-target_link_libraries(random-commands fmt::fmt CLI11::CLI11)
+target_link_libraries(random-commands CLI11::CLI11)
 
 install(TARGETS ${TOOLS_BIN} DESTINATION "${bindir}")
 install(TARGETS ${TOOLS_SBIN} DESTINATION "${sbindir}")
