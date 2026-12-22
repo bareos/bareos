@@ -29,8 +29,10 @@ from sphinx.util import ws_re
 from sphinx import addnodes
 from sphinx.util.docfields import Field
 from docutils import nodes
+from itertools import groupby
 from pprint import pformat
 import re
+from unicodedata import normalize
 from bareos_urls import BareosUrls
 
 # import logging
@@ -315,9 +317,8 @@ class ConfigDatatype(ObjectDescription):
             ("single", "Data Type; {}".format(uppername), targetname, targetname, None)
         )
 
-        self.env.domaindata["config"]["objects"][self.objtype, lowername] = (
-            self.env.docname,
-            targetname,
+        self.env.get_domain("config").note_object(
+            self.objtype, lowername, self.env.docname, targetname
         )
 
 
@@ -410,9 +411,8 @@ class ConfigOption(ObjectDescription):
                 (indextype, directive["indexentry"], targetname, targetname, None)
             )
 
-        self.env.domaindata["config"]["objects"][self.objtype, sig] = (
-            self.env.docname,
-            targetname,
+        self.env.get_domain("config").note_object(
+            self.objtype, sig, self.env.docname, targetname
         )
 
 
@@ -498,9 +498,8 @@ class ConfigSection(ObjectDescription):
             self.indexnode["entries"].append(
                 (indextype, indexentry, targetname, targetname, None)
             )
-        self.env.domaindata["config"]["objects"][self.objtype, name] = (
-            self.env.docname,
-            targetname,
+        self.env.get_domain("config").note_object(
+            self.objtype, name, self.env.docname, targetname
         )
 
 
@@ -544,44 +543,53 @@ class ConfigFileDomain(Domain):
         "section": ConfigSectionXRefRole(),
     }
 
-    initial_data = {"objects": {}}  # (type, name) -> docname, labelid
+    initial_data = {"objects": {}}  # (type, name) -> {docname: labelid}
+
+    def note_object(self, objtype, name, docname, labelid):
+        self.data["objects"].setdefault((objtype, name), {})[docname] = labelid
 
     def clear_doc(self, docname):
-        toremove = []
-        for key, (fn, _) in self.data["objects"].items():
-            if fn == docname:
-                toremove.append(key)
-        for key in toremove:
-            del self.data["objects"][key]
+        objects = self.data["objects"]
+        for key, definitions in list(objects.items()):
+            definitions.pop(docname, None)
+            if not definitions:
+                del objects[key]
 
     def merge_domaindata(self, docnames, otherdata):
-        for key, entry in otherdata["objects"].items():
-            if entry[0] in docnames:
-                self.data["objects"][key] = entry
+        for (objtype, name), definitions in otherdata["objects"].items():
+            for docname in docnames & definitions.keys():
+                self.note_object(objtype, name, docname, definitions[docname])
+
+    def check_consistency(self):
+        logger = logging.getLogger(__name__)
+        for (objtype, name), definitions in sorted(self.data["objects"].items()):
+            if len(definitions) > 1:
+                logger.warning(
+                    "duplicate config:%s definition for %s in %s",
+                    objtype,
+                    name,
+                    ", ".join(sorted(definitions)),
+                    type="config",
+                    subtype="duplicate",
+                )
 
     def resolve_xref(self, env, fromdocname, builder, typ, target, node, contnode):
-        logger = logging.getLogger(__name__)
-        docname, labelid = self.data["objects"].get((typ, target), ("", ""))
-        # logger.debug("resolve_xref 1: typ={}, target={}, docname={}, labelid={}".format(typ, target, docname, labelid))
-        if not docname:
-            # logger.debug("resolve_xref: None")
+        definitions = self.data["objects"].get((typ, target))
+        if not definitions:
             return None
-        else:
-            # logger.debug("resolve_xref: docname={}, labelid={}".format(docname, labelid))
-            ref = make_refnode(builder, fromdocname, docname, labelid, contnode)
-            # logger.debug("resolve_xref ref: " + str(ref))
-            return ref
+        # Match the old serial build's last definition, regardless of merge order.
+        docname = max(definitions)
+        return make_refnode(builder, fromdocname, docname, definitions[docname], contnode)
 
     def get_objects(self):
-        logger = logging.getLogger(__name__)
-        for (type, name), info in self.data["objects"].items():
-            # logger.debug("get_objects(name={}, dispname={}, type={}, docname={}, anchor={})".format(name, name, type, info[0], info[1]))
+        for (type, name), definitions in sorted(self.data["objects"].items()):
+            docname = max(definitions)
             yield (
                 name,
                 name,
                 type,
-                info[0],
-                info[1],
+                docname,
+                definitions[docname],
                 self.object_types[type].attrs["searchprio"],
             )
 
@@ -727,12 +735,28 @@ def downloadUrls():
     return role
 
 
+def sort_genindex_subentries(app, pagename, templatename, context, doctree):
+    def case_insensitive_key(entry):
+        key = normalize("NFD", entry[0].lower())
+        return key[1:] if key.startswith("\N{RIGHT-TO-LEFT MARK}") else key
+
+    for _, entries in context.get("genindexentries", ()):
+        for _, (_, subitems, _) in entries:
+            # Keep Sphinx's existing order except where subentry sort keys tie.
+            subitems[:] = [
+                entry
+                for _, tied in groupby(subitems, key=case_insensitive_key)
+                for entry in sorted(tied, key=lambda entry: entry[0])
+            ]
+
+
 def setup(app):
     # logging.basicConfig(filename="/tmp/build/sphinx-bareos.log", level=logging.DEBUG)
     # logger = logging.getLogger(__name__)
     # logger.info("start")
 
     app.add_domain(ConfigFileDomain)
+    app.connect("html-page-context", sort_genindex_subentries)
     app.add_role("bcommand", bcommand())
     app.add_role("os", os())
     app.add_role("sinceversion", sinceVersion())
@@ -742,4 +766,9 @@ def setup(app):
     )
 
     # identifies the version of our extension
-    return {"version": "0.4", "parallel_read_safe": True, "parallel_write_safe": True}
+    return {
+        "version": "0.4",
+        "env_version": 4,
+        "parallel_read_safe": True,
+        "parallel_write_safe": True,
+    }

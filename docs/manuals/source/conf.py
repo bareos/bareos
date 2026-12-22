@@ -152,6 +152,9 @@ autosummary_generate = True  # Turn on sphinx.ext.autosummary
 # autosummary_imported_members = True
 # autosummary_generate_overwrite = True
 
+# Keep source backlinks in the module that defines each object.
+viewcode_follow_imported_members = False
+
 #
 # sphinx.ext.intersphinx
 #
