@@ -21,6 +21,7 @@
 
 
 #include "include/bareos.h"
+#include <cstring>
 #include <format>
 #include "crud_storage.h"
 #include "lib/berrno.h"
