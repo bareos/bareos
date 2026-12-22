@@ -81,8 +81,8 @@ struct connection_builder {
 
       return server;
     } catch (const std::exception& e) {
-      // DebugLog(50, FMT_STRING("could not attach socket {} to server:
-      // Err={}"),
+      // DebugLog(50, "could not attach socket {} to server:
+      // Err={}",
       //          sockfd, e.what());
       return std::nullopt;
     } catch (...) {
@@ -189,7 +189,7 @@ struct plugin_thread {
     auto& cached = cached_events.emplace_back();
     cached.event = *event;
     if (size != 0) {
-      DebugLog(100, FMT_STRING("caching data of size {} (event = {})"), size,
+      DebugLog(100, "caching data of size {} (event = {})", size,
                event->eventType);
       cached.data.assign(static_cast<const char*>(value),
                          static_cast<const char*>(value) + size);
@@ -229,14 +229,14 @@ struct plugin_thread {
       fprintf(stderr, "WaitForReady failed.\n");
       return;
     }
-    DebugLog(100, FMT_STRING("plugin thread starting (ctx={})..."),
+    DebugLog(100, "plugin thread starting (ctx={})...",
              (void*)&pctx);
     for (;;) {
       std::optional cb = out.get();
       if (!cb) { break; }
       (*cb)(&pctx);
     }
-    DebugLog(100, FMT_STRING("plugin thread stopping (ctx={})..."),
+    DebugLog(100, "plugin thread stopping (ctx={})...",
              (void*)&pctx);
   }
 
@@ -575,7 +575,7 @@ bRC Wrapper_registerBareosEvents(PluginContext* ctx, int nr_events, ...)
       events.push_back(*event);
       event_mask |= 1 << event_num;
     } else {
-      JobLog(bc::JMSG_ERROR, FMT_STRING("bad event nr {}"), event_num);
+      JobLog(bc::JMSG_ERROR, "bad event nr {}", event_num);
       return bRC_Error;
     }
   }
@@ -600,7 +600,7 @@ bRC Wrapper_unregisterBareosEvents(PluginContext* ctx, int nr_events, ...)
       event_mask |= 1 << event_num;
       events.push_back(*event);
     } else {
-      JobLog(bc::JMSG_ERROR, FMT_STRING("bad event nr {}"), event_num);
+      JobLog(bc::JMSG_ERROR, "bad event nr {}", event_num);
       return bRC_Error;
     }
   }
@@ -730,7 +730,7 @@ bRC Wrapper_getBareosValue(PluginContext*, bVariable var, void* value)
       *(bool*)value = *res;
     } break;
     default: {
-      JobLog(bc::JMSG_ERROR, FMT_STRING("bad bVariable {}"), int(var));
+      JobLog(bc::JMSG_ERROR, "bad bVariable {}", int(var));
       return bRC_Error;
     } break;
   }
@@ -825,7 +825,7 @@ bRC Wrapper_setBareosValue(PluginContext*, bVariable var, const void* value)
       if (!res) { return bRC_Error; }
     } break;
     default: {
-      JobLog(bc::JMSG_ERROR, FMT_STRING("bad bVariable {}"), int(var));
+      JobLog(bc::JMSG_ERROR, "bad bVariable {}", int(var));
       return bRC_Error;
     } break;
   }
@@ -889,7 +889,7 @@ bRC Wrapper_JobMessage(PluginContext*,
   va_copy(copy, args);
   auto len = vsnprintf(nullptr, 0, fmt, copy);
   if (len < 0) {
-    JobLog(bc::JMSG_ERROR, FMT_STRING("error while formatting message '{}'"),
+    JobLog(bc::JMSG_ERROR, "error while formatting message '{}'",
            fmt);
     va_end(copy);
     va_end(args);
@@ -901,8 +901,8 @@ bRC Wrapper_JobMessage(PluginContext*,
   auto len2 = vsnprintf(message.data(), message.size(), fmt, args);
   if (len2 != len) {
     JobLog(bc::JMSG_ERROR,
-           FMT_STRING("error while formatting message '{}' (first and second "
-                      "parse lengths do not match up)"),
+           "error while formatting message '{}' (first and second "
+                      "parse lengths do not match up)",
            fmt);
     va_end(args);
     return bRC_Error;
@@ -910,7 +910,7 @@ bRC Wrapper_JobMessage(PluginContext*,
   va_end(args);
   if (!gtype) {
     JobLog(bc::JMSG_ERROR,
-           FMT_STRING("unknown job message type {} (message = '{}')"), type,
+           "unknown job message type {} (message = '{}')", type,
            message);
     return bRC_Error;
   }
@@ -929,7 +929,7 @@ bRC Wrapper_DebugMessage(PluginContext*,
   va_copy(copy, args);
   auto len = vsnprintf(nullptr, 0, fmt, copy);
   if (len < 0) {
-    JobLog(bc::JMSG_ERROR, FMT_STRING("error while formatting message '{}'"),
+    JobLog(bc::JMSG_ERROR, "error while formatting message '{}'",
            fmt);
     va_end(copy);
     va_end(args);
@@ -941,8 +941,8 @@ bRC Wrapper_DebugMessage(PluginContext*,
   auto len2 = vsnprintf(message.data(), message.size(), fmt, args);
   if (len2 != len) {
     JobLog(bc::JMSG_ERROR,
-           FMT_STRING("error while formatting message '{}' (first and second "
-                      "parse lengths do not match up)"),
+           "error while formatting message '{}' (first and second "
+                      "parse lengths do not match up)",
            fmt);
     va_end(args);
     return bRC_Error;
@@ -955,7 +955,7 @@ bRC Wrapper_checkChanges(PluginContext*, save_pkt* sp)
 {
   std::optional ft = to_grpc(sp->type);
   if (!ft) {
-    JobLog(bc::JMSG_ERROR, FMT_STRING("could not convert {} to filetype"),
+    JobLog(bc::JMSG_ERROR, "could not convert {} to filetype",
            sp->type);
     return bRC_Error;
   }
@@ -1173,7 +1173,7 @@ bRC Wrapper_handlePluginEvent(PluginContext* outer_ctx,
                               std::size_t size)
 {
   return plugin_run(outer_ctx, [event, value, size](PluginContext* ctx) {
-    DebugLog(100, FMT_STRING("handling event of type \"{}\" ({})"),
+    DebugLog(100, "handling event of type \"{}\" ({})",
              event_type_to_str(event->eventType), event->eventType);
 
 
@@ -1181,11 +1181,11 @@ bRC Wrapper_handlePluginEvent(PluginContext* outer_ctx,
       case bEventRestoreObject: {
         auto* rop = reinterpret_cast<restore_object_pkt*>(value);
         std::string_view cmd{rop->plugin_name};
-        DebugLog(100, FMT_STRING("got cmd string \"{}\""), cmd);
+        DebugLog(100, "got cmd string \"{}\"", cmd);
         std::optional pstring = inferior_setup(ctx, cmd);
         if (!pstring) { return bRC_Error; }
 
-        DebugLog(100, FMT_STRING("using cmd string \"{}\" for the plugin"),
+        DebugLog(100, "using cmd string \"{}\" for the plugin",
                  pstring.value());
 
         auto* old = rop->plugin_name;
@@ -1204,41 +1204,41 @@ bRC Wrapper_handlePluginEvent(PluginContext* outer_ctx,
         [[fallthrough]];
       case bEventNewPluginOptions: {
         std::string cmd{(char*)value};
-        DebugLog(100, FMT_STRING("got cmd string \"{}\""), cmd);
+        DebugLog(100, "got cmd string \"{}\"", cmd);
         std::optional pstring = inferior_setup(ctx, cmd);
         if (!pstring) { return bRC_Error; }
 
-        DebugLog(100, FMT_STRING("using cmd string \"{}\" for the plugin"),
+        DebugLog(100, "using cmd string \"{}\" for the plugin",
                  pstring.value());
 
         auto* thrd
             = reinterpret_cast<plugin_thread*>(ctx->core_private_context);
         auto cached = thrd->clear_cached_events();
 
-        DebugLog(100, FMT_STRING("inserting {} cached events ({:x})"),
+        DebugLog(100, "inserting {} cached events ({:x})",
                  cached.size(), thrd->allowed_events());
 
         bool cached_err = false;
         for (auto& cached_event : cached) {
           if (!thrd->is_event_allowed(cached_event.type())) {
-            DebugLog(100, FMT_STRING("skipping cached {}-event ({})"),
+            DebugLog(100, "skipping cached {}-event ({})",
                      cached_event.type()->eventType, cached_event.value());
             continue;
           }
 
 
-          DebugLog(100, FMT_STRING("inserting cached {}-event ({})"),
+          DebugLog(100, "inserting cached {}-event ({})",
                    cached_event.type()->eventType, cached_event.value());
           if (plugin_funs->handlePluginEvent(ctx, cached_event.type(),
                                              cached_event.value())
               == bRC_Error) {
-            DebugLog(100, FMT_STRING(" ... lead to failure"));
+            DebugLog(100, " ... lead to failure");
             cached_err = true;
           }
         }
 
-        DebugLog(100, FMT_STRING("plugin funs = {}"), (void*)plugin_funs);
-        DebugLog(100, FMT_STRING("handle plugin events = {}"),
+        DebugLog(100, "plugin funs = {}", (void*)plugin_funs);
+        DebugLog(100, "handle plugin events = {}",
                  (void*)plugin_funs->handlePluginEvent);
         auto result = plugin_funs->handlePluginEvent(ctx, event,
                                                      (void*)pstring->data());
@@ -1252,21 +1252,21 @@ bRC Wrapper_handlePluginEvent(PluginContext* outer_ctx,
     auto* thrd = reinterpret_cast<plugin_thread*>(ctx->core_private_context);
     if (!plugin_funs) {
       DebugLog(100,
-               FMT_STRING("inferior not setup yet, so we cache event {} ({})"),
+               "inferior not setup yet, so we cache event {} ({})",
                event->eventType, (void*)thrd);
 
       if (!thrd->cache_event(event, value, size)) {
-        DebugLog(100, FMT_STRING("could not cache event {}"), event->eventType);
+        DebugLog(100, "could not cache event {}", event->eventType);
         return bRC_Error;
       }
-      DebugLog(100, FMT_STRING("cached {} ({})"), event->eventType,
+      DebugLog(100, "cached {} ({})", event->eventType,
                (void*)thrd);
 
       return bRC_OK;
     }
 
     if (!thrd->is_event_allowed(event)) {
-      DebugLog(100, FMT_STRING("skipping cached {}-event ({})"),
+      DebugLog(100, "skipping cached {}-event ({})",
                event->eventType, value);
       return bRC_OK;
     }
@@ -1424,7 +1424,7 @@ std::optional<std::string_view> inferior_setup(PluginContext* ctx,
     auto ires = cmd.find_first_of(":");
     if (ires == cmd.npos) {
       JobLog(bc::JMSG_ERROR,
-             FMT_STRING("bad command string (no inferior name): {}"), cmd);
+             "bad command string (no inferior name): {}", cmd);
       return std::nullopt;
     }
     auto plugin_name = cmd.substr(0, ires);
@@ -1435,11 +1435,11 @@ std::optional<std::string_view> inferior_setup(PluginContext* ctx,
     bool have_python = false;
     if (plugin_name >= python_prefix
         && plugin_name.size() <= python_prefix.size() + 1) {
-      DebugLog(100, FMT_STRING("detected {} as python"), plugin_name);
+      DebugLog(100, "detected {} as python", plugin_name);
       have_python = true;
     }
 
-    JobLog(bc::JMSG_INFO, FMT_STRING("selected inferior: {}"), plugin_name);
+    JobLog(bc::JMSG_INFO, "selected inferior: {}", plugin_name);
 
     ctx->plugin = &plugin_data;
 
@@ -1460,24 +1460,24 @@ std::optional<std::string_view> inferior_setup(PluginContext* ctx,
     }
 
     auto candidates_string = join(candidates);
-    DebugLog(100, FMT_STRING("loading inferior from candidates: {}"),
+    DebugLog(100, "loading inferior from candidates: {}",
              candidates_string);
 
     void* inferior_lib = nullptr;
 
     for (auto& candidate : candidates) {
-      DebugLog(100, FMT_STRING("loading inferior from path '{}'"), candidate);
+      DebugLog(100, "loading inferior from path '{}'", candidate);
 
       inferior_lib = dlopen(candidate.c_str(), RTLD_NOW | RTLD_GLOBAL);
 
       if (inferior_lib) {
-        DebugLog(100, FMT_STRING("loaded {} at {}"), candidate, inferior_lib);
+        DebugLog(100, "loaded {} at {}", candidate, inferior_lib);
         break;
       }
     }
 
     if (!inferior_lib) {
-      JobLog(bc::JMSG_ERROR, FMT_STRING("could not load inferior. Tried {}"),
+      JobLog(bc::JMSG_ERROR, "could not load inferior. Tried {}",
              candidates_string);
       return std::nullopt;
     }
@@ -1485,12 +1485,12 @@ std::optional<std::string_view> inferior_setup(PluginContext* ctx,
     void* load_plugin = dlsym(inferior_lib, "loadPlugin");
 
     if (!load_plugin) {
-      JobLog(bc::JMSG_ERROR, FMT_STRING("could not find loadPlugin: Err={}"),
+      JobLog(bc::JMSG_ERROR, "could not find loadPlugin: Err={}",
              std::string_view{strerror(errno)});
       return std::nullopt;
     }
 
-    DebugLog(100, FMT_STRING("found loadPlugin at {}"), load_plugin);
+    DebugLog(100, "found loadPlugin at {}", load_plugin);
 
     using load_plugin_type
         = bRC(filedaemon::PluginApiDefinition*,
@@ -1505,15 +1505,15 @@ std::optional<std::string_view> inferior_setup(PluginContext* ctx,
     auto load_res = (*func)(&core_api, &core_funs, &plugin_info, &plugin_funs);
 
     if (load_res != bRC_OK) {
-      JobLog(bc::JMSG_ERROR, FMT_STRING("bad response to loadPlugin"));
+      JobLog(bc::JMSG_ERROR, "bad response to loadPlugin");
       return std::nullopt;
     }
 
     JobLog(bc::JMSG_INFO,
-           FMT_STRING("loaded inferior: {}\n"
+           "loaded inferior: {}\n"
                       "Version: {} ({})\n"
                       "Author: {}\n"
-                      "License: {}\n"),
+                      "License: {}\n",
            plugin_info->plugin_description, plugin_info->plugin_version,
            plugin_info->plugin_date, plugin_info->plugin_author,
            plugin_info->plugin_license);
@@ -1524,11 +1524,11 @@ std::optional<std::string_view> inferior_setup(PluginContext* ctx,
 
     auto new_res = plugin_funs->newPlugin(ctx);
     if (new_res != bRC_OK) {
-      JobLog(bc::JMSG_ERROR, FMT_STRING("bad response to newPlugin"));
+      JobLog(bc::JMSG_ERROR, "bad response to newPlugin");
       return std::nullopt;
     }
 
-    JobLog(bc::JMSG_INFO, FMT_STRING("loaded inferior successfully"));
+    JobLog(bc::JMSG_INFO, "loaded inferior successfully");
   }
 
   return cmd;
@@ -1583,29 +1583,29 @@ void HandleConnection(int server_sock, int client_sock, int io_sock)
     exit(1);
   }
 
-  DebugLog(100, FMT_STRING("setting up ..."));
+  DebugLog(100, "setting up ...");
   if (!setup()) {
-    DebugLog(50, FMT_STRING("setup failed"));
+    DebugLog(50, "setup failed");
     SetReady(false);
   } else {
     DebugLog(100,
-             FMT_STRING("... successfully.\nwaiting for server to finish ..."));
+             "... successfully.\nwaiting for server to finish ...");
     SetReady(true);
 
     barrier.wait();  // wait for the server to order a shutdown
 
-    DebugLog(100, FMT_STRING("grpc server finished: closing connections"));
+    DebugLog(100, "grpc server finished: closing connections");
   }
   // destroy the server before killing the plugin thread
-  DebugLog(100, FMT_STRING("shutdown - shutting down the grpc server"));
+  DebugLog(100, "shutdown - shutting down the grpc server");
   server->get()->Shutdown();
   // destroy the services (as they have a reference to the plugin_thread)
-  DebugLog(100, FMT_STRING("shutdown - stopping the server services"));
+  DebugLog(100, "shutdown - stopping the server services");
   services.clear();
   // finally destroy the plugin thread
-  DebugLog(100, FMT_STRING("shutdown - stopping plugin thread"));
+  DebugLog(100, "shutdown - stopping plugin thread");
   plugin.join();
-  DebugLog(100, FMT_STRING("shutdown - finished"));
+  DebugLog(100, "shutdown - finished");
   if (plugin_data.plugin_handle) { dlclose(plugin_data.plugin_handle); }
 }
 

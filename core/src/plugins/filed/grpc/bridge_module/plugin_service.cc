@@ -59,57 +59,57 @@ std::optional<int> receive_fd(int unix_socket, int expected_name)
 
   auto res = recvmsg(unix_socket, &msg, MSG_WAITALL | MSG_NOSIGNAL);
   if (res < 0) {
-    DebugLog(50, FMT_STRING("recvmsg failed ({}): Err={}"), res,
+    DebugLog(50, "recvmsg failed ({}): Err={}", res,
              strerror(errno));
     return std::nullopt;
   }
 
   if (res != sizeof(name_buf)) {
-    DebugLog(50, FMT_STRING("short message received (len = {})"), res);
+    DebugLog(50, "short message received (len = {})", res);
     name = -1;
   } else {
     static_assert(sizeof(name) == sizeof(name_buf));
     memcpy(&name, name_buf, sizeof(name));
-    DebugLog(100, FMT_STRING("received name = {}"), name);
+    DebugLog(100, "received name = {}", name);
   }
 
   if (name != expected_name && expected_name != -1) {
-    DebugLog(50, FMT_STRING("names do not match got = {}, expected = {}"), name,
+    DebugLog(50, "names do not match got = {}, expected = {}", name,
              expected_name);
     return std::nullopt;
   } else {
-    DebugLog(100, FMT_STRING("name {} matches expected {}"), name,
+    DebugLog(100, "name {} matches expected {}", name,
              expected_name);
   }
 
   auto* control = CMSG_FIRSTHDR(&msg);
 
   if (!control) {
-    DebugLog(50, FMT_STRING("no control msg received (len = {})"), res);
+    DebugLog(50, "no control msg received (len = {})", res);
     return std::nullopt;
   }
 
   if (control->cmsg_len != CMSG_LEN(sizeof(fd))) {
     DebugLog(50,
-             FMT_STRING("control msg is too small (len = {}, expected = {})"),
+             "control msg is too small (len = {}, expected = {})",
              control->cmsg_len, sizeof(fd));
     return std::nullopt;
   }
 
-  DebugLog(100, FMT_STRING("control msg {{type = {}, level = {}}}"),
+  DebugLog(100, "control msg {{type = {}, level = {}}}",
            control->cmsg_type, control->cmsg_level);
   const unsigned char* data = CMSG_DATA(control);
 
   // size checked above
   memcpy(&fd, data, sizeof(fd));
 
-  DebugLog(100, FMT_STRING("got fd = {}"), fd);
+  DebugLog(100, "got fd = {}", fd);
 
   if (fcntl(fd, F_GETFD) < 0) {
-    DebugLog(50, FMT_STRING("got bad fd = {}"), fd);
+    DebugLog(50, "got bad fd = {}", fd);
     return std::nullopt;
   } else {
-    DebugLog(100, FMT_STRING("got fd = {}"), fd);
+    DebugLog(100, "got fd = {}", fd);
     return std::make_optional(fd);
   }
 }
@@ -137,12 +137,12 @@ bool send_fd(int unix_socket, int fd)
   msg.msg_controllen = CMSG_SPACE(sizeof(fd));
 
   if (auto res = sendmsg(unix_socket, &msg, MSG_NOSIGNAL); res < 0) {
-    DebugLog(50, FMT_STRING("could not send fd {}. Err={}"), fd,
+    DebugLog(50, "could not send fd {}. Err={}", fd,
              strerror(errno));
     return false;
   }
 
-  DebugLog(50, FMT_STRING("sent fd {} to core. control len = {}/{}"), fd,
+  DebugLog(50, "sent fd {} to core. control len = {}/{}", fd,
            CMSG_LEN(sizeof(fd)), msg.msg_controllen);
   return true;
 }
@@ -165,9 +165,9 @@ auto PluginService::Setup(ServerContext*,
   if (!WaitForReady()) { return Status::CANCELLED; }
 
   if (!Register({events.data(), events.size()})) {
-    DebugLog(50, FMT_STRING("could not register events!"));
+    DebugLog(50, "could not register events!");
   } else {
-    DebugLog(100, FMT_STRING("managed to register my events!"));
+    DebugLog(100, "managed to register my events!");
   }
 
   if (funcs.newPlugin(ctx) != bRC_OK) {
@@ -414,7 +414,7 @@ auto PluginService::handlePluginEvent(
 {
   auto& event = request->to_handle();
 
-  DebugLog(100, FMT_STRING("got some {} event (num = {})"),
+  DebugLog(100, "got some {} event (num = {})",
            event_case_to_str(event.event_case()), int(event.event_case()));
 
   if (event.has_level()) {
@@ -432,7 +432,7 @@ auto PluginService::handlePluginEvent(
     response->set_res(to_grpc(res));
   } else if (event.has_job_end()) {
     auto& inner = event.job_end();
-    DebugLog(100, FMT_STRING("got job end event ({}). shutting down ..."),
+    DebugLog(100, "got job end event ({}). shutting down ...",
              inner.DebugString());
 
     filedaemon::bEvent e{filedaemon::bEventJobEnd};
@@ -443,7 +443,7 @@ auto PluginService::handlePluginEvent(
     shutdown.set_value();
   } else if (event.has_job_start()) {
     auto& inner = event.job_start();
-    DebugLog(100, FMT_STRING("got job start event ({})."), inner.DebugString());
+    DebugLog(100, "got job start event ({}).", inner.DebugString());
     filedaemon::bEvent e{filedaemon::bEventJobStart};
     auto res = funcs.handlePluginEvent(ctx, &e,
                                        const_cast<char*>(inner.data().c_str()),
@@ -614,7 +614,7 @@ auto PluginService::handlePluginEvent(
   }
 
   if (response->res() == bp::RETURN_CODE_UNSPECIFIED) {
-    std::string emsg = std::format(FMT_STRING("i lied about handling event {}"),
+    std::string emsg = std::format("i lied about handling event {}",
                                    int(event.event_case()));
 
     return Status(grpc::StatusCode::UNIMPLEMENTED, emsg);
@@ -660,7 +660,7 @@ auto PluginService::startBackupFile(ServerContext*,
     }
   }
 
-  DebugLog(100, FMT_STRING("received save packet of type {}"), sp.type);
+  DebugLog(100, "received save packet of type {}", sp.type);
 
   auto type = to_grpc(sp.type);
 
@@ -716,21 +716,21 @@ auto PluginService::startBackupFile(ServerContext*,
         } else if constexpr (std::is_same_v<T, UnhandledType>) {
           switch (arg) {
             case UnhandledType::Unknown: {
-              JobLog(bc::JMSG_ERROR, FMT_STRING("unknown file type {}"),
+              JobLog(bc::JMSG_ERROR, "unknown file type {}",
                      sp.type);
               return Status(grpc::StatusCode::INTERNAL, "unknown file type");
             } break;
             case UnhandledType::Plugin: {
               JobLog(bc::JMSG_INFO,
-                     FMT_STRING("ignoring file of type 'Plugin'"));
+                     "ignoring file of type 'Plugin'");
             } break;
             case UnhandledType::Base: {
               JobLog(bc::JMSG_INFO,
-                     FMT_STRING("ignoring file of type 'Plugin'"));
+                     "ignoring file of type 'Plugin'");
             } break;
             case UnhandledType::DirectoryStart: {
               JobLog(bc::JMSG_INFO,
-                     FMT_STRING("ignoring file of type 'DirectoryStart'"));
+                     "ignoring file of type 'DirectoryStart'");
             } break;
           }
 
@@ -854,7 +854,7 @@ static bool full_read(int fd, char* data, size_t size)
   size_t bytes_read = 0;
   while (bytes_read < size) {
     auto res = read(fd, data + bytes_read, size - bytes_read);
-    DebugLog(100, FMT_STRING("read(fd = {}, buffer = {}, count = {}) -> {}"),
+    DebugLog(100, "read(fd = {}, buffer = {}, count = {}) -> {}",
              fd, (void*)(data + bytes_read), size - bytes_read, res);
     if (res < 0) { return false; }
     bytes_read += res;
@@ -905,7 +905,7 @@ auto PluginService::FileRead(ServerContext*,
 
   if (auto error = nb_io.error()) {
     JobLog(bc::JMSG_ERROR,
-           FMT_STRING("could not set fd {} as nonblocking: Err={}"), io,
+           "could not set fd {} as nonblocking: Err={}", io,
            strerror(error.value()));
     return Status(grpc::StatusCode::INTERNAL,
                   "could not set socket to be not blocking");
@@ -926,20 +926,20 @@ auto PluginService::FileRead(ServerContext*,
         int poll_res = poll(&pfd, 1, 5 * 1000);
         if (poll_res < 0) {
           JobLog(bc::JMSG_ERROR,
-                 FMT_STRING("could not write missing {} bytes to io socket {} "
-                            "as poll failed: Err={}"),
+                 "could not write missing {} bytes to io socket {} "
+                            "as poll failed: Err={}",
                  pkt.status - bytes_sent, io, strerror(errno));
           return Status(grpc::StatusCode::INTERNAL, "io socket full");
         } else if (poll_res == 0) {
           JobLog(bc::JMSG_ERROR,
-                 FMT_STRING("could not write missing {} bytes to io socket {} "
-                            "after waiting {}ms for data to become available"),
+                 "could not write missing {} bytes to io socket {} "
+                            "after waiting {}ms for data to become available",
                  pkt.status - bytes_sent, io, timeout);
           return Status(grpc::StatusCode::INTERNAL, "io socket full");
         }
       } else {
         JobLog(bc::JMSG_ERROR,
-               FMT_STRING("could not write {} bytes to io socket {}: Err={}"),
+               "could not write {} bytes to io socket {}: Err={}",
                pkt.status - bytes_sent, io, strerror(errno));
         return Status(grpc::StatusCode::INTERNAL,
                       "io socket write not successful");
@@ -951,7 +951,7 @@ auto PluginService::FileRead(ServerContext*,
 
   nb_io.reset();
   if (auto io_error = nb_io.error()) {
-    JobLog(bc::JMSG_ERROR, FMT_STRING("could not reset fd {} flags: Err={}"),
+    JobLog(bc::JMSG_ERROR, "could not reset fd {} flags: Err={}",
            io, strerror(io_error.value()));
     return Status(grpc::StatusCode::INTERNAL, "could not reset socket flags");
   }
@@ -1004,7 +1004,7 @@ auto PluginService::createFile(ServerContext*,
   auto type = from_grpc(request->ft());
 
   if (!type) {
-    JobLog(bc::JMSG_ERROR, FMT_STRING("received unknown file type {}"),
+    JobLog(bc::JMSG_ERROR, "received unknown file type {}",
            int(request->ft()));
     return Status(grpc::StatusCode::FAILED_PRECONDITION, "unknown file type");
   }
@@ -1012,7 +1012,7 @@ auto PluginService::createFile(ServerContext*,
   rp.type = type.value();
   if (request->stats().size() != sizeof(rp.statp)) {
     JobLog(bc::JMSG_ERROR,
-           FMT_STRING("bad stats value (size = {}, should be {})"),
+           "bad stats value (size = {}, should be {})",
            request->stats().size(), sizeof(rp.statp));
     return Status(grpc::StatusCode::INVALID_ARGUMENT, "bad stats value");
   }
@@ -1040,7 +1040,7 @@ auto PluginService::createFile(ServerContext*,
       rp.replace = REPLACE_ALWAYS;
     } break;
     default: {
-      JobLog(bc::JMSG_ERROR, FMT_STRING("bad replace value {}"),
+      JobLog(bc::JMSG_ERROR, "bad replace value {}",
              int(request->replace()));
       return Status(grpc::StatusCode::INVALID_ARGUMENT, "bad replace value");
     } break;

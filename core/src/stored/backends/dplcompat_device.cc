@@ -44,7 +44,7 @@ static constexpr int debug_trace = 120;
 
 std::string get_chunk_name(storagedaemon::chunk_io_request* request)
 {
-  return std::format(FMT_STRING("{:04d}"), request->chunk);
+  return std::format("{:04d}", request->chunk);
 }
 bool is_chunk_name(const std::string& name)
 {
@@ -66,7 +66,7 @@ void throw_if_junk(const std::string& str, size_t pos = 0)
   if (auto iter = std::find_if_not(str.begin() + pos, str.end(), b_isjunkchar);
       iter != str.end()) {
     throw std::invalid_argument{std::format(
-        FMT_STRING("unparsable character '{0}' (0x{0:x}) at pos {1}"), *iter,
+        "unparsable character '{0}' (0x{0:x}) at pos {1}", *iter,
         iter - str.begin())};
   }
 }
@@ -124,7 +124,7 @@ void convert_size(uint64_t& to, const std::string& from)
 {
   if (!size_to_uint64(from.c_str(), &to)) {
     throw std::invalid_argument(std::format(
-        FMT_STRING("value '{}' is not a valid size specification"), from));
+        "value '{}' is not a valid size specification", from));
   }
 }
 
@@ -138,7 +138,7 @@ tl::expected<utl::options*, std::string> convert(
   auto node_handle = options->extract(key);
   if (node_handle.empty()) {
     return tl::unexpected(
-        std::format(FMT_STRING("no value provided for option '{}'\n"), key));
+        std::format("no value provided for option '{}'\n", key));
   }
   auto value = node_handle.mapped();
 
@@ -146,15 +146,15 @@ tl::expected<utl::options*, std::string> convert(
     converter(target, value);
   } catch (const std::invalid_argument& e) {
     return tl::unexpected(
-        std::format(FMT_STRING("invalid argument '{}' for option '{}': {}\n"),
+        std::format("invalid argument '{}' for option '{}': {}\n",
                     value, key, e.what()));
   } catch (const std::out_of_range& e) {
     return tl::unexpected(std::format(
-        FMT_STRING("value '{}' for option '{}' is out of range: {}\n"), value,
+        "value '{}' for option '{}' is out of range: {}\n", value,
         key, e.what()));
   } catch (const gsl::narrowing_error& e) {
     return tl::unexpected(std::format(
-        FMT_STRING("value '{}' for option '{}' would be truncated: {}\n"),
+        "value '{}' for option '{}' would be truncated: {}\n",
         value, key, e.what()));
   }
   return options;
@@ -204,16 +204,16 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
 {
   auto res = utl::parse_options(dev_options);
   if (std::holds_alternative<utl::error>(res)) {
-    return tl::unexpected(std::format(FMT_STRING("device option error: {}\n"),
+    return tl::unexpected(std::format("device option error: {}\n",
                                       std::get<utl::error>(res)));
   }
   auto options = std::get<utl::options>(res);
 
   // apply default values
   options.merge(utl::options(option_defaults));
-  utl::Dfmt(debug_info, FMT_STRING("dev_options: {}"), dev_options);
+  utl::Dfmt(debug_info, "dev_options: {}", dev_options);
   for (const auto& [key, value] : options) {
-    utl::Dfmt(debug_trace, FMT_STRING("'{}' = '{}'"), key, value);
+    utl::Dfmt(debug_trace, "'{}' = '{}'", key, value);
   }
   std::string program;
   uint32_t program_timeout{0};
@@ -234,7 +234,7 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
     return tl::unexpected("Option 'program' is required\n"s);
   }
 
-  utl::Dfmt(debug_trace, FMT_STRING("configured chunksize in bytes: {}"),
+  utl::Dfmt(debug_trace, "configured chunksize in bytes: {}",
             chunk_size_);
 
   if (auto result = m_storage.set_program(program); !result) { return result; }
@@ -248,13 +248,13 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
       if (auto value = fetch_value(options, option_name);
           value && !m_storage.set_option(option_name, *value)) {
         return tl::unexpected(
-            std::format(FMT_STRING("Error setting option '{}' to '{}'\n"),
+            std::format("Error setting option '{}' to '{}'\n",
                         option_name, *value));
       }
     }
   } else {
     return tl::unexpected(
-        std::format(FMT_STRING("Cannot get supported options.\nCause: {}\n"),
+        std::format("Cannot get supported options.\nCause: {}\n",
                     supported_options.error()));
   }
 
@@ -263,7 +263,7 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
     BStringList option_names;
     for (const auto& [name, value] : options) { option_names.push_back(name); }
     return tl::unexpected(
-        std::format(FMT_STRING("Unknown options encountered: {}\n"),
+        std::format("Unknown options encountered: {}\n",
                     option_names.Join(", ")));
   }
   return {};
@@ -280,17 +280,17 @@ bool DropletCompatibleDevice::FlushRemoteChunk(chunk_io_request* request)
   const std::string_view obj_name{request->volname};
   const std::string obj_chunk = get_chunk_name(request);
   if (request->wbuflen == 0) {
-    utl::Dfmt(debug_info, FMT_STRING("Not flushing empty chunk {}/{})"),
+    utl::Dfmt(debug_info, "Not flushing empty chunk {}/{})",
               obj_name, obj_chunk);
     return true;
   }
-  utl::Dfmt(debug_trace, FMT_STRING("Flushing chunk {}/{}"), obj_name,
+  utl::Dfmt(debug_trace, "Flushing chunk {}/{}", obj_name,
             obj_chunk);
 
   auto inflight_lease = getInflightLease(request);
   if (!inflight_lease) {
     utl::Dfmt(debug_info,
-              FMT_STRING("Could not acquire inflight lease for {}/{}"),
+              "Could not acquire inflight lease for {}/{}",
               obj_name, obj_chunk);
     return false;
   }
@@ -308,14 +308,14 @@ bool DropletCompatibleDevice::FlushRemoteChunk(chunk_io_request* request)
   if (obj_stat && obj_stat->size > request->wbuflen) {
     utl::Dfmt(
         debug_info,
-        FMT_STRING("Not uploading chunk {} with size {}, as chunk with size "
-                   "{} is already present"),
+        "Not uploading chunk {} with size {}, as chunk with size "
+                   "{} is already present",
         obj_name, request->wbuflen, obj_stat->size);
     return true;
   }
 
   auto obj_data = gsl::span{request->buffer, request->wbuflen};
-  utl::Dfmt(debug_info, FMT_STRING("Uploading {} bytes of data"),
+  utl::Dfmt(debug_info, "Uploading {} bytes of data",
             request->wbuflen);
   if (auto result = m_storage.upload(obj_name, obj_chunk, obj_data)) {
     return true;
@@ -331,7 +331,7 @@ bool DropletCompatibleDevice::ReadRemoteChunk(chunk_io_request* request)
 {
   const std::string_view obj_name{request->volname};
   const std::string obj_chunk = get_chunk_name(request);
-  utl::Dfmt(debug_trace, FMT_STRING("Reading chunk {}/{}"), obj_name.data(),
+  utl::Dfmt(debug_trace, "Reading chunk {}/{}", obj_name.data(),
             obj_chunk.data());
 
   // check object metadata
@@ -447,7 +447,7 @@ boffset_t DropletCompatibleDevice::d_lseek(DeviceControlRecord*,
 
       volumesize = ChunkedVolumeSize();
 
-      utl::Dfmt(debug_info, FMT_STRING("Current volumesize: {}"), volumesize);
+      utl::Dfmt(debug_info, "Current volumesize: {}", volumesize);
 
       if (volumesize >= 0) {
         offset_ = volumesize + offset;

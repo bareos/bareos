@@ -87,7 +87,7 @@ struct connection_builder {
 
       opt_server = builder.BuildAndStart();
     } catch (const std::exception& e) {
-      std::cerr << std::format(FMT_STRING("could not start server: Err={}"),
+      std::cerr << std::format("could not start server: Err={}",
                                e.what())
                 << std::endl;
       opt_server.reset();
@@ -363,11 +363,11 @@ void HandleConnection(int server_sock, int client_sock, int io_sock)
    * requests, as these requests will use the global con variable! */
   con->connect(server_sock);
 
-  DebugLog(100, FMT_STRING("waiting for server to finish ..."));
+  DebugLog(100, "waiting for server to finish ...");
 
   barrier.wait();
 
-  DebugLog(100, FMT_STRING("grpc server finished: closing connections"));
+  DebugLog(100, "grpc server finished: closing connections");
   con.reset();
 }
 
