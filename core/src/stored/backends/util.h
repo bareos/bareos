@@ -26,6 +26,7 @@
 #include <string>
 #include <map>
 #include <variant>
+#include <format>
 #include <fmt/format.h>
 #include <lib/message.h>
 #include <lib/source_location.h>

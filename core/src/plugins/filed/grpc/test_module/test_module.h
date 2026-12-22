@@ -28,6 +28,7 @@
 #include "bareos.grpc.pb.h"
 #include "bareos.pb.h"
 
+#include <format>
 #include <fmt/format.h>
 
 namespace bc = bareos::core;

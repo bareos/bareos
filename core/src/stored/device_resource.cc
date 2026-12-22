@@ -24,6 +24,7 @@
 #include "lib/parse_conf.h"
 #include "stored/device_resource.h"
 #include "stored/stored_globals.h"
+#include <format>
 #include <fmt/format.h>
 
 namespace storagedaemon {

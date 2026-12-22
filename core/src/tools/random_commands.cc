@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <random>
 #include <string_view>
+#include <format>
 #include <fmt/format.h>
 #include <sstream>
 #include <span>

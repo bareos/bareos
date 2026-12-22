@@ -22,6 +22,7 @@
 #define FMT_ENFORCE_COMPILE_STRING
 
 #include "include/bareos.h"
+#include <format>
 #include <fmt/format.h>
 #include "crud_storage.h"
 #include "lib/berrno.h"

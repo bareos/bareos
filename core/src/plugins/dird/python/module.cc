@@ -22,6 +22,7 @@
 #include "common.h"
 #include "common_module.h"
 #include "module.h"
+#include <format>
 #include "fmt/format.h"
 #include "lib/source_location.h"
 

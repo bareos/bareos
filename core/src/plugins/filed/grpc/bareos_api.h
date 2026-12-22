@@ -25,6 +25,7 @@
 #include "include/bareos.h"
 #include "filed/fd_plugins.h"
 
+#include <format>
 #include <fmt/format.h>
 
 namespace internal {
