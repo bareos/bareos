@@ -17,6 +17,7 @@ DynamicUser=yes
 RuntimeDirectory=bareos-webui-nginx
 ExecStartPre=/usr/sbin/nginx -t -q -c /etc/bareos-webui-nginx/nginx.conf
 ExecStart=/usr/sbin/nginx -c /etc/bareos-webui-nginx/nginx.conf
+ExecReload=/usr/sbin/nginx -t -q -c /etc/bareos-webui-nginx/nginx.conf
 ExecReload=/bin/kill -HUP $MAINPID
 KillSignal=SIGQUIT
 TimeoutStopSec=10
