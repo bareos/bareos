@@ -27,7 +27,6 @@
 #include "filed/fd_plugins.h"
 
 #include <format>
-#include <fmt/format.h>
 #include <optional>
 
 #include "bareos_api.h"

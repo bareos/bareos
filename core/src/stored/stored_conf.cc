@@ -27,7 +27,6 @@
  */
 
 #include "include/bareos.h"
-#include <fmt/core.h>
 
 #include "stored/stored_conf.h"
 #include "stored/autochanger_resource.h"

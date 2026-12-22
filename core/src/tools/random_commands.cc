@@ -24,7 +24,6 @@
 #include <random>
 #include <string_view>
 #include <format>
-#include <fmt/format.h>
 #include <cstdio>
 #include <sstream>
 #include <span>

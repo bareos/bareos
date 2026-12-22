@@ -22,7 +22,6 @@
 
 #include "include/bareos.h"
 #include <format>
-#include <fmt/format.h>
 #include "crud_storage.h"
 #include "lib/berrno.h"
 #include "lib/bpipe.h"

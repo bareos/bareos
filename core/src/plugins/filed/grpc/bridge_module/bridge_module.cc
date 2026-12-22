@@ -43,7 +43,6 @@
 #include <lib/channel.h>
 
 #include <format>
-#include <fmt/format.h>
 #include <condition_variable>
 #include <cstdarg>
 #include <future>

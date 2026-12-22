@@ -30,7 +30,6 @@
 #include <string>
 #include <optional>
 #include <format>
-#include <fmt/format.h>
 #include <gsl/gsl>
 #include "util.h"
 

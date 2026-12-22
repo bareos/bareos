@@ -30,7 +30,6 @@
 #include <grpcpp/server_posix.h>
 
 #include <format>
-#include <fmt/format.h>
 #include <condition_variable>
 #include <future>
 #include <clocale>

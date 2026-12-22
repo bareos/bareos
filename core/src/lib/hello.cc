@@ -23,7 +23,6 @@
 #include "include/version_numbers.h"
 #include "lib/util.h"
 #include <format>
-#include <fmt/format.h>
 #include "include/version_hex.h"
 
 struct bashed_printer {

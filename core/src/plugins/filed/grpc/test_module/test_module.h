@@ -29,7 +29,6 @@
 #include "bareos.pb.h"
 
 #include <format>
-#include <fmt/format.h>
 
 namespace bc = bareos::core;
 namespace bco = bareos::common;

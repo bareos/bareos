@@ -25,7 +25,6 @@
 #include <chrono>
 #include <stdexcept>
 #include <format>
-#include <fmt/format.h>
 #include <optional>
 
 #include <gsl/narrow>
