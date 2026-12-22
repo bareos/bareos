@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - prepare bareos-27: remove PHP-based WebUI, cleanup matrix [PR #2984]
+- Improve statefile parser [PR #2972]
 
 ## [26.0.0] - 2026-12-16
 
@@ -2521,6 +2522,7 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2961]: https://github.com/bareos/bareos/pull/2961
 [PR #2962]: https://github.com/bareos/bareos/pull/2962
 [PR #2963]: https://github.com/bareos/bareos/pull/2963
+[PR #2972]: https://github.com/bareos/bareos/pull/2972
 [PR #2974]: https://github.com/bareos/bareos/pull/2974
 [PR #2975]: https://github.com/bareos/bareos/pull/2975
 [PR #2978]: https://github.com/bareos/bareos/pull/2978
