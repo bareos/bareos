@@ -554,7 +554,8 @@ int PrepareTapeSupport(const SetupContext& context,
 }
 
 std::string BuildRepoOsPath(const std::string& distro,
-                            const std::string& version)
+                            const std::string& version,
+                            const std::string& bareos_release)
 {
   if (IsElDistro(distro)) return "EL_" + MajorVersion(version);
   if (distro == "opensuse-tumbleweed") {
@@ -564,7 +565,14 @@ std::string BuildRepoOsPath(const std::string& distro,
   if (distro == "opensuse-leap" || distro == "sles") {
     return "SUSE_" + MajorVersion(version);
   }
-  if (distro == "ubuntu") return "xUbuntu_" + version;
+  if (distro == "ubuntu") {
+    if (!bareos_release.empty() && !IsNumericVersion(bareos_release)) {
+      throw std::invalid_argument("Invalid Bareos repository release");
+    }
+    const bool legacy
+        = !bareos_release.empty() && IsNewerVersion("26", bareos_release);
+    return (legacy ? "xUbuntu_" : "Ubuntu_") + version;
+  }
   return CapFirst(distro) + "_" + version;
 }
 
@@ -574,17 +582,18 @@ SetupCommand BuildAddRepoCmd(const std::string& distro,
                              bool read_curl_config_from_stdin,
                              const std::string& release)
 {
-  return BuildAddRepoCmdForPath(BuildRepoOsPath(distro, version), repo_type,
-                                read_curl_config_from_stdin, release);
+  return BuildAddRepoCmdForPath(
+      BuildRepoOsPath(distro, version,
+                      repo_type == "subscription" ? release : ""),
+      repo_type, read_curl_config_from_stdin, release);
 }
 
 const std::vector<std::string>& KnownRepoOsPaths()
 {
   static const std::vector<std::string> paths{
-      "EL_10",         "EL_9",      "EL_8",          "Debian_13",
-      "Debian_12",     "Debian_11", "xUbuntu_26.04", "xUbuntu_24.04",
-      "xUbuntu_22.04", "Fedora_44", "Fedora_43",     "SUSE_16",
-      "SUSE_15",
+      "EL_10",     "EL_9",         "EL_8",         "Debian_13",    "Debian_12",
+      "Debian_11", "Ubuntu_26.04", "Ubuntu_24.04", "Ubuntu_22.04", "Fedora_44",
+      "Fedora_43", "SUSE_16",      "SUSE_15",
   };
   return paths;
 }
@@ -616,7 +625,7 @@ std::vector<std::string> SuggestRepoOsPaths(const OsInfo& info)
         || id == "opensuse-leap" || id == "opensuse-tumbleweed") {
       return "SUSE_";
     }
-    if (id == "ubuntu") return "xUbuntu_";
+    if (id == "ubuntu") return "Ubuntu_";
     if (id == "debian") return "Debian_";
     return {};
   };
@@ -632,7 +641,7 @@ std::vector<std::string> SuggestRepoOsPaths(const OsInfo& info)
   // match the version its family's repository is named after.
   const std::string guess
       = prefix
-        + (prefix == "xUbuntu_" ? info.version : MajorVersion(info.version));
+        + (prefix == "Ubuntu_" ? info.version : MajorVersion(info.version));
 
   std::vector<std::string> suggestions;
   const auto& known = KnownRepoOsPaths();

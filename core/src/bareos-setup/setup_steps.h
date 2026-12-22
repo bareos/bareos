@@ -139,10 +139,12 @@ SetupCommand BuildDirectorCatalogCheckCmd(PackageManager pkg_mgr);
 
 /**
  * Build the repository OS path segment for the detected distribution.
+ * An empty Bareos release uses the current community repository naming.
  * Throws if the distribution has no stable automatically supported path.
  */
 std::string BuildRepoOsPath(const std::string& distro,
-                            const std::string& version);
+                            const std::string& version,
+                            const std::string& bareos_release = {});
 
 /**
  * The repository OS paths published by Bareos that this installer supports.

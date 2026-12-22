@@ -416,6 +416,10 @@ static int RunWizard(SetupContext& context,
       context.Remove(repository_script);
       return 1;
     }
+    if (use_curl_config && !context.dry_run()
+        && IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
+      repo_os_path = BuildRepoOsPath(os.distro, os.version, release);
+    }
     std::cout << "Downloading the Bareos repository helper for " << repo_os_path
               << ".\n";
     auto add_repo_cmd = BuildAddRepoCmdForPath(repo_os_path, repository,

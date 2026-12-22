@@ -485,7 +485,7 @@ int InstallRepository(WsCodec& ws,
     throw std::runtime_error(
         "The detected platform changed. Reload the setup wizard.");
   }
-  const auto repo_os_path = ResolveRepoOsPath(os, requested_repo_os_path);
+  auto repo_os_path = ResolveRepoOsPath(os, requested_repo_os_path);
   if (repo_type != "community" && repo_type != "subscription") {
     throw std::runtime_error("Select a supported Bareos repository.");
   }
@@ -525,6 +525,10 @@ int InstallRepository(WsCodec& ws,
       = use_curl_config
             ? DiscoverSubscriptionRelease(ws, context, secrets, curl_config)
             : "";
+  if (use_curl_config && !context.setup.dry_run()
+      && IsSupportedSetupPlatform(os.distro, os.pkg_mgr)) {
+    repo_os_path = BuildRepoOsPath(os.distro, os.version, release);
+  }
   Output(ws,
          "Downloading the Bareos repository helper for " + repo_os_path + ".");
   auto command = BuildAddRepoCmdForPath(repo_os_path, repo_type,

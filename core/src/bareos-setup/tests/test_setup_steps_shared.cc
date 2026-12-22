@@ -1205,6 +1205,25 @@ TEST(BareosSetupTui, PreservesInteractiveCommunityDryRun)
   }
 }
 
+TEST(BareosSetupTui, PreviewsUbuntuSubscriptionRepository)
+{
+  FakeToolPath tools({}, false);
+  auto os = TestOs();
+  os.distro = "ubuntu";
+  os.version = "24.04";
+  std::istringstream input("no\nsubscription\n");
+  auto* original_input = std::cin.rdbuf(input.rdbuf());
+  testing::internal::CaptureStdout();
+  const int result = RunTuiWizardDryRunForTests(os);
+  std::cin.rdbuf(original_input);
+  const auto output = testing::internal::GetCapturedStdout();
+  EXPECT_EQ(result, 0);
+  EXPECT_NE(
+      output.find(
+          "/release/newest-release/Ubuntu_24.04/add_bareos_repositories.sh"),
+      std::string::npos);
+}
+
 TEST(BareosSetupCommandRunner, FindsToolPresentInPath)
 {
   // "sh" is guaranteed to exist on every supported Linux platform.
@@ -2199,7 +2218,32 @@ TEST(BareosSetupStepsShared, BuildsRhelRepositoryPath)
 
 TEST(BareosSetupStepsShared, BuildsUbuntuRepositoryPath)
 {
-  EXPECT_EQ(BuildRepoOsPath("ubuntu", "24.04"), "xUbuntu_24.04");
+  EXPECT_EQ(BuildRepoOsPath("ubuntu", "24.04"), "Ubuntu_24.04");
+}
+
+TEST(BareosSetupStepsShared, BuildsUbuntuRepositoryForSelectedBareosRelease)
+{
+  EXPECT_EQ(BuildAddRepoCmd("ubuntu", "24.04", "community").Argv().back(),
+            "https://download.bareos.org/current/Ubuntu_24.04/"
+            "add_bareos_repositories.sh");
+  EXPECT_EQ(BuildAddRepoCmd("ubuntu", "24.04", "subscription", true, "25.0.4")
+                .Argv()
+                .back(),
+            "https://download.bareos.com/bareos/release/25.0.4/xUbuntu_24.04/"
+            "add_bareos_repositories.sh");
+  EXPECT_EQ(BuildAddRepoCmd("ubuntu", "24.04", "subscription", true, "26")
+                .Argv()
+                .back(),
+            "https://download.bareos.com/bareos/release/26/Ubuntu_24.04/"
+            "add_bareos_repositories.sh");
+  EXPECT_EQ(BuildAddRepoCmd("ubuntu", "24.04", "subscription", true, "27.0.1")
+                .Argv()
+                .back(),
+            "https://download.bareos.com/bareos/release/27.0.1/Ubuntu_24.04/"
+            "add_bareos_repositories.sh");
+  EXPECT_THROW(
+      BuildAddRepoCmd("ubuntu", "24.04", "subscription", true, "not-a-release"),
+      std::invalid_argument);
 }
 
 TEST(BareosSetupStepsShared, SupportsOpenSuseLeapPlatform)
@@ -3001,13 +3045,16 @@ TEST(BareosSetupSessionOrchestration, RepositoryStepRejectsChangedPlatform)
 TEST(BareosSetupSessionOrchestration,
      DryRunRepositoryStepDoesNotExecuteCommands)
 {
-  const auto os = TestOs();
+  auto os = TestOs();
+  os.distro = "ubuntu";
+  os.version = "24.04";
   FakeToolPath fake_tools({"curl", "bash", PackageManagerName(os.pkg_mgr),
                            "apt-get", "zypper", "dnf", "yum"});
   const std::string json_message = "{\"distro\":\"" + os.distro
                                    + "\",\"version\":\"" + os.version
                                    + "\",\"repository\":\"subscription\"}";
-  EXPECT_EQ(RunStepDiscardingOutput("repository", json_message, false, true),
+  EXPECT_EQ(RunStepDiscardingOutput("repository", json_message, false, true, {},
+                                    {}, os),
             0);
   EXPECT_TRUE(fake_tools.LoggedCommands().empty());
 }
@@ -3105,6 +3152,40 @@ TEST(BareosSetupSessionOrchestration, SubscriptionUsesAuthenticatedDownloads)
       EXPECT_EQ(command.find("password"), std::string::npos);
     }
     EXPECT_EQ(commands.size() > 2, succeeds);
+  }
+}
+
+TEST(BareosSetupSessionOrchestration,
+     UbuntuRepositoryUsesDiscoveredSubscriptionRelease)
+{
+  auto os = TestOs();
+  os.distro = "ubuntu";
+  os.version = "24.04";
+  const std::array<std::string, 2> cases[]{{"25", "xUbuntu_24.04"},
+                                           {"26", "Ubuntu_24.04"}};
+  for (const auto& [release, repo_path] : cases) {
+    SCOPED_TRACE(release);
+    FakeToolPath tools({"curl", "bash", "apt-get"});
+    tools.SetToolScript(
+        "curl", "echo \"curl $*\" >> '"
+                    + (tools.directory() / "log.txt").string()
+                    + "'\ncat >/dev/null\n"
+                      "case \"$*\" in */bareos/release/) "
+                      "echo '<a href=\""
+                    + release + "/\">" + release
+                    + "</a>' ;; esac\nexit 0\n");
+    const std::string message
+        = "{\"distro\":\"ubuntu\",\"version\":\"24.04\","
+          "\"repository\":\"subscription\",\"repository_login\":\"login\","
+          "\"repository_password\":\"password\"}";
+    ASSERT_EQ(
+        RunStepDiscardingOutput("repository", message, true, false, {}, {}, os),
+        0);
+    const auto commands = tools.LoggedCommands();
+    ASSERT_GE(commands.size(), 2);
+    EXPECT_NE(commands[1].find("/release/" + release + "/" + repo_path
+                               + "/add_bareos_repositories.sh"),
+              std::string::npos);
   }
 }
 
@@ -3350,7 +3431,7 @@ TEST(BareosSetupStepsShared, SuggestsRepositoryPathsFromIdLike)
   ubuntu.version = "24.04";
   const auto ubuntu_paths = SuggestRepoOsPaths(ubuntu);
   ASSERT_FALSE(ubuntu_paths.empty());
-  EXPECT_EQ(ubuntu_paths.front(), "xUbuntu_24.04");
+  EXPECT_EQ(ubuntu_paths.front(), "Ubuntu_24.04");
 
   OsInfo suse;
   suse.distro = "suse-derivative";
