@@ -554,6 +554,11 @@ class ConfigFileDomain(Domain):
         for key in toremove:
             del self.data["objects"][key]
 
+    def merge_domaindata(self, docnames, otherdata):
+        for key, entry in otherdata["objects"].items():
+            if entry[0] in docnames:
+                self.data["objects"][key] = entry
+
     def resolve_xref(self, env, fromdocname, builder, typ, target, node, contnode):
         logger = logging.getLogger(__name__)
         docname, labelid = self.data["objects"].get((typ, target), ("", ""))
@@ -737,4 +742,4 @@ def setup(app):
     )
 
     # identifies the version of our extension
-    return {"version": "0.4", "parallel_read_safe": False, "parallel_write_safe": True}
+    return {"version": "0.4", "parallel_read_safe": True, "parallel_write_safe": True}
