@@ -42,7 +42,7 @@ if(TARGET python3-fd)
     string(REPLACE ":" "\\\\:" SYSTEMTEST_LDAP_ADDRESS_ESCAPED
                    ${SYSTEMTEST_LDAP_ADDRESS}
     )
-    cmake_language(PRINT_VARIABLES NAMED SYSTEMTEST_LDAP_ADDRESS_ESCAPED)
+    bareos_print_variables(SYSTEMTEST_LDAP_ADDRESS_ESCAPED)
     create_systemtest(${SYSTEMTEST_PREFIX} ${BASENAME})
   else()
     create_systemtest(${SYSTEMTEST_PREFIX} ${BASENAME} DISABLED)
