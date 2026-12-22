@@ -44,7 +44,7 @@ static constexpr int debug_trace = 120;
 
 std::string get_chunk_name(storagedaemon::chunk_io_request* request)
 {
-  return fmt::format(FMT_STRING("{:04d}"), request->chunk);
+  return std::format(FMT_STRING("{:04d}"), request->chunk);
 }
 bool is_chunk_name(const std::string& name)
 {
@@ -65,7 +65,7 @@ void throw_if_junk(const std::string& str, size_t pos = 0)
 {
   if (auto iter = std::find_if_not(str.begin() + pos, str.end(), b_isjunkchar);
       iter != str.end()) {
-    throw std::invalid_argument{fmt::format(
+    throw std::invalid_argument{std::format(
         FMT_STRING("unparsable character '{0}' (0x{0:x}) at pos {1}"), *iter,
         iter - str.begin())};
   }
@@ -123,7 +123,7 @@ template <> void convert_value<>(std::string& to, const std::string& from)
 void convert_size(uint64_t& to, const std::string& from)
 {
   if (!size_to_uint64(from.c_str(), &to)) {
-    throw std::invalid_argument(fmt::format(
+    throw std::invalid_argument(std::format(
         FMT_STRING("value '{}' is not a valid size specification"), from));
   }
 }
@@ -138,7 +138,7 @@ tl::expected<utl::options*, std::string> convert(
   auto node_handle = options->extract(key);
   if (node_handle.empty()) {
     return tl::unexpected(
-        fmt::format(FMT_STRING("no value provided for option '{}'\n"), key));
+        std::format(FMT_STRING("no value provided for option '{}'\n"), key));
   }
   auto value = node_handle.mapped();
 
@@ -146,14 +146,14 @@ tl::expected<utl::options*, std::string> convert(
     converter(target, value);
   } catch (const std::invalid_argument& e) {
     return tl::unexpected(
-        fmt::format(FMT_STRING("invalid argument '{}' for option '{}': {}\n"),
+        std::format(FMT_STRING("invalid argument '{}' for option '{}': {}\n"),
                     value, key, e.what()));
   } catch (const std::out_of_range& e) {
-    return tl::unexpected(fmt::format(
+    return tl::unexpected(std::format(
         FMT_STRING("value '{}' for option '{}' is out of range: {}\n"), value,
         key, e.what()));
   } catch (const gsl::narrowing_error& e) {
-    return tl::unexpected(fmt::format(
+    return tl::unexpected(std::format(
         FMT_STRING("value '{}' for option '{}' would be truncated: {}\n"),
         value, key, e.what()));
   }
@@ -204,7 +204,7 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
 {
   auto res = utl::parse_options(dev_options);
   if (std::holds_alternative<utl::error>(res)) {
-    return tl::unexpected(fmt::format(FMT_STRING("device option error: {}\n"),
+    return tl::unexpected(std::format(FMT_STRING("device option error: {}\n"),
                                       std::get<utl::error>(res)));
   }
   auto options = std::get<utl::options>(res);
@@ -248,13 +248,13 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
       if (auto value = fetch_value(options, option_name);
           value && !m_storage.set_option(option_name, *value)) {
         return tl::unexpected(
-            fmt::format(FMT_STRING("Error setting option '{}' to '{}'\n"),
+            std::format(FMT_STRING("Error setting option '{}' to '{}'\n"),
                         option_name, *value));
       }
     }
   } else {
     return tl::unexpected(
-        fmt::format(FMT_STRING("Cannot get supported options.\nCause: {}\n"),
+        std::format(FMT_STRING("Cannot get supported options.\nCause: {}\n"),
                     supported_options.error()));
   }
 
@@ -263,7 +263,7 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
     BStringList option_names;
     for (const auto& [name, value] : options) { option_names.push_back(name); }
     return tl::unexpected(
-        fmt::format(FMT_STRING("Unknown options encountered: {}\n"),
+        std::format(FMT_STRING("Unknown options encountered: {}\n"),
                     option_names.Join(", ")));
   }
   return {};

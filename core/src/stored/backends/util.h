@@ -67,7 +67,7 @@ void Dfmt(LevelAndLocation lal, Fmt fmt, Args&&... args)
 {
   if (debug_level >= lal.level) {
     const auto formatted
-        = fmt::format(std::forward<Fmt>(fmt), std::forward<Args>(args)...);
+        = std::format(std::forward<Fmt>(fmt), std::forward<Args>(args)...);
     d_msg(lal.loc.file_name(), lal.loc.line(), lal.level, "%s\n",
           formatted.c_str());
   }

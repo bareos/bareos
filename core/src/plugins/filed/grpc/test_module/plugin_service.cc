@@ -261,7 +261,7 @@ auto PluginService::handlePluginEvent(
   }
 
   if (response->res() == bp::RETURN_CODE_UNSPECIFIED) {
-    std::string emsg = fmt::format(FMT_STRING("i lied about handling event {}"),
+    std::string emsg = std::format(FMT_STRING("i lied about handling event {}"),
                                    int(event.event_case()));
 
     return Status(grpc::StatusCode::UNIMPLEMENTED, emsg);
@@ -440,7 +440,7 @@ auto PluginService::FileSeek(ServerContext*,
            bp::SeekStart_Name(request->whence()), res);
   if (res < 0) {
     return Status(grpc::StatusCode::UNKNOWN,
-                  fmt::format(FMT_STRING("lseek returned error {}: Err={}"),
+                  std::format(FMT_STRING("lseek returned error {}: Err={}"),
                               res, strerror(errno)));
   }
 
@@ -667,7 +667,7 @@ auto PluginService::setFileAttributes(
   if (attrs.size() != sizeof(s)) {
     return grpc::Status(
         grpc::StatusCode::INVALID_ARGUMENT,
-        fmt::format(
+        std::format(
             FMT_STRING(
                 "stats is not a valid stats object: size mismatch {} != {}"),
             attrs.size(), sizeof(s)));
@@ -678,20 +678,20 @@ auto PluginService::setFileAttributes(
 
   if (fchown(current_file->fileno(), s.st_uid, s.st_gid) < 0) {
     return grpc::Status(grpc::StatusCode::INTERNAL,
-                        fmt::format(FMT_STRING("failed setting owner. Err={}"),
+                        std::format(FMT_STRING("failed setting owner. Err={}"),
                                     strerror(errno)));
   }
   if (fchmod(current_file->fileno(), s.st_mode) < 0) {
     return grpc::Status(
         grpc::StatusCode::INTERNAL,
-        fmt::format(FMT_STRING("failed setting permissions. Err={}"),
+        std::format(FMT_STRING("failed setting permissions. Err={}"),
                     strerror(errno)));
   }
   if (struct timeval times[2] = {{s.st_atime, 0}, {s.st_mtime, 0}};
       futimes(current_file->fileno(), times) < 0) {
     return grpc::Status(
         grpc::StatusCode::INTERNAL,
-        fmt::format(FMT_STRING("failed setting file times. Err={}"),
+        std::format(FMT_STRING("failed setting file times. Err={}"),
                     strerror(errno)));
   }
 

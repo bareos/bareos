@@ -83,7 +83,7 @@ class StreamOutput : public Output {
   {
     if (offset < current_offset_) {
       throw std::logic_error{
-          fmt::format("Trying to skip to offset {}, when already at offset {}",
+          std::format("Trying to skip to offset {}, when already at offset {}",
                       offset, current_offset_)};
     }
 
@@ -155,7 +155,7 @@ struct FileOutput : public Output {
     write(bytes);
     current_offset_ += bytes.size();
     if (auto offset = tell(); current_offset_ != offset) {
-      throw std::logic_error{fmt::format(
+      throw std::logic_error{std::format(
           "Wrote {} bytes to offset {} but now im at offset {} (diff = {})",
           bytes.size(), current_offset_ - bytes.size(), offset,
           offset > current_offset_ ? offset - current_offset_
@@ -166,7 +166,7 @@ struct FileOutput : public Output {
   {
     if (internal_offset_ + offset < current_offset_) {
       throw std::logic_error{
-          fmt::format("Trying to skip to offset {}, when already at offset {}",
+          std::format("Trying to skip to offset {}, when already at offset {}",
                       offset, current_offset_)};
     }
 
@@ -185,7 +185,7 @@ struct FileOutput : public Output {
   {
     off_t res = lseek(fd_, 0, SEEK_CUR);
     if (res < 0) {
-      throw std::runtime_error{fmt::format(
+      throw std::runtime_error{std::format(
           "could not determine file position: {}", strerror(errno))};
     }
 
@@ -199,17 +199,17 @@ struct FileOutput : public Output {
     off_t res = lseek(fd_, s_offset, SEEK_SET);
     if (res < 0) {
       throw std::runtime_error{
-          fmt::format("could not seek to {}: {}", offset, strerror(errno))};
+          std::format("could not seek to {}: {}", offset, strerror(errno))};
     }
 
     if (res != s_offset) {
-      throw std::runtime_error(fmt::format(
+      throw std::runtime_error(std::format(
           "wanted to seek to {}, but got {} instead", s_offset, res));
     }
 
     if (auto pos = tell(); offset != pos) {
       throw std::runtime_error(
-          fmt::format("seeked to {}, but am at {} instead", offset, pos));
+          std::format("seeked to {}, but am at {} instead", offset, pos));
     }
   }
 
@@ -219,7 +219,7 @@ struct FileOutput : public Output {
       auto actual_offset = tell();
       if (actual_offset != current_offset_) {
         throw std::runtime_error(
-            fmt::format("wanted to write to {}/{}, but got {} instead",
+            std::format("wanted to write to {}/{}, but got {} instead",
                         current_offset_, internal_offset_, actual_offset));
       }
     }
@@ -233,7 +233,7 @@ struct FileOutput : public Output {
       if (res < 0) {
         off_t actual_offset = lseek(fd_, 0, SEEK_CUR);
         throw std::runtime_error(
-            fmt::format("write() failed: {} (tried writing {} bytes to offset "
+            std::format("write() failed: {} (tried writing {} bytes to offset "
                         "{}/{}, {} still to go, {} bad writes)",
                         strerror(errno), bytes.size(), current_offset_,
                         actual_offset, towrite.size(), bad_count));
@@ -241,7 +241,7 @@ struct FileOutput : public Output {
       if (res == 0) {
         bad_count += 1;
         if (bad_count > 20) {
-          throw std::runtime_error(fmt::format(
+          throw std::runtime_error(std::format(
               "write() failed to write data too often: {}", strerror(errno)));
         }
       }
@@ -456,7 +456,7 @@ class RestoreToGeneratedFiles : public GenericHandler {
   {
     directory_fd = auto_fd{open(directory.c_str(), O_DIRECTORY | O_RDONLY)};
     if (!directory_fd.ok()) {
-      throw std::runtime_error(fmt::format("cannot open '{}': {}",
+      throw std::runtime_error(std::format("cannot open '{}': {}",
                                            directory.c_str(), strerror(errno)));
     }
   }
@@ -465,14 +465,14 @@ class RestoreToGeneratedFiles : public GenericHandler {
   {
     disk_files.reserve(num_disks);
     for (std::size_t idx = 0; idx < num_disks; ++idx) {
-      auto disk_name = fmt::format("disk-{}.raw", idx);
+      auto disk_name = std::format("disk-{}.raw", idx);
 
       auto_fd fd{openat(directory_fd.get(), disk_name.c_str(),
                         O_CREAT | O_WRONLY | O_EXCL, 0664)};
 
       if (!fd.ok()) {
         throw std::runtime_error{
-            fmt::format("could not open '{}': {}", disk_name, strerror(errno))};
+            std::format("could not open '{}': {}", disk_name, strerror(errno))};
       }
 
       disk_files.emplace_back(std::move(fd));
@@ -585,7 +585,7 @@ class RestoreToSpecifiedFiles : public GenericHandler {
   void BeginRestore(std::size_t num_disks) override
   {
     if (disk_files.size() != num_disks)
-      throw std::runtime_error{fmt::format(
+      throw std::runtime_error{std::format(
           "image contains {} disks, but only {} were specified on the "
           "command line",
           num_disks, disk_files.size())};

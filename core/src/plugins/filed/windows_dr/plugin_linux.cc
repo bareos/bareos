@@ -85,9 +85,9 @@ struct plugin_arguments {
   using Error = tl::unexpected<std::string>;
 
   template <typename... Args>
-  static Error err(fmt::format_string<Args...> fmt, Args&&... args)
+  static Error err(std::format_string<Args...> fmt, Args&&... args)
   {
-    return Error{fmt::format(fmt, std::forward<Args>(args)...)};
+    return Error{std::format(fmt, std::forward<Args>(args)...)};
   }
 
   static std::optional<Error> parse_flag(plugin_arguments& parsed,

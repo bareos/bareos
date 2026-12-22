@@ -157,7 +157,7 @@ tl::expected<void, std::string> CrudStorage::set_program(
     const std::string& program)
 {
   if (path_is_relative(program)) {
-    m_program = fmt::format(FMT_STRING("{}/{}"),
+    m_program = std::format(FMT_STRING("{}/{}"),
                             storagedaemon::me->scripts_directory, program);
   } else {
     m_program = program;
@@ -167,7 +167,7 @@ tl::expected<void, std::string> CrudStorage::set_program(
   if (::stat(m_program.c_str(), &buffer) == -1) {
     utl::Dfmt(debug_info, FMT_STRING("program path '{}' does not exist."),
               m_program);
-    return tl::unexpected(fmt::format(
+    return tl::unexpected(std::format(
         FMT_STRING("program path {} does not exist.\n"), m_program));
   }
 
@@ -183,7 +183,7 @@ void CrudStorage::set_program_timeout(std::chrono::seconds timeout)
 tl::expected<BStringList, std::string> CrudStorage::get_supported_options()
 {
   Dmsg0(debug_trace, "options called\n");
-  std::string cmdline = fmt::format(FMT_STRING("\"{}\" options"), m_program);
+  std::string cmdline = std::format(FMT_STRING("\"{}\" options"), m_program);
   auto bph{BPipeHandle::create(cmdline.c_str(), m_program_timeout, "r")};
   if (!bph) { return tl::unexpected(bph.error()); }
   auto output = bph->getOutput();
@@ -196,7 +196,7 @@ tl::expected<BStringList, std::string> CrudStorage::get_supported_options()
             ret, output);
   if (ret != 0) {
     return tl::unexpected(
-        fmt::format(FMT_STRING("Running \"{}\" returned {}\n"), cmdline, ret));
+        std::format(FMT_STRING("Running \"{}\" returned {}\n"), cmdline, ret));
   }
   BStringList options{output, '\n'};
   if (!options.empty() && options.back().empty()) { options.pop_back(); }
@@ -208,7 +208,7 @@ tl::expected<void, std::string> CrudStorage::set_option(
     const std::string& value)
 {
   if (!is_valid_env_name(name)) {
-    return tl::unexpected(fmt::format(
+    return tl::unexpected(std::format(
         FMT_STRING("Name \"{}\" is not usable as environment variable\n"),
         name));
   }
@@ -223,7 +223,7 @@ tl::expected<void, std::string> CrudStorage::test_connection()
 {
   Dmsg0(debug_trace, "test_connection called\n");
   std::string cmdline
-      = fmt::format(FMT_STRING("\"{}\" testconnection"), m_program);
+      = std::format(FMT_STRING("\"{}\" testconnection"), m_program);
   auto bph{
       BPipeHandle::create(cmdline.c_str(), m_program_timeout, "r", m_env_vars)};
   if (!bph) { return tl::unexpected(bph.error()); }
@@ -237,7 +237,7 @@ tl::expected<void, std::string> CrudStorage::test_connection()
             ret, output);
   if (ret != 0) {
     return tl::unexpected(
-        fmt::format(FMT_STRING("Running \"{}\" returned {}\n"), cmdline, ret));
+        std::format(FMT_STRING("Running \"{}\" returned {}\n"), cmdline, ret));
   }
   return {};
 }
@@ -246,7 +246,7 @@ auto CrudStorage::stat(std::string_view obj_name, std::string_view obj_part)
     -> tl::expected<Stat, std::string>
 {
   utl::Dfmt(debug_trace, FMT_STRING("stat {}/{} called"), obj_name, obj_part);
-  std::string cmdline = fmt::format(FMT_STRING("\"{}\" stat \"{}\" \"{}\""),
+  std::string cmdline = std::format(FMT_STRING("\"{}\" stat \"{}\" \"{}\""),
                                     m_program, obj_name, obj_part);
   auto bph{
       BPipeHandle::create(cmdline.c_str(), m_program_timeout, "r", m_env_vars)};
@@ -262,12 +262,12 @@ auto CrudStorage::stat(std::string_view obj_name, std::string_view obj_part)
   if (ret != 0) {
     utl::Dfmt(debug_info, FMT_STRING("stat returned {}"), ret);
     return tl::unexpected(
-        fmt::format(FMT_STRING("Running \"{}\" returned {}\n"), cmdline, ret));
+        std::format(FMT_STRING("Running \"{}\" returned {}\n"), cmdline, ret));
   }
 
   Stat stat;
   if (int n = sscanf(output.c_str(), "%zu\n", &stat.size); n != 1) {
-    return tl::unexpected(fmt::format(
+    return tl::unexpected(std::format(
         FMT_STRING("could not parse data returned by {}\n"), cmdline));
   }
   utl::Dfmt(debug_trace, FMT_STRING("stat returns {}"), stat.size);
@@ -279,7 +279,7 @@ auto CrudStorage::list(std::string_view obj_name)
 {
   utl::Dfmt(debug_trace, FMT_STRING("list {} called"), obj_name);
   std::string cmdline
-      = fmt::format(FMT_STRING("\"{}\" list \"{}\""), m_program, obj_name);
+      = std::format(FMT_STRING("\"{}\" list \"{}\""), m_program, obj_name);
   auto bph{
       BPipeHandle::create(cmdline.c_str(), m_program_timeout, "r", m_env_vars)};
   if (!bph) { return tl::unexpected(bph.error()); }
@@ -292,7 +292,7 @@ auto CrudStorage::list(std::string_view obj_name)
     if (int n = fscanf(rfh, "%128s %zu\n", obj_part.data(), &stat.size);
         n != 2) {
       utl::Dfmt(debug_info, FMT_STRING("fscanf() returned {}"), n);
-      return tl::unexpected(fmt::format(
+      return tl::unexpected(std::format(
           FMT_STRING("could not parse data returned by {}"), cmdline));
     }
     obj_part.resize(std::strlen(obj_part.c_str()));
@@ -305,7 +305,7 @@ auto CrudStorage::list(std::string_view obj_name)
   if (auto ret = bph->close(); ret != 0) {
     utl::Dfmt(debug_info, FMT_STRING("list returned {}"), ret);
     return tl::unexpected(
-        fmt::format(FMT_STRING("Running \"{}\" returned {}\n"), cmdline, ret));
+        std::format(FMT_STRING("Running \"{}\" returned {}\n"), cmdline, ret));
   }
   return result;
 }
@@ -315,7 +315,7 @@ tl::expected<void, std::string> CrudStorage::upload(std::string_view obj_name,
                                                     gsl::span<char> obj_data)
 {
   utl::Dfmt(debug_trace, FMT_STRING("upload {}/{} called"), obj_name, obj_part);
-  std::string cmdline = fmt::format(FMT_STRING("\"{}\" upload \"{}\" \"{}\""),
+  std::string cmdline = std::format(FMT_STRING("\"{}\" upload \"{}\" \"{}\""),
                                     m_program, obj_name, obj_part);
 
   auto bph{BPipeHandle::create(cmdline.c_str(), m_program_timeout, "rw",
@@ -337,11 +337,11 @@ tl::expected<void, std::string> CrudStorage::upload(std::string_view obj_name,
         continue;
       } else if (errno == EPIPE) {
         return tl::unexpected(
-            fmt::format(FMT_STRING("Broken pipe after writing {} of {} bytes "
+            std::format(FMT_STRING("Broken pipe after writing {} of {} bytes "
                                    "at offset {} into {}/{}\n"),
                         has_written, write_size, offset, obj_name, obj_part));
       } else {
-        return tl::unexpected(fmt::format(
+        return tl::unexpected(std::format(
             FMT_STRING("Got errno={} after writing {} of {} bytes at offset {} "
                        "into {}/{}\n"),
             errno, has_written, write_size, offset, obj_name, obj_part));
@@ -359,7 +359,7 @@ tl::expected<void, std::string> CrudStorage::upload(std::string_view obj_name,
                        "============"),
             ret, output);
   if (ret != 0) {
-    return tl::unexpected(fmt::format(
+    return tl::unexpected(std::format(
         FMT_STRING("Upload failed with returncode={} after data was sent\n"),
         ret));
   }
@@ -374,7 +374,7 @@ tl::expected<gsl::span<char>, std::string> CrudStorage::download(
   utl::Dfmt(debug_trace, FMT_STRING("download {}/{} called"), obj_name,
             obj_part);
   // download data from somewhere
-  std::string cmdline = fmt::format(FMT_STRING("\"{}\" download \"{}\" \"{}\""),
+  std::string cmdline = std::format(FMT_STRING("\"{}\" download \"{}\" \"{}\""),
                                     m_program, obj_name, obj_part);
 
   auto bph{
@@ -393,7 +393,7 @@ tl::expected<gsl::span<char>, std::string> CrudStorage::download(
     if (bytes_read < read_size) {
       if (feof(rfh)) {
         return tl::unexpected(
-            fmt::format(FMT_STRING("unexpected EOF after reading {} of {} "
+            std::format(FMT_STRING("unexpected EOF after reading {} of {} "
                                    "bytes while downloading {}/{}"),
                         total_read, buffer.size_bytes(), obj_name, obj_part));
       } else if (ferror(rfh)) {
@@ -403,7 +403,7 @@ tl::expected<gsl::span<char>, std::string> CrudStorage::download(
           continue;
         }
         return tl::unexpected(
-            fmt::format(FMT_STRING("stream error after reading {} of {} bytes "
+            std::format(FMT_STRING("stream error after reading {} of {} bytes "
                                    "while downloading {}/{}"),
                         total_read, buffer.size_bytes(), obj_name, obj_part));
       }
@@ -411,12 +411,12 @@ tl::expected<gsl::span<char>, std::string> CrudStorage::download(
   } while (total_read < buffer.size_bytes());
   if (fgetc(rfh) != EOF) {
     return tl::unexpected(
-        fmt::format(FMT_STRING("additional data after expected end of stream "
+        std::format(FMT_STRING("additional data after expected end of stream "
                                "while downloading {}/{}"),
                     obj_name, obj_part));
   }
   if (auto ret = bph->close(); ret != 0) {
-    return tl::unexpected(fmt::format(
+    return tl::unexpected(std::format(
         FMT_STRING(
             "Download failed with returncode={} after data was received\n"),
         ret));
@@ -429,7 +429,7 @@ tl::expected<void, std::string> CrudStorage::remove(std::string_view obj_name,
                                                     std::string_view obj_part)
 {
   utl::Dfmt(debug_trace, FMT_STRING("remove {}/{} called"), obj_name, obj_part);
-  std::string cmdline = fmt::format(FMT_STRING("\"{}\" remove \"{}\" \"{}\""),
+  std::string cmdline = std::format(FMT_STRING("\"{}\" remove \"{}\" \"{}\""),
                                     m_program, obj_name, obj_part);
   auto bph{
       BPipeHandle::create(cmdline.c_str(), m_program_timeout, "r", m_env_vars)};
@@ -445,7 +445,7 @@ tl::expected<void, std::string> CrudStorage::remove(std::string_view obj_name,
             ret, output);
   if (ret != 0) {
     return tl::unexpected(
-        fmt::format(FMT_STRING("Running \"{}\" returned {}\n"), cmdline, ret));
+        std::format(FMT_STRING("Running \"{}\" returned {}\n"), cmdline, ret));
   }
   return {};
 }

@@ -97,10 +97,10 @@ void setup_globals(const filedaemon::CoreFunctions* core);
 
 template <typename... Args>
 void DebugLog(Severity severity,
-              fmt::format_string<Args...> fmt,
+              std::format_string<Args...> fmt,
               Args&&... args)
 {
-  auto formatted = fmt::format(fmt, std::forward<Args>(args)...);
+  auto formatted = std::format(fmt, std::forward<Args>(args)...);
 
   internal::DebugMessage(nullptr, severity.file, severity.line,
                          severity.severity, formatted.c_str());
@@ -109,10 +109,10 @@ void DebugLog(Severity severity,
 template <typename... Args>
 void DebugLog(PluginContext* ctx,
               Severity severity,
-              fmt::format_string<Args...> fmt,
+              std::format_string<Args...> fmt,
               Args&&... args)
 {
-  auto formatted = fmt::format(fmt, std::forward<Args>(args)...);
+  auto formatted = std::format(fmt, std::forward<Args>(args)...);
 
   internal::DebugMessage(ctx, severity.file, severity.line, severity.severity,
                          formatted.c_str());
@@ -121,10 +121,10 @@ void DebugLog(PluginContext* ctx,
 template <typename... Args>
 constexpr void JobLog(PluginContext* ctx,
                       Type type,
-                      fmt::format_string<Args...> fmt,
+                      std::format_string<Args...> fmt,
                       Args&&... args)
 {
-  auto formatted = fmt::format(fmt, std::forward<Args>(args)...);
+  auto formatted = std::format(fmt, std::forward<Args>(args)...);
 
   internal::JobMessage(ctx, type.file, type.line, type.type, formatted.c_str());
 }

@@ -87,7 +87,7 @@ struct connection_builder {
 
       opt_server = builder.BuildAndStart();
     } catch (const std::exception& e) {
-      std::cerr << fmt::format(FMT_STRING("could not start server: Err={}"),
+      std::cerr << std::format(FMT_STRING("could not start server: Err={}"),
                                e.what())
                 << std::endl;
       opt_server.reset();

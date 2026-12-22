@@ -214,7 +214,7 @@ part generate_starttime(prand& rand)
 {
   return {
       "starttime",
-      fmt::format("\"{}-{}-{} {}:{}:{}{}\"", random_number(rand),
+      std::format("\"{}-{}-{} {}:{}:{}{}\"", random_number(rand),
                   random_number(rand), random_number(rand), random_number(rand),
                   random_number(rand), random_number(rand), random_number(rand),
                   random_string(rand, 15))};
@@ -420,7 +420,7 @@ int main(int argc, char* argv[])
         1, std::numeric_limits<std::uint64_t>::max()}(generator);
   }
 
-  fmt::print(stderr, "Chosen seed: 0x{:x}\n", seed);
+  std::print(stderr, "Chosen seed: 0x{:x}\n", seed);
 
   prand rand{seed};
 
@@ -429,7 +429,7 @@ int main(int argc, char* argv[])
   for (std::size_t i = 0; i < command_offset + command_count; ++i) {
     auto command = generate_random_update(rand);
     if (i < command_offset) { continue; }
-    fmt::print(stdout, "update {}{}", command, delimiter);
+    std::print(stdout, "update {}{}", command, delimiter);
     fflush(stdout);
   }
 }

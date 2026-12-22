@@ -196,7 +196,7 @@ std::unique_ptr<DeviceResource> DeviceResource::CreateCopy(
 static void WarnOnSetMaxBlockSize(const DeviceResource& resource)
 {
   if (resource.IsMemberPresent("MaximumBlockSize")) {
-    my_config->AddWarning(fmt::format(
+    my_config->AddWarning(std::format(
         FMT_STRING(
             "Device {:s}: Setting 'Maximum Block Size' is only supported on "
             "tape devices"),
@@ -209,7 +209,7 @@ static void WarnOnZeroMaxConcurrentJobs(int max_concurrent_jobs,
 {
   if (max_concurrent_jobs == 0) {
     my_config->AddWarning(
-        fmt::format(FMT_STRING("Device {:s}: unlimited (0) 'Maximum Concurrent "
+        std::format(FMT_STRING("Device {:s}: unlimited (0) 'Maximum Concurrent "
                                "Jobs' reduces the restore performance."),
                     name));
   }
@@ -219,7 +219,7 @@ static void WarnOnGtOneMaxConcurrentJobs(int max_concurrent_jobs,
                                          std::string_view name)
 {
   if (max_concurrent_jobs > 1) {
-    my_config->AddWarning(fmt::format(
+    my_config->AddWarning(std::format(
         FMT_STRING(
             "Device {:s}: setting 'Maximum Concurrent Jobs' on "
             "device that are not of type tape to a value higher than 1 is not "
