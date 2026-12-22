@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2025-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2025-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -191,24 +191,16 @@ std::string random_duration(prand& rand,
 }
 
 std::string random_yesno(prand& rand)
-{
-  return select_random(rand, {"Yes", "True", "No", "False"});
-}
+{ return select_random(rand, {"Yes", "True", "No", "False"}); }
 
 part generate_jobid(prand& rand)
-{
-  return {"jobid", std::to_string(select_random(rand, job_ids))};
-}
+{ return {"jobid", std::to_string(select_random(rand, job_ids))}; }
 
 part generate_jobname(prand& rand)
-{
-  return {"jobname", std::string(select_random(rand, config_jobs))};
-}
+{ return {"jobname", std::string(select_random(rand, config_jobs))}; }
 
 part generate_jobtype(prand& rand)
-{
-  return {"jobtype", std::string(select_random(rand, job_types))};
-}
+{ return {"jobtype", std::string(select_random(rand, job_types))}; }
 
 part generate_starttime(prand& rand)
 {
@@ -221,23 +213,17 @@ part generate_starttime(prand& rand)
 }
 
 part generate_client(prand& rand)
-{
-  return {"client", std::string(select_random(rand, client_names))};
-}
+{ return {"client", std::string(select_random(rand, client_names))}; }
 
 part generate_filesetid(prand& rand)
-{
-  return {"filesetid", std::to_string(select_random(rand, fileset_id))};
-}
+{ return {"filesetid", std::to_string(select_random(rand, fileset_id))}; }
 
 part generate_stats(prand&) { return {"stats", ""}; }
 
 part generate_days(prand& rand) { return {"days", random_number(rand)}; }
 
 part generate_pool(prand& rand)
-{
-  return {"pool", std::string(select_random(rand, pools))};
-}
+{ return {"pool", std::string(select_random(rand, pools))}; }
 
 part generate_volume(prand& rand)
 {
@@ -259,36 +245,24 @@ part generate_volume(prand& rand)
 }
 
 part generate_maxvoljobs(prand& rand)
-{
-  return {"maxvoljobs", random_number(rand)};
-}
+{ return {"maxvoljobs", random_number(rand)}; }
 
 part generate_maxvolfiles(prand& rand)
-{
-  return {"maxvolfiles", random_number(rand)};
-}
+{ return {"maxvolfiles", random_number(rand)}; }
 
 part generate_maxvolbytes(prand& rand)
-{
-  return {"maxvolbytes", random_size(rand)};
-}
+{ return {"maxvolbytes", random_size(rand)}; }
 
 part generate_recycle(prand& rand) { return {"recycle", random_yesno(rand)}; }
 
 part generate_inchanger(prand& rand)
-{
-  return {"inchanger", random_yesno(rand)};
-}
+{ return {"inchanger", random_yesno(rand)}; }
 
 part generate_frompool(prand& rand)
-{
-  return {"frompool", std::string(select_random(rand, pools))};
-}
+{ return {"frompool", std::string(select_random(rand, pools))}; }
 
 part generate_allfrompool(prand& rand)
-{
-  return {"allfrompool", std::string(select_random(rand, pools))};
-}
+{ return {"allfrompool", std::string(select_random(rand, pools))}; }
 
 part generate_recyclepool(prand& rand)
 {
@@ -311,9 +285,7 @@ part generate_recyclepool(prand& rand)
 }
 
 part generate_storage(prand& rand)
-{
-  return {"storage", std::string(select_random(rand, storage_names))};
-}
+{ return {"storage", std::string(select_random(rand, storage_names))}; }
 
 part generate_slot(prand& rand) { return {"slot", random_number(rand)}; }
 
@@ -332,16 +304,12 @@ part generate_enabled(prand& rand)
 }
 
 part generate_volretention(prand& rand)
-{
-  return {"volretention", random_duration(rand)};
-}
+{ return {"volretention", random_duration(rand)}; }
 
 part generate_voluse(prand& rand) { return {"voluse", random_duration(rand)}; }
 
 part generate_volstatus(prand& rand)
-{
-  return {"volstatus", std::string(select_random(rand, volume_status))};
-}
+{ return {"volstatus", std::string(select_random(rand, volume_status))}; }
 
 part generate_garbage(prand& rand) { return {random_string(rand), ""}; }
 
@@ -420,8 +388,7 @@ int main(int argc, char* argv[])
         1, std::numeric_limits<std::uint64_t>::max()}(generator);
   }
 
-  std::fputs(std::format("Chosen seed: 0x{:x}\n", seed).c_str(),
-              stderr);
+  std::fputs(std::format("Chosen seed: 0x{:x}\n", seed).c_str(), stderr);
 
   prand rand{seed};
 
@@ -430,8 +397,7 @@ int main(int argc, char* argv[])
   for (std::size_t i = 0; i < command_offset + command_count; ++i) {
     auto command = generate_random_update(rand);
     if (i < command_offset) { continue; }
-    std::fputs(std::format("update {}{}", command, delimiter).c_str(),
-              stdout);
+    std::fputs(std::format("update {}{}", command, delimiter).c_str(), stdout);
     fflush(stdout);
   }
 }

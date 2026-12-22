@@ -41,9 +41,7 @@ static constexpr int debug_info = 100;
 static constexpr int debug_trace = 120;
 
 std::string get_chunk_name(storagedaemon::chunk_io_request* request)
-{
-  return std::format("{:04d}", request->chunk);
-}
+{ return std::format("{:04d}", request->chunk); }
 bool is_chunk_name(const std::string& name)
 {
   if (name.length() != 4) { return false; }
@@ -63,9 +61,9 @@ void throw_if_junk(const std::string& str, size_t pos = 0)
 {
   if (auto iter = std::find_if_not(str.begin() + pos, str.end(), b_isjunkchar);
       iter != str.end()) {
-    throw std::invalid_argument{std::format(
-        "unparsable character '{0}' (0x{0:x}) at pos {1}", *iter,
-        iter - str.begin())};
+    throw std::invalid_argument{
+        std::format("unparsable character '{0}' (0x{0:x}) at pos {1}", *iter,
+                    iter - str.begin())};
   }
 }
 
@@ -91,38 +89,28 @@ template <typename T> void convert_value(T&, const std::string&) = delete;
 template <>
 [[maybe_unused]] void convert_value<>(unsigned long long& to,
                                       const std::string& from)
-{
-  to = stoull_notrailing(from);
-}
+{ to = stoull_notrailing(from); }
 
 template <>
 [[maybe_unused]] void convert_value<>(unsigned long& to,
                                       const std::string& from)
-{
-  to = stoul_notrailing(from);
-}
+{ to = stoul_notrailing(from); }
 
 template <> void convert_value<>(uint8_t& to, const std::string& from)
-{
-  to = gsl::narrow<uint8_t>(stoul_notrailing(from));
-}
+{ to = gsl::narrow<uint8_t>(stoul_notrailing(from)); }
 
 template <> void convert_value<>(uint32_t& to, const std::string& from)
-{
-  to = gsl::narrow<uint32_t>(stoul_notrailing(from));
-}
+{ to = gsl::narrow<uint32_t>(stoul_notrailing(from)); }
 
 
 template <> void convert_value<>(std::string& to, const std::string& from)
-{
-  to = from;
-}
+{ to = from; }
 
 void convert_size(uint64_t& to, const std::string& from)
 {
   if (!size_to_uint64(from.c_str(), &to)) {
-    throw std::invalid_argument(std::format(
-        "value '{}' is not a valid size specification", from));
+    throw std::invalid_argument(
+        std::format("value '{}' is not a valid size specification", from));
   }
 }
 
@@ -143,17 +131,16 @@ tl::expected<utl::options*, std::string> convert(
   try {
     converter(target, value);
   } catch (const std::invalid_argument& e) {
-    return tl::unexpected(
-        std::format("invalid argument '{}' for option '{}': {}\n",
-                    value, key, e.what()));
+    return tl::unexpected(std::format(
+        "invalid argument '{}' for option '{}': {}\n", value, key, e.what()));
   } catch (const std::out_of_range& e) {
-    return tl::unexpected(std::format(
-        "value '{}' for option '{}' is out of range: {}\n", value,
-        key, e.what()));
+    return tl::unexpected(
+        std::format("value '{}' for option '{}' is out of range: {}\n", value,
+                    key, e.what()));
   } catch (const gsl::narrowing_error& e) {
-    return tl::unexpected(std::format(
-        "value '{}' for option '{}' would be truncated: {}\n",
-        value, key, e.what()));
+    return tl::unexpected(
+        std::format("value '{}' for option '{}' would be truncated: {}\n",
+                    value, key, e.what()));
   }
   return options;
 }
@@ -202,8 +189,8 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
 {
   auto res = utl::parse_options(dev_options);
   if (std::holds_alternative<utl::error>(res)) {
-    return tl::unexpected(std::format("device option error: {}\n",
-                                      std::get<utl::error>(res)));
+    return tl::unexpected(
+        std::format("device option error: {}\n", std::get<utl::error>(res)));
   }
   auto options = std::get<utl::options>(res);
 
@@ -232,8 +219,7 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
     return tl::unexpected("Option 'program' is required\n"s);
   }
 
-  utl::Dfmt(debug_trace, "configured chunksize in bytes: {}",
-            chunk_size_);
+  utl::Dfmt(debug_trace, "configured chunksize in bytes: {}", chunk_size_);
 
   if (auto result = m_storage.set_program(program); !result) { return result; }
 
@@ -245,9 +231,8 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
     for (const auto& option_name : *supported_options) {
       if (auto value = fetch_value(options, option_name);
           value && !m_storage.set_option(option_name, *value)) {
-        return tl::unexpected(
-            std::format("Error setting option '{}' to '{}'\n",
-                        option_name, *value));
+        return tl::unexpected(std::format("Error setting option '{}' to '{}'\n",
+                                          option_name, *value));
       }
     }
   } else {
@@ -260,9 +245,8 @@ tl::expected<void, std::string> DropletCompatibleDevice::setup_impl()
   if (!options.empty()) {
     BStringList option_names;
     for (const auto& [name, value] : options) { option_names.push_back(name); }
-    return tl::unexpected(
-        std::format("Unknown options encountered: {}\n",
-                    option_names.Join(", ")));
+    return tl::unexpected(std::format("Unknown options encountered: {}\n",
+                                      option_names.Join(", ")));
   }
   return {};
 }
@@ -278,17 +262,15 @@ bool DropletCompatibleDevice::FlushRemoteChunk(chunk_io_request* request)
   const std::string_view obj_name{request->volname};
   const std::string obj_chunk = get_chunk_name(request);
   if (request->wbuflen == 0) {
-    utl::Dfmt(debug_info, "Not flushing empty chunk {}/{})",
-              obj_name, obj_chunk);
+    utl::Dfmt(debug_info, "Not flushing empty chunk {}/{})", obj_name,
+              obj_chunk);
     return true;
   }
-  utl::Dfmt(debug_trace, "Flushing chunk {}/{}", obj_name,
-            obj_chunk);
+  utl::Dfmt(debug_trace, "Flushing chunk {}/{}", obj_name, obj_chunk);
 
   auto inflight_lease = getInflightLease(request);
   if (!inflight_lease) {
-    utl::Dfmt(debug_info,
-              "Could not acquire inflight lease for {}/{}",
+    utl::Dfmt(debug_info, "Could not acquire inflight lease for {}/{}",
               obj_name, obj_chunk);
     return false;
   }
@@ -304,17 +286,15 @@ bool DropletCompatibleDevice::FlushRemoteChunk(chunk_io_request* request)
   auto obj_stat = m_storage.stat(obj_name, obj_chunk);
 
   if (obj_stat && obj_stat->size > request->wbuflen) {
-    utl::Dfmt(
-        debug_info,
-        "Not uploading chunk {} with size {}, as chunk with size "
-                   "{} is already present",
-        obj_name, request->wbuflen, obj_stat->size);
+    utl::Dfmt(debug_info,
+              "Not uploading chunk {} with size {}, as chunk with size "
+              "{} is already present",
+              obj_name, request->wbuflen, obj_stat->size);
     return true;
   }
 
   auto obj_data = gsl::span{request->buffer, request->wbuflen};
-  utl::Dfmt(debug_info, "Uploading {} bytes of data",
-            request->wbuflen);
+  utl::Dfmt(debug_info, "Uploading {} bytes of data", request->wbuflen);
   if (auto result = m_storage.upload(obj_name, obj_chunk, obj_data)) {
     return true;
   } else {
@@ -400,9 +380,7 @@ ssize_t DropletCompatibleDevice::RemoteVolumeSize()
 
 
 bool DropletCompatibleDevice::d_flush(DeviceControlRecord*)
-{
-  return WaitUntilChunksWritten();
-};
+{ return WaitUntilChunksWritten(); };
 
 int DropletCompatibleDevice::d_open(const char* pathname, int flags, int mode)
 {
@@ -414,16 +392,12 @@ int DropletCompatibleDevice::d_open(const char* pathname, int flags, int mode)
 }
 
 ssize_t DropletCompatibleDevice::d_read(int t_fd, void* buffer, size_t count)
-{
-  return ReadChunked(t_fd, buffer, count);
-}
+{ return ReadChunked(t_fd, buffer, count); }
 
 ssize_t DropletCompatibleDevice::d_write(int t_fd,
                                          const void* buffer,
                                          size_t count)
-{
-  return WriteChunked(t_fd, buffer, count);
-}
+{ return WriteChunked(t_fd, buffer, count); }
 
 int DropletCompatibleDevice::d_close(int) { return CloseChunk(); }
 
@@ -464,9 +438,7 @@ boffset_t DropletCompatibleDevice::d_lseek(DeviceControlRecord*,
 }
 
 bool DropletCompatibleDevice::d_truncate(DeviceControlRecord* dcr)
-{
-  return TruncateChunkedVolume(dcr);
-}
+{ return TruncateChunkedVolume(dcr); }
 
 REGISTER_SD_BACKEND(dplcompat, DropletCompatibleDevice)
 

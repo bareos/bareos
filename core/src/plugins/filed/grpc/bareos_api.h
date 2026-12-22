@@ -229,9 +229,7 @@ auto Get(PluginContext* ctx) -> std::optional<typename T::type>
 }
 
 template <typename T> bool Set(PluginContext* ctx, typename T::type value)
-{
-  return SetBareosValue(ctx, T::value, (void*)&value);
-}
+{ return SetBareosValue(ctx, T::value, (void*)&value); }
 };  // namespace bVar
 
 

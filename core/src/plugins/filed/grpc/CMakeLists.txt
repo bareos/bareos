@@ -117,8 +117,7 @@ if(ENABLE_GRPC)
   target_link_libraries(
     # we need to link to python3, because otherwise we will not be able to load
     # python-fd.so
-    bareos-grpc-fd-plugin-bridge grpc-proto Python3::Module
-    ${CMAKE_DL_LIBS}
+    bareos-grpc-fd-plugin-bridge grpc-proto Python3::Module ${CMAKE_DL_LIBS}
   )
   install(
     TARGETS bareos-grpc-fd-plugin-bridge

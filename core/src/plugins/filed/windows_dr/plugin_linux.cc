@@ -86,9 +86,7 @@ struct plugin_arguments {
 
   template <typename... Args>
   static Error err(std::format_string<Args...> fmt, Args&&... args)
-  {
-    return Error{std::format(fmt, std::forward<Args>(args)...)};
-  }
+  { return Error{std::format(fmt, std::forward<Args>(args)...)}; }
 
   static std::optional<Error> parse_flag(plugin_arguments& parsed,
                                          std::string_view flag)
@@ -395,14 +393,10 @@ struct plugin_ctx {
 };
 
 plugin_ctx* get_private_context(PluginContext* ctx)
-{
-  return reinterpret_cast<plugin_ctx*>(ctx->plugin_private_context);
-}
+{ return reinterpret_cast<plugin_ctx*>(ctx->plugin_private_context); }
 
 void set_private_context(PluginContext* ctx, plugin_ctx* priv_ctx)
-{
-  ctx->plugin_private_context = priv_ctx;
-}
+{ ctx->plugin_private_context = priv_ctx; }
 
 bRC newPlugin(PluginContext* ctx)
 {

@@ -205,9 +205,7 @@ struct plugin_thread {
   void disallow_events(std::uint64_t mask) { registered_events &= ~mask; }
 
   bool is_event_allowed(filedaemon::bEvent* type)
-  {
-    return ((1 << type->eventType) & registered_events) != 0;
-  }
+  { return ((1 << type->eventType) & registered_events) != 0; }
 
   std::uint64_t allowed_events() { return registered_events; }
 
@@ -228,15 +226,13 @@ struct plugin_thread {
       fprintf(stderr, "WaitForReady failed.\n");
       return;
     }
-    DebugLog(100, "plugin thread starting (ctx={})...",
-             (void*)&pctx);
+    DebugLog(100, "plugin thread starting (ctx={})...", (void*)&pctx);
     for (;;) {
       std::optional cb = out.get();
       if (!cb) { break; }
       (*cb)(&pctx);
     }
-    DebugLog(100, "plugin thread stopping (ctx={})...",
-             (void*)&pctx);
+    DebugLog(100, "plugin thread stopping (ctx={})...", (void*)&pctx);
   }
 
   PluginContext pctx{};
@@ -888,8 +884,7 @@ bRC Wrapper_JobMessage(PluginContext*,
   va_copy(copy, args);
   auto len = vsnprintf(nullptr, 0, fmt, copy);
   if (len < 0) {
-    JobLog(bc::JMSG_ERROR, "error while formatting message '{}'",
-           fmt);
+    JobLog(bc::JMSG_ERROR, "error while formatting message '{}'", fmt);
     va_end(copy);
     va_end(args);
     return bRC_Error;
@@ -901,15 +896,14 @@ bRC Wrapper_JobMessage(PluginContext*,
   if (len2 != len) {
     JobLog(bc::JMSG_ERROR,
            "error while formatting message '{}' (first and second "
-                      "parse lengths do not match up)",
+           "parse lengths do not match up)",
            fmt);
     va_end(args);
     return bRC_Error;
   }
   va_end(args);
   if (!gtype) {
-    JobLog(bc::JMSG_ERROR,
-           "unknown job message type {} (message = '{}')", type,
+    JobLog(bc::JMSG_ERROR, "unknown job message type {} (message = '{}')", type,
            message);
     return bRC_Error;
   }
@@ -928,8 +922,7 @@ bRC Wrapper_DebugMessage(PluginContext*,
   va_copy(copy, args);
   auto len = vsnprintf(nullptr, 0, fmt, copy);
   if (len < 0) {
-    JobLog(bc::JMSG_ERROR, "error while formatting message '{}'",
-           fmt);
+    JobLog(bc::JMSG_ERROR, "error while formatting message '{}'", fmt);
     va_end(copy);
     va_end(args);
     return bRC_Error;
@@ -941,7 +934,7 @@ bRC Wrapper_DebugMessage(PluginContext*,
   if (len2 != len) {
     JobLog(bc::JMSG_ERROR,
            "error while formatting message '{}' (first and second "
-                      "parse lengths do not match up)",
+           "parse lengths do not match up)",
            fmt);
     va_end(args);
     return bRC_Error;
@@ -954,8 +947,7 @@ bRC Wrapper_checkChanges(PluginContext*, save_pkt* sp)
 {
   std::optional ft = to_grpc(sp->type);
   if (!ft) {
-    JobLog(bc::JMSG_ERROR, "could not convert {} to filetype",
-           sp->type);
+    JobLog(bc::JMSG_ERROR, "could not convert {} to filetype", sp->type);
     return bRC_Error;
   }
   std::optional res = checkChanges(*ft, sp->fname, sp->save_time, sp->statp);
@@ -1214,8 +1206,8 @@ bRC Wrapper_handlePluginEvent(PluginContext* outer_ctx,
             = reinterpret_cast<plugin_thread*>(ctx->core_private_context);
         auto cached = thrd->clear_cached_events();
 
-        DebugLog(100, "inserting {} cached events ({:x})",
-                 cached.size(), thrd->allowed_events());
+        DebugLog(100, "inserting {} cached events ({:x})", cached.size(),
+                 thrd->allowed_events());
 
         bool cached_err = false;
         for (auto& cached_event : cached) {
@@ -1250,23 +1242,20 @@ bRC Wrapper_handlePluginEvent(PluginContext* outer_ctx,
 
     auto* thrd = reinterpret_cast<plugin_thread*>(ctx->core_private_context);
     if (!plugin_funs) {
-      DebugLog(100,
-               "inferior not setup yet, so we cache event {} ({})",
+      DebugLog(100, "inferior not setup yet, so we cache event {} ({})",
                event->eventType, (void*)thrd);
 
       if (!thrd->cache_event(event, value, size)) {
         DebugLog(100, "could not cache event {}", event->eventType);
         return bRC_Error;
       }
-      DebugLog(100, "cached {} ({})", event->eventType,
-               (void*)thrd);
+      DebugLog(100, "cached {} ({})", event->eventType, (void*)thrd);
 
       return bRC_OK;
     }
 
     if (!thrd->is_event_allowed(event)) {
-      DebugLog(100, "skipping cached {}-event ({})",
-               event->eventType, value);
+      DebugLog(100, "skipping cached {}-event ({})", event->eventType, value);
       return bRC_OK;
     }
     return plugin_funs->handlePluginEvent(ctx, event, value);
@@ -1422,8 +1411,7 @@ std::optional<std::string_view> inferior_setup(PluginContext* ctx,
   if (!ctx->plugin) {
     auto ires = cmd.find_first_of(":");
     if (ires == cmd.npos) {
-      JobLog(bc::JMSG_ERROR,
-             "bad command string (no inferior name): {}", cmd);
+      JobLog(bc::JMSG_ERROR, "bad command string (no inferior name): {}", cmd);
       return std::nullopt;
     }
     auto plugin_name = cmd.substr(0, ires);
@@ -1448,7 +1436,8 @@ std::optional<std::string_view> inferior_setup(PluginContext* ctx,
       // prefer python3 over python, as python-fd uses python2 if both
       // python3-fd and python-fd are installable
       candidates = std::vector<std::string>{
-          plugin_path + "python3-fd.so", plugin_path + "python-fd.so",
+          plugin_path + "python3-fd.so",
+          plugin_path + "python-fd.so",
           plugin_path + "python2-fd.so",  // python2 should be the last resort
       };
     } else {
@@ -1459,8 +1448,7 @@ std::optional<std::string_view> inferior_setup(PluginContext* ctx,
     }
 
     auto candidates_string = join(candidates);
-    DebugLog(100, "loading inferior from candidates: {}",
-             candidates_string);
+    DebugLog(100, "loading inferior from candidates: {}", candidates_string);
 
     void* inferior_lib = nullptr;
 
@@ -1510,9 +1498,9 @@ std::optional<std::string_view> inferior_setup(PluginContext* ctx,
 
     JobLog(bc::JMSG_INFO,
            "loaded inferior: {}\n"
-                      "Version: {} ({})\n"
-                      "Author: {}\n"
-                      "License: {}\n",
+           "Version: {} ({})\n"
+           "Author: {}\n"
+           "License: {}\n",
            plugin_info->plugin_description, plugin_info->plugin_version,
            plugin_info->plugin_date, plugin_info->plugin_author,
            plugin_info->plugin_license);
@@ -1587,8 +1575,7 @@ void HandleConnection(int server_sock, int client_sock, int io_sock)
     DebugLog(50, "setup failed");
     SetReady(false);
   } else {
-    DebugLog(100,
-             "... successfully.\nwaiting for server to finish ...");
+    DebugLog(100, "... successfully.\nwaiting for server to finish ...");
     SetReady(true);
 
     barrier.wait();  // wait for the server to order a shutdown

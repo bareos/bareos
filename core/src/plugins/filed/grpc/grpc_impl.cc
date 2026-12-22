@@ -71,16 +71,14 @@ bool SetNonBlocking(PluginContext* ctx, OSFile& f)
 {
   int flags = fcntl(f.get(), F_GETFL);
   if (flags == -1) {
-    DebugLog(ctx, 50, "could not get flags for socket {}: Err={}",
-             f.get(), strerror(errno));
+    DebugLog(ctx, 50, "could not get flags for socket {}: Err={}", f.get(),
+             strerror(errno));
     return false;
   }
 
   if (fcntl(f.get(), F_SETFL, flags | O_NONBLOCK) < 0) {
-    DebugLog(
-        ctx, 50,
-        "could not add non blocking flags to socket {}: Err={}",
-        f.get(), strerror(errno));
+    DebugLog(ctx, 50, "could not add non blocking flags to socket {}: Err={}",
+             f.get(), strerror(errno));
     return false;
   }
 
@@ -166,7 +164,7 @@ void do_std_io(std::atomic<bool>* quit,
       end_time = current_time + std::chrono::seconds(5);
       DebugLog(ctx, 100,
                "io thread received end."
-                          " Current time = {}, End time = {}",
+               " Current time = {}, End time = {}",
                current_time.time_since_epoch().count(),
                end_time->time_since_epoch().count());
     }
@@ -176,8 +174,8 @@ void do_std_io(std::atomic<bool>* quit,
 
     auto num_fired = poll(pfds.data(), fd_count, 500);
     if (num_fired < 0) {
-      DebugLog(ctx, 50, "io thread poll returned {}: Err={}",
-               num_fired, strerror(errno));
+      DebugLog(ctx, 50, "io thread poll returned {}: Err={}", num_fired,
+               strerror(errno));
       break;
     }
 
@@ -189,20 +187,20 @@ void do_std_io(std::atomic<bool>* quit,
     size_t fds_dead = 0;
 
     for (size_t i = 0; i < fd_count; ++i) {
-      DebugLog(ctx, 200, "io thread - {} events: {:#x}",
-               fds[i].name, pfds[i].revents);
+      DebugLog(ctx, 200, "io thread - {} events: {:#x}", fds[i].name,
+               pfds[i].revents);
       if ((pfds[i].revents & POLLIN) == POLLIN) {
         // we received data
-        DebugLog(ctx, 200, "io thread - {} (fd: {}) has data",
-                 fds[i].name, fds[i].fd);
+        DebugLog(ctx, 200, "io thread - {} (fd: {}) has data", fds[i].name,
+                 fds[i].fd);
 
         ssize_t bytes_read
             = read(fds[i].fd, fds[i].write_start(), fds[i].write_size());
 
         if (bytes_read < 0) {
           // ?? how is this possible ??
-          DebugLog(ctx, 50, "reading from {} returned {}: Err={}",
-                   fds[i].fd, bytes_read, strerror(errno));
+          DebugLog(ctx, 50, "reading from {} returned {}: Err={}", fds[i].fd,
+                   bytes_read, strerror(errno));
         } else if (bytes_read > 0) {
           fds[i].advance_write_head(bytes_read);
           // we read new data so print any newly discovered lines
@@ -251,12 +249,10 @@ void do_std_io(std::atomic<bool>* quit,
 
             switch (fds[i].output) {
               case flush_fd::OUTPUT_DEBUG: {
-                DebugLog(ctx, 100, "{} (full): {}", fds[i].name,
-                         content);
+                DebugLog(ctx, 100, "{} (full): {}", fds[i].name, content);
               } break;
               case flush_fd::OUTPUT_JOB_ERROR: {
-                JobLog(ctx, M_ERROR, "{} (full): {}", fds[i].name,
-                       content);
+                JobLog(ctx, M_ERROR, "{} (full): {}", fds[i].name, content);
 
               } break;
             }
@@ -499,8 +495,7 @@ class BareosCore : public bc::Core::Service {
       if (!bc::EventType_IsValid(event)) {
         return grpc::Status(
             grpc::StatusCode::INVALID_ARGUMENT,
-            std::format("event {} is not a valid bareos event",
-                        event));
+            std::format("event {} is not a valid bareos event", event));
       }
     }
 
@@ -510,9 +505,8 @@ class BareosCore : public bc::Core::Service {
       if (!bareos_type) {
         return grpc::Status(
             grpc::StatusCode::INTERNAL,
-            std::format(
-                "could not convert valid event {} to bareos event",
-                event));
+            std::format("could not convert valid event {} to bareos event",
+                        event));
       }
 
       RegisterBareosEvent(core, *bareos_type);
@@ -529,8 +523,7 @@ class BareosCore : public bc::Core::Service {
       if (!bc::EventType_IsValid(event)) {
         return grpc::Status(
             grpc::StatusCode::INVALID_ARGUMENT,
-            std::format("event {} is not a valid bareos event",
-                        event));
+            std::format("event {} is not a valid bareos event", event));
       }
     }
 
@@ -540,9 +533,8 @@ class BareosCore : public bc::Core::Service {
       if (!bareos_type) {
         return grpc::Status(
             grpc::StatusCode::INTERNAL,
-            std::format(
-                "could not convert valid event {} to bareos event",
-                event));
+            std::format("could not convert valid event {} to bareos event",
+                        event));
       }
 
       UnregisterBareosEvent(core, *bareos_type);
@@ -603,8 +595,7 @@ class BareosCore : public bc::Core::Service {
     if (!bareos_type) {
       return grpc::Status(
           grpc::StatusCode::INVALID_ARGUMENT,
-          std::format("could not parse {} as bareos type",
-                      int(type)));
+          std::format("could not parse {} as bareos type", int(type)));
     }
 
     auto& stats = request->stats();
@@ -648,9 +639,9 @@ class BareosCore : public bc::Core::Service {
                         const_cast<char*>(request->value().c_str()))) {
       return grpc::Status(
           grpc::StatusCode::INVALID_ARGUMENT,
-          std::format(
-              "set not supported for '{}' (bareos: {}, grpc: {})",
-              BareosStringVariable_Name(var), int(*bareos_var), int(var)));
+          std::format("set not supported for '{}' (bareos: {}, grpc: {})",
+                      BareosStringVariable_Name(var), int(*bareos_var),
+                      int(var)));
     }
 
     return grpc::Status::OK;
@@ -676,9 +667,9 @@ class BareosCore : public bc::Core::Service {
     if (!GetBareosValue(core, *bareos_var, &str)) {
       return grpc::Status(
           grpc::StatusCode::INVALID_ARGUMENT,
-          std::format(
-              "get not supported for '{}' (bareos: {}, grpc: {})",
-              BareosStringVariable_Name(var), int(*bareos_var), int(var)));
+          std::format("get not supported for '{}' (bareos: {}, grpc: {})",
+                      BareosStringVariable_Name(var), int(*bareos_var),
+                      int(var)));
     }
 
     if (str == nullptr) {
@@ -700,19 +691,17 @@ class BareosCore : public bc::Core::Service {
     std::optional bareos_var = from_grpc(var);
 
     if (!bareos_var) {
-      return grpc::Status(
-          grpc::StatusCode::INVALID_ARGUMENT,
-          std::format("unknown int variable '{}' ({})",
-                      BareosIntVariable_Name(var), int(var)));
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          std::format("unknown int variable '{}' ({})",
+                                      BareosIntVariable_Name(var), int(var)));
     }
 
     int val = request->value();
     if (!SetBareosValue(core, *bareos_var, &val)) {
       return grpc::Status(
           grpc::StatusCode::INVALID_ARGUMENT,
-          std::format(
-              "set not supported for '{}' (bareos: {}, grpc: {})",
-              BareosIntVariable_Name(var), int(*bareos_var), int(var)));
+          std::format("set not supported for '{}' (bareos: {}, grpc: {})",
+                      BareosIntVariable_Name(var), int(*bareos_var), int(var)));
     }
 
     return grpc::Status::OK;
@@ -727,10 +716,9 @@ class BareosCore : public bc::Core::Service {
     std::optional bareos_var = from_grpc(var);
 
     if (!bareos_var) {
-      return grpc::Status(
-          grpc::StatusCode::INVALID_ARGUMENT,
-          std::format("unknown int variable '{}' ({})",
-                      BareosIntVariable_Name(var), int(var)));
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          std::format("unknown int variable '{}' ({})",
+                                      BareosIntVariable_Name(var), int(var)));
     }
 
     int value{0};
@@ -740,18 +728,17 @@ class BareosCore : public bc::Core::Service {
         if (!GetBareosValue(core, *bareos_var, &v64)) {
           return grpc::Status(
               grpc::StatusCode::INVALID_ARGUMENT,
-              std::format(
-                  "get not supported for '{}' (bareos: {}, grpc: {})",
-                  BareosIntVariable_Name(var), int(*bareos_var),
-                  int(*bareos_var), int(var)));
+              std::format("get not supported for '{}' (bareos: {}, grpc: {})",
+                          BareosIntVariable_Name(var), int(*bareos_var),
+                          int(*bareos_var), int(var)));
         }
 
         if (v64 > std::numeric_limits<decltype(value)>::max()) {
           return grpc::Status(
               grpc::StatusCode::INTERNAL,
-              std::format(
-                  "Value for '{}' (bareos: {}, grpc: {}}} is too big",
-                  BareosIntVariable_Name(var), int(*bareos_var), int(var)));
+              std::format("Value for '{}' (bareos: {}, grpc: {}}} is too big",
+                          BareosIntVariable_Name(var), int(*bareos_var),
+                          int(var)));
         }
 
         value = static_cast<int>(v64);
@@ -761,9 +748,9 @@ class BareosCore : public bc::Core::Service {
         if (!GetBareosValue(core, *bareos_var, &value)) {
           return grpc::Status(
               grpc::StatusCode::INVALID_ARGUMENT,
-              std::format(
-                  "get not supported for '{}' (bareos: {}, grpc: {})",
-                  BareosIntVariable_Name(var), int(*bareos_var), int(var)));
+              std::format("get not supported for '{}' (bareos: {}, grpc: {})",
+                          BareosIntVariable_Name(var), int(*bareos_var),
+                          int(var)));
         }
       } break;
     }
@@ -782,19 +769,18 @@ class BareosCore : public bc::Core::Service {
     std::optional bareos_var = from_grpc(var);
 
     if (!bareos_var) {
-      return grpc::Status(
-          grpc::StatusCode::INVALID_ARGUMENT,
-          std::format("unknown flag variable '{}' ({})",
-                      BareosFlagVariable_Name(var), int(var)));
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          std::format("unknown flag variable '{}' ({})",
+                                      BareosFlagVariable_Name(var), int(var)));
     }
 
     bool val = request->value();
     if (!SetBareosValue(core, *bareos_var, &val)) {
       return grpc::Status(
           grpc::StatusCode::INVALID_ARGUMENT,
-          std::format(
-              "set not supported for '{}' (bareos: {}, grpc: {})",
-              BareosFlagVariable_Name(var), int(*bareos_var), int(var)));
+          std::format("set not supported for '{}' (bareos: {}, grpc: {})",
+                      BareosFlagVariable_Name(var), int(*bareos_var),
+                      int(var)));
     }
 
     return grpc::Status::OK;
@@ -809,10 +795,9 @@ class BareosCore : public bc::Core::Service {
     std::optional bareos_var = from_grpc(var);
 
     if (!bareos_var) {
-      return grpc::Status(
-          grpc::StatusCode::INVALID_ARGUMENT,
-          std::format("unknown flag variable '{}' ({})",
-                      BareosFlagVariable_Name(var), int(var)));
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          std::format("unknown flag variable '{}' ({})",
+                                      BareosFlagVariable_Name(var), int(var)));
     }
 
     bool value{false};
@@ -820,9 +805,9 @@ class BareosCore : public bc::Core::Service {
     if (!GetBareosValue(core, *bareos_var, &value)) {
       return grpc::Status(
           grpc::StatusCode::INVALID_ARGUMENT,
-          std::format(
-              "get not supported for '{}' (bareos: {}, grpc: {})",
-              BareosFlagVariable_Name(var), int(*bareos_var), int(var)));
+          std::format("get not supported for '{}' (bareos: {}, grpc: {})",
+                      BareosFlagVariable_Name(var), int(*bareos_var),
+                      int(var)));
     }
 
     response->set_value(value);
@@ -892,8 +877,8 @@ class BareosCore : public bc::Core::Service {
                                  const bc::JobMessageRequest* req,
                                  bc::JobMessageResponse*) override
   {
-    JobLog(core, Type{req->type(), req->file().c_str(), (int)req->line()},
-           "{}", req->msg());
+    JobLog(core, Type{req->type(), req->file().c_str(), (int)req->line()}, "{}",
+           req->msg());
 
     return grpc::Status::OK;
   }
@@ -1095,15 +1080,15 @@ class PluginClient {
     grpc::Status status = stub_->handlePluginEvent(&ctx, *req, &resp);
 
     if (!status.ok()) {
-      DebugLog(50, "rpc did not succeed for event {} ({}): Err={}",
-               int(type), int(status.error_code()), status.error_message());
+      DebugLog(50, "rpc did not succeed for event {} ({}): Err={}", int(type),
+               int(status.error_code()), status.error_message());
       return bRC_Error;
     }
 
     auto res = resp.res();
 
-    DebugLog(100, "plugin handled event {} with res = {} ({})",
-             int(type), bp::ReturnCode_Name(res), int(res));
+    DebugLog(100, "plugin handled event {} with res = {} ({})", int(type),
+             bp::ReturnCode_Name(res), int(res));
 
     switch (res) {
       case bareos::plugin::RC_OK:
@@ -1404,8 +1389,7 @@ class PluginClient {
 
     if (!status.ok()) { return bRC_Error; }
 
-    DebugLog(100, "FileOpen {{io_in_core = {}}}",
-             resp.io_in_core());
+    DebugLog(100, "FileOpen {{io_in_core = {}}}", resp.io_in_core());
 
     *io_in_core = resp.io_in_core();
 
@@ -1468,8 +1452,8 @@ class PluginClient {
     {
       auto status = reader->Finish();
       if (!status.ok()) {
-        ::DebugLog(pctx, 50, "file read error {}: {}",
-                   int(status.error_code()), status.error_message());
+        ::DebugLog(pctx, 50, "file read error {}: {}", int(status.error_code()),
+                   status.error_message());
         return bRC_Error;
       }
       return bRC_OK;
@@ -1488,8 +1472,8 @@ class PluginClient {
     grpc::Status status = stub_->FileWrite(&ctx, req, &resp);
 
     if (!status.ok()) {
-      DebugLog(50, "file write error {}: {}",
-               int(status.error_code()), status.error_message());
+      DebugLog(50, "file write error {}: {}", int(status.error_code()),
+               status.error_message());
       return bRC_Error;
     }
 
@@ -1701,8 +1685,7 @@ class PluginClient {
     grpc::Status status = stub_->getAcl(&ctx, req, &resp);
 
     if (!status.ok()) {
-      DebugLog(50,
-               "rpc did not succeed for event getAcl ({}): Err={}",
+      DebugLog(50, "rpc did not succeed for event getAcl ({}): Err={}",
                int(status.error_code()), status.error_message());
       return bRC_Error;
     }
@@ -1802,9 +1785,7 @@ class PluginClient {
   void DebugLog(Severity severity,
                 std::format_string<Args...> fmt,
                 Args&&... args)
-  {
-    ::DebugLog(core, severity, std::move(fmt), std::forward<Args>(args)...);
-  }
+  { ::DebugLog(core, severity, std::move(fmt), std::forward<Args>(args)...); }
 };
 }  // namespace
 
@@ -1837,9 +1818,7 @@ struct connection_builder {
 
   template <typename... Args>
   connection_builder(PluginContext* pctx, Args&&... args) : ctx{pctx}
-  {
-    (services.emplace_back(std::forward<Args>(args)), ...);
-  }
+  { (services.emplace_back(std::forward<Args>(args)), ...); }
 
   connection_builder& connect_client(Socket s)
   {
@@ -1848,15 +1827,13 @@ struct connection_builder {
     channel = grpc::CreateInsecureChannelFromFd("", s.get());
 
     if (channel) {
-      ::DebugLog(ctx, 100, "could connect to client over socket {}",
-                 s.get());
+      ::DebugLog(ctx, 100, "could connect to client over socket {}", s.get());
 
       s.release();
       opt_client.emplace(channel, ctx);
 
     } else {
-      ::DebugLog(ctx, 50,
-                 "could not connect to client over socket {}",
+      ::DebugLog(ctx, 50, "could not connect to client over socket {}",
                  s.get());
     }
 
@@ -1873,16 +1850,14 @@ struct connection_builder {
       opt_server = builder.BuildAndStart();
 
       if (!opt_server) {
-        ::DebugLog(ctx, 50, "grpc server could not get started",
-                   s.get());
+        ::DebugLog(ctx, 50, "grpc server could not get started", s.get());
         return *this;
       }
 
       grpc::AddInsecureChannelFromFd(opt_server.get(), s.release());
 
     } catch (const std::exception& e) {
-      ::DebugLog(ctx, 50,
-                 "could not attach socket {} to server: Err={}",
+      ::DebugLog(ctx, 50, "could not attach socket {} to server: Err={}",
                  s.get(), e.what());
       opt_server.reset();
     } catch (...) {
@@ -1915,9 +1890,7 @@ struct grpc_connection_builder {
   void DebugLog(Severity severity,
                 std::format_string<Args...> fmt,
                 Args&&... args)
-  {
-    ::DebugLog(ctx, severity, std::move(fmt), std::forward<Args>(args)...);
-  }
+  { ::DebugLog(ctx, severity, std::move(fmt), std::forward<Args>(args)...); }
 
   template <typename... Args>
   void JobLog(Type type, std::format_string<Args...> fmt, Args&&... args)
@@ -1932,8 +1905,7 @@ struct grpc_connection_builder {
     int sockets[2];
 
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) < 0) {
-      DebugLog(50, "could not create socket pair: {}",
-               strerror(errno));
+      DebugLog(50, "could not create socket pair: {}", strerror(errno));
       return std::nullopt;
     }
 
@@ -1964,25 +1936,19 @@ struct grpc_connection_builder {
   void set_close_on_exec(grpc_connections& io)
   {
     if (fcntl(io.std_out.get(), F_SETFD, FD_CLOEXEC) < 0) {
-      DebugLog(
-          50,
-          "could not set CLOEXEC on program output pipe {}. Err={}",
-          io.std_out.get(), strerror(errno));
+      DebugLog(50, "could not set CLOEXEC on program output pipe {}. Err={}",
+               io.std_out.get(), strerror(errno));
     }
     if (fcntl(io.std_err.get(), F_SETFD, FD_CLOEXEC) < 0) {
-      DebugLog(
-          50,
-          "could not set CLOEXEC on program error pipe {}. Err={}",
-          io.std_err.get(), strerror(errno));
+      DebugLog(50, "could not set CLOEXEC on program error pipe {}. Err={}",
+               io.std_err.get(), strerror(errno));
     }
     if (fcntl(io.grpc_parent.get(), F_SETFD, FD_CLOEXEC) < 0) {
-      DebugLog(50,
-               "could not set CLOEXEC on parent socket {}. Err={}",
+      DebugLog(50, "could not set CLOEXEC on parent socket {}. Err={}",
                io.grpc_parent.get(), strerror(errno));
     }
     if (fcntl(io.grpc_child.get(), F_SETFD, FD_CLOEXEC) < 0) {
-      DebugLog(50,
-               "could not set CLOEXEC on child socket {}. Err={}",
+      DebugLog(50, "could not set CLOEXEC on child socket {}. Err={}",
                io.grpc_child.get(), strerror(errno));
     }
     if (fcntl(io.grpc_io.get(), F_SETFD, FD_CLOEXEC) < 0) {
@@ -2087,7 +2053,7 @@ struct grpc_connection_builder {
   {
     DebugLog(100,
              "trying to start {} with io {{Parent = {}, Child = {}, "
-                        "Io = {}, Out = {}, Err = {}}}",
+             "Io = {}, Out = {}, Err = {}}}",
              program_path, io.grpc_parent.get(), io.grpc_child.get(),
              io.grpc_io.get(), io.std_out.get(), io.std_err.get());
 
@@ -2165,16 +2131,14 @@ struct grpc_connection_builder {
   {
     int flags = fcntl(s.get(), F_GETFL);
     if (flags == -1) {
-      DebugLog(50, "could not get flags for socket {}: Err={}",
-               s.get(), strerror(errno));
+      DebugLog(50, "could not get flags for socket {}: Err={}", s.get(),
+               strerror(errno));
       return false;
     }
 
     if (fcntl(s.get(), F_SETFL, flags | O_NONBLOCK) < 0) {
-      DebugLog(
-          50,
-          "could not add non blocking flags to socket {}: Err={}",
-          s.get(), strerror(errno));
+      DebugLog(50, "could not add non blocking flags to socket {}: Err={}",
+               s.get(), strerror(errno));
       return false;
     }
 
@@ -2193,7 +2157,7 @@ struct grpc_connection_builder {
     if (!total_io) {
       DebugLog(50,
                "abort creation of connection to {} as socket pairs "
-                          "could not be created",
+               "could not be created",
                program_path);
       return std::nullopt;
     }
@@ -2211,13 +2175,12 @@ struct grpc_connection_builder {
     DebugLog(100, "Created pipes Out: {} <> {}, Err: {} <> {}",
              parent_io.std_out.get(), child_io.std_out.get(),
              parent_io.std_err.get(), child_io.std_err.get());
-    DebugLog(
-        100,
-        "Created socket pairs Parent: {} <> {}, Child: {} <> {}, "
-                   "Io: {} <> {}",
-        parent_io.grpc_parent.get(), child_io.grpc_parent.get(),
-        parent_io.grpc_child.get(), child_io.grpc_child.get(),
-        parent_io.grpc_io.get(), child_io.grpc_io.get());
+    DebugLog(100,
+             "Created socket pairs Parent: {} <> {}, Child: {} <> {}, "
+             "Io: {} <> {}",
+             parent_io.grpc_parent.get(), child_io.grpc_parent.get(),
+             parent_io.grpc_child.get(), child_io.grpc_child.get(),
+             parent_io.grpc_io.get(), child_io.grpc_io.get());
 
     set_close_on_exec(parent_io);
 
@@ -2230,7 +2193,7 @@ struct grpc_connection_builder {
     if (!child) {
       DebugLog(50,
                "abort creation of connection to {} as program could "
-                          "not get started",
+               "not get started",
                program_path);
       return std::nullopt;
     }
@@ -2262,9 +2225,7 @@ struct grpc_connection_builder {
 
 std::optional<grpc_child> make_connection(PluginContext* ctx,
                                           std::string_view program_path)
-{
-  return grpc_connection_builder{ctx}.build(program_path);
-}
+{ return grpc_connection_builder{ctx}.build(program_path); }
 
 process::~process()
 {
@@ -2282,8 +2243,7 @@ process::~process()
   sigset_t orig_mask;
   bool set_mask = sigprocmask(SIG_BLOCK, &mask, &orig_mask) >= 0;
 
-  DebugLog(100, "Managed to set mask = {}",
-           set_mask ? "Yes" : "No");
+  DebugLog(100, "Managed to set mask = {}", set_mask ? "Yes" : "No");
 
   size_t error_count = 0;
   for (;;) {
@@ -2310,8 +2270,7 @@ process::~process()
         /* Interrupted by a signal other than SIGCHLD. */
         continue;
       } else if (errno == EAGAIN) {
-        DebugLog(50, "Child {} is unresponsive; we are killing it",
-                 pid);
+        DebugLog(50, "Child {} is unresponsive; we are killing it", pid);
         kill(pid, SIGKILL);
       } else {
         DebugLog(50, "Got error {} in sigtimedwait = {}", errno,
@@ -2342,8 +2301,7 @@ process::~process()
       break;
     } else {
       if (WIFEXITED(status)) {
-        DebugLog(100, "child exit status = {}",
-                 WEXITSTATUS(status));
+        DebugLog(100, "child exit status = {}", WEXITSTATUS(status));
 
         break;
       } else if (WIFSIGNALED(status)) {
@@ -2358,8 +2316,7 @@ process::~process()
   // if we managed to set the mask, we need to make sure to reset it again
   if (set_mask) {
     bool reset_mask = sigprocmask(SIG_SETMASK, &orig_mask, nullptr) >= 0;
-    DebugLog(100, "Managed to reset mask = {}",
-             reset_mask ? "Yes" : "No");
+    DebugLog(100, "Managed to reset mask = {}", reset_mask ? "Yes" : "No");
   }
 }
 
@@ -2380,9 +2337,7 @@ bareos::plugin::handlePluginEventRequest* to_grpc(filedaemon::bEventType type,
 }
 
 void delete_request(bareos::plugin::handlePluginEventRequest* req)
-{
-  delete req;
-}
+{ delete req; }
 
 bRC grpc_connection::handlePluginEvent(filedaemon::bEventType type,
                                        bp::handlePluginEventRequest* req)
@@ -2438,8 +2393,7 @@ std::optional<int> receive_fd(int unix_socket, int expected_name)
 
   auto res = recvmsg(unix_socket, &msg, MSG_WAITALL | MSG_NOSIGNAL);
   if (res < 0) {
-    DebugLog(50, "recvmsg failed ({}): Err={}", res,
-             strerror(errno));
+    DebugLog(50, "recvmsg failed ({}): Err={}", res, strerror(errno));
     return std::nullopt;
   }
 
@@ -2457,15 +2411,12 @@ std::optional<int> receive_fd(int unix_socket, int expected_name)
              expected_name);
     return std::nullopt;
   } else {
-    DebugLog(100, "name {} matches expected {}", name,
-             expected_name);
+    DebugLog(100, "name {} matches expected {}", name, expected_name);
   }
 
   if ((msg.msg_flags & MSG_CTRUNC) != 0) {
-    DebugLog(
-        50,
-        "some control messages were truncated! space given = {}",
-        sizeof(buf));
+    DebugLog(50, "some control messages were truncated! space given = {}",
+             sizeof(buf));
   }
 
   DebugLog(100, "received msg with clen {}", msg.msg_controllen);
@@ -2479,14 +2430,13 @@ std::optional<int> receive_fd(int unix_socket, int expected_name)
   }
 
   if (control->cmsg_len != CMSG_LEN(sizeof(fd))) {
-    DebugLog(50,
-             "control msg is too small (len = {}, expected = {})",
+    DebugLog(50, "control msg is too small (len = {}, expected = {})",
              control->cmsg_len, sizeof(fd));
     return std::nullopt;
   }
 
-  DebugLog(100, "control msg {{type = {}, level = {}}}",
-           control->cmsg_type, control->cmsg_level);
+  DebugLog(100, "control msg {{type = {}, level = {}}}", control->cmsg_type,
+           control->cmsg_level);
   const unsigned char* data = CMSG_DATA(control);
 
   // size checked above
@@ -2495,8 +2445,7 @@ std::optional<int> receive_fd(int unix_socket, int expected_name)
   DebugLog(100, "received control message {}", fd);
 
   if (auto* c2 = CMSG_NXTHDR(&msg, control); c2) {
-    DebugLog(50, "encountered second control message {}!",
-             (void*)c2);
+    DebugLog(50, "encountered second control message {}!", (void*)c2);
   }
 
   if (fcntl(fd, F_GETFD) < 0) {
@@ -2532,8 +2481,7 @@ bool send_fd(int unix_socket, int fd)
   msg.msg_controllen = CMSG_SPACE(sizeof(fd));
 
   if (auto res = sendmsg(unix_socket, &msg, MSG_NOSIGNAL); res < 0) {
-    DebugLog(50, "could not send fd {}. Err={}", fd,
-             strerror(errno));
+    DebugLog(50, "could not send fd {}. Err={}", fd, strerror(errno));
   }
 
   return false;
@@ -2544,8 +2492,8 @@ static bool full_read(int fd, char* data, size_t size)
   size_t bytes_read = 0;
   while (bytes_read < size) {
     auto res = read(fd, data + bytes_read, size - bytes_read);
-    DebugLog(100, "read(fd = {}, buffer = {}, count = {}) -> {}",
-             fd, (void*)(data + bytes_read), size - bytes_read, res);
+    DebugLog(100, "read(fd = {}, buffer = {}, count = {}) -> {}", fd,
+             (void*)(data + bytes_read), size - bytes_read, res);
     if (res < 0) { return false; }
     bytes_read += res;
   }
@@ -2572,7 +2520,7 @@ bRC grpc_connection::pluginIO(filedaemon::io_pkt* pkt, int iosock)
         if (!fd) {
           JobLog(nullptr, M_FATAL,
                  "plugin wanted to do io_in_core, but did not send "
-                            "an fd: Err={}",
+                 "an fd: Err={}",
                  strerror(errno));
 
           pkt->io_errno = EIO;
@@ -2601,7 +2549,7 @@ bRC grpc_connection::pluginIO(filedaemon::io_pkt* pkt, int iosock)
         if (!full_read(iosock, pkt->buf + bytes_read, current)) {
           JobLog(nullptr, M_FATAL,
                  "could not read additional {} bytes from socket "
-                            "({} were already read): Err={}",
+                 "({} were already read): Err={}",
                  current, bytes_read, strerror(errno));
           pkt->io_errno = errno;
           return bRC_Error;
@@ -2634,8 +2582,7 @@ bRC grpc_connection::pluginIO(filedaemon::io_pkt* pkt, int iosock)
       control.aio_nbytes = pkt->count;
 
       if (aio_write(&control) < 0) {
-        JobLog(nullptr, M_FATAL,
-               "could not request async io: Err={}",
+        JobLog(nullptr, M_FATAL, "could not request async io: Err={}",
                strerror(errno));
       }
 
@@ -2654,14 +2601,12 @@ bRC grpc_connection::pluginIO(filedaemon::io_pkt* pkt, int iosock)
         auto aio_res = aio_error(&control);
         if (aio_res == EINPROGRESS) {
           if (aio_suspend(arr, 1, NULL) < 0) {
-            JobLog(nullptr, M_FATAL,
-                   "could not wait for async io: Err={}",
+            JobLog(nullptr, M_FATAL, "could not wait for async io: Err={}",
                    strerror(errno));
           }
         } else {
           if (aio_res < 0) {
-            JobLog(nullptr, M_FATAL, "async io call error: {}",
-                   -aio_res);
+            JobLog(nullptr, M_FATAL, "async io call error: {}", -aio_res);
             pkt->status = -1;
             return bRC_Error;
           } else if (aio_res > 0) {
@@ -2679,10 +2624,9 @@ bRC grpc_connection::pluginIO(filedaemon::io_pkt* pkt, int iosock)
       int num_bytes = aio_return(&control);
 
       if (num_bytes != (int)bytes_written) {
-        JobLog(
-            nullptr, M_FATAL,
-            "could not write file data (written = {}, wanted = {}) Err={}",
-            num_bytes, pkt->count, strerror(errno));
+        JobLog(nullptr, M_FATAL,
+               "could not write file data (written = {}, wanted = {}) Err={}",
+               num_bytes, pkt->count, strerror(errno));
       }
 
       return res;

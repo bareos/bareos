@@ -127,8 +127,7 @@ bool PluginService::handle_arguments(std::string_view args)
     if (k == "file") {
       files_to_backup.emplace_back(std::move(v));
     } else {
-      JobLog(bc::JMSG_ERROR, "unknown option {} with value {}", k,
-             v);
+      JobLog(bc::JMSG_ERROR, "unknown option {} with value {}", k, v);
     }
   }
 
@@ -151,8 +150,7 @@ auto PluginService::handlePluginEvent(
     response->set_res(bp::RC_OK);
   } else if (event.has_since()) {
     auto& inner = event.since();
-    DebugLog(100, "got since event {{time = {}}}",
-             inner.since().seconds());
+    DebugLog(100, "got since event {{time = {}}}", inner.since().seconds());
 
     response->set_res(bp::RC_OK);
   } else if (event.has_job_end()) {
@@ -178,8 +176,7 @@ auto PluginService::handlePluginEvent(
     auto& inner = event.cancel_command();
   } else if (event.has_end_backup_job()) {
     auto& inner = event.end_backup_job();
-    DebugLog(100, "got backup end event ({}).",
-             inner.DebugString());
+    DebugLog(100, "got backup end event ({}).", inner.DebugString());
     response->set_res(bp::RC_OK);
   } else if (event.has_end_verify_job()) {
     auto& inner = event.end_verify_job();
@@ -202,8 +199,7 @@ auto PluginService::handlePluginEvent(
   } else if (event.has_restore_command()) {
     auto& inner = event.restore_command();
 
-    DebugLog(100, "got restore command event ({}).",
-             inner.DebugString());
+    DebugLog(100, "got restore command event ({}).", inner.DebugString());
 
     response->set_res(bp::RC_OK);  // there is nothing for us to do
   } else if (event.has_vss_init_backup()) {
@@ -212,15 +208,13 @@ auto PluginService::handlePluginEvent(
     auto& inner = event.estimate_command();
   } else if (event.has_start_backup_job()) {
     auto& inner = event.start_backup_job();
-    DebugLog(100, "got start backup job event ({}).",
-             inner.DebugString());
+    DebugLog(100, "got start backup job event ({}).", inner.DebugString());
 
     if (files_to_backup.empty()) {
       DebugLog(100, "no files added -> stop");
       response->set_res(bp::RC_Stop);
     } else {
-      DebugLog(100, "{} files added -> start",
-               files_to_backup.size());
+      DebugLog(100, "{} files added -> start", files_to_backup.size());
       response->set_res(bp::RC_OK);
     }
   } else if (event.has_start_verify_job()) {
@@ -230,8 +224,7 @@ auto PluginService::handlePluginEvent(
   } else if (event.has_start_restore_job()) {
     auto& inner = event.start_restore_job();
 
-    DebugLog(100, "got start restore job event ({}).",
-             inner.DebugString());
+    DebugLog(100, "got start restore job event ({}).", inner.DebugString());
 
     response->set_res(bp::RC_OK);  // there is nothing for us to do
   } else if (event.has_vss_close_restore()) {
@@ -329,8 +322,8 @@ auto PluginService::startBackupFile(ServerContext*,
     f->set_link("link target");
     f->set_no_read(true);
   } else {
-    DebugLog(100, "{} is a file (mode = {}, {}, {})", file.name,
-             file.s.st_mode, file.s.st_mode & S_IFMT, S_IFLNK);
+    DebugLog(100, "{} is a file (mode = {}, {}, {})", file.name, file.s.st_mode,
+             file.s.st_mode & S_IFMT, S_IFLNK);
     f->set_ft(bco::RegularFile);
     f->set_no_read(false);
   }
@@ -394,8 +387,8 @@ auto PluginService::FileOpen(ServerContext*,
 
   int fd = open(request->file().c_str(), request->flags(), request->mode());
 
-  DebugLog(100, "open(file = {}, flags = {}, mode = {}) -> {}",
-           request->file(), request->flags(), request->mode(), fd);
+  DebugLog(100, "open(file = {}, flags = {}, mode = {}) -> {}", request->file(),
+           request->flags(), request->mode(), fd);
 
   if (fd < 0) {
     return Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -434,14 +427,13 @@ auto PluginService::FileSeek(ServerContext*,
                     "invalid start position for seek");
   }
   auto res = lseek(current_file->fileno(), offset, whence);
-  DebugLog(100,
-           "lseek(fd = {}, offset = {}, whence = {} ({})) -> {}",
+  DebugLog(100, "lseek(fd = {}, offset = {}, whence = {} ({})) -> {}",
            current_file->fileno(), offset, whence,
            bp::SeekStart_Name(request->whence()), res);
   if (res < 0) {
-    return Status(grpc::StatusCode::UNKNOWN,
-                  std::format("lseek returned error {}: Err={}",
-                              res, strerror(errno)));
+    return Status(
+        grpc::StatusCode::UNKNOWN,
+        std::format("lseek returned error {}: Err={}", res, strerror(errno)));
   }
 
   return Status::OK;
@@ -452,8 +444,8 @@ static bool full_write(int fd, const char* data, size_t size)
   size_t bytes_written = 0;
   while (bytes_written < size) {
     auto res = write(fd, data + bytes_written, size - bytes_written);
-    DebugLog(100, "write(fd = {}, buffer = {}, count = {}) -> {}",
-             fd, (void*)(data + bytes_written), size - bytes_written, res);
+    DebugLog(100, "write(fd = {}, buffer = {}, count = {}) -> {}", fd,
+             (void*)(data + bytes_written), size - bytes_written, res);
     if (res < 0) { return false; }
     bytes_written += res;
   }
@@ -466,8 +458,8 @@ static bool full_read(int fd, char* data, size_t size)
   size_t bytes_read = 0;
   while (bytes_read < size) {
     auto res = read(fd, data + bytes_read, size - bytes_read);
-    DebugLog(100, "read(fd = {}, buffer = {}, count = {}) -> {}",
-             fd, (void*)(data + bytes_read), size - bytes_read, res);
+    DebugLog(100, "read(fd = {}, buffer = {}, count = {}) -> {}", fd,
+             (void*)(data + bytes_read), size - bytes_read, res);
     if (res < 0) { return false; }
     bytes_read += res;
   }
@@ -495,8 +487,7 @@ std::optional<int> receive_fd(int unix_socket, int expected_name)
 
   auto res = recvmsg(unix_socket, &msg, MSG_WAITALL);
   if (res < 0) {
-    DebugLog(50, "recvmsg failed ({}): Err={}", res,
-             strerror(errno));
+    DebugLog(50, "recvmsg failed ({}): Err={}", res, strerror(errno));
     return std::nullopt;
   }
 
@@ -514,8 +505,7 @@ std::optional<int> receive_fd(int unix_socket, int expected_name)
              expected_name);
     return std::nullopt;
   } else {
-    DebugLog(100, "name {} matches expected {}", name,
-             expected_name);
+    DebugLog(100, "name {} matches expected {}", name, expected_name);
   }
 
   auto* control = CMSG_FIRSTHDR(&msg);
@@ -526,14 +516,13 @@ std::optional<int> receive_fd(int unix_socket, int expected_name)
   }
 
   if (control->cmsg_len != CMSG_LEN(sizeof(fd))) {
-    DebugLog(50,
-             "control msg is too small (len = {}, expected = {})",
+    DebugLog(50, "control msg is too small (len = {}, expected = {})",
              control->cmsg_len, sizeof(fd));
     return std::nullopt;
   }
 
-  DebugLog(100, "control msg {{type = {}, level = {}}}",
-           control->cmsg_type, control->cmsg_level);
+  DebugLog(100, "control msg {{type = {}, level = {}}}", control->cmsg_type,
+           control->cmsg_level);
   const unsigned char* data = CMSG_DATA(control);
 
   // size checked above
@@ -557,8 +546,8 @@ auto PluginService::FileRead(ServerContext* ctx,
 
   auto max_size = request->num_bytes();
 
-  DebugLog(100, "reading from file {} in {} chunks",
-           current_file->fileno(), max_size);
+  DebugLog(100, "reading from file {} in {} chunks", current_file->fileno(),
+           max_size);
 
   auto res = sendfile(io, current_file->fileno(), nullptr, max_size);
 
@@ -566,8 +555,8 @@ auto PluginService::FileRead(ServerContext* ctx,
     // we need to abort here since we do not know what data was written to the
     // socket
     JobLog(bareos::core::JMsgType::JMSG_FATAL,
-           "Could not send chunk from {} to {}: Err={}",
-           current_file->fileno(), io, std::string_view{strerror(errno)});
+           "Could not send chunk from {} to {}: Err={}", current_file->fileno(),
+           io, std::string_view{strerror(errno)});
     return grpc::Status(grpc::StatusCode::INTERNAL, "Error while reading file");
   }
   bp::fileReadResponse resp;
@@ -601,8 +590,8 @@ auto PluginService::FileWrite(ServerContext*,
 
     if (!full_read(io, buffer.data(), chunk_size)) {
       JobLog(bareos::core::JMsgType::JMSG_FATAL,
-             "Could not read {} bytes from {}: Err={}", chunk_size,
-             io, std::string_view{strerror(errno)});
+             "Could not read {} bytes from {}: Err={}", chunk_size, io,
+             std::string_view{strerror(errno)});
       return grpc::Status(grpc::StatusCode::INTERNAL,
                           "Error while reading chunk");
     }
@@ -638,9 +627,8 @@ auto PluginService::createFile(ServerContext*,
                                const bp::createFileRequest* request,
                                bp::createFileResponse* response) -> Status
 {
-  JobLog(bareos::core::JMsgType::JMSG_INFO,
-         "{{output = {} (link to = {})}}", request->output_name(),
-         request->soft_link_to());
+  JobLog(bareos::core::JMsgType::JMSG_INFO, "{{output = {} (link to = {})}}",
+         request->output_name(), request->soft_link_to());
 
   response->set_status(bareos::plugin::CF_Core);
 
@@ -651,8 +639,7 @@ auto PluginService::setFileAttributes(
     const bp::setFileAttributesRequest* request,
     bp::setFileAttributesResponse* response) -> Status
 {
-  JobLog(bc::JMSG_INFO, "setting attributes for {} in core",
-         request->file());
+  JobLog(bc::JMSG_INFO, "setting attributes for {} in core", request->file());
 
   if (!current_file) {
     DebugLog(100, "trying to seek file while it is not open");
@@ -667,31 +654,28 @@ auto PluginService::setFileAttributes(
   if (attrs.size() != sizeof(s)) {
     return grpc::Status(
         grpc::StatusCode::INVALID_ARGUMENT,
-        std::format(
-            "stats is not a valid stats object: size mismatch {} != {}",
-            attrs.size(), sizeof(s)));
+        std::format("stats is not a valid stats object: size mismatch {} != {}",
+                    attrs.size(), sizeof(s)));
   }
 
   memcpy(&s, attrs.data(), attrs.size());
 
 
   if (fchown(current_file->fileno(), s.st_uid, s.st_gid) < 0) {
-    return grpc::Status(grpc::StatusCode::INTERNAL,
-                        std::format("failed setting owner. Err={}",
-                                    strerror(errno)));
+    return grpc::Status(
+        grpc::StatusCode::INTERNAL,
+        std::format("failed setting owner. Err={}", strerror(errno)));
   }
   if (fchmod(current_file->fileno(), s.st_mode) < 0) {
     return grpc::Status(
         grpc::StatusCode::INTERNAL,
-        std::format("failed setting permissions. Err={}",
-                    strerror(errno)));
+        std::format("failed setting permissions. Err={}", strerror(errno)));
   }
   if (struct timeval times[2] = {{s.st_atime, 0}, {s.st_mtime, 0}};
       futimes(current_file->fileno(), times) < 0) {
     return grpc::Status(
         grpc::StatusCode::INTERNAL,
-        std::format("failed setting file times. Err={}",
-                    strerror(errno)));
+        std::format("failed setting file times. Err={}", strerror(errno)));
   }
 
   // response->set_set_attributes_in_core(true);
@@ -700,9 +684,7 @@ auto PluginService::setFileAttributes(
 auto PluginService::checkFile(ServerContext*,
                               const bp::checkFileRequest* request,
                               bp::checkFileResponse* response) -> Status
-{
-  return Status::CANCELLED;
-}
+{ return Status::CANCELLED; }
 auto PluginService::getAcl(ServerContext*,
                            const bp::getAclRequest* request,
                            bp::getAclResponse* response) -> Status
@@ -714,20 +696,14 @@ auto PluginService::getAcl(ServerContext*,
 auto PluginService::setAcl(ServerContext*,
                            const bp::setAclRequest* request,
                            bp::setAclResponse* response) -> Status
-{
-  return Status::CANCELLED;
-}
+{ return Status::CANCELLED; }
 auto PluginService::getXattr(ServerContext*,
                              const bp::getXattrRequest* request,
                              bp::getXattrResponse* response) -> Status
-{
-  return Status::OK;
-}
+{ return Status::OK; }
 auto PluginService::setXattr(ServerContext*,
                              const bp::setXattrRequest* request,
                              bp::setXattrResponse* response) -> Status
-{
-  return Status::CANCELLED;
-}
+{ return Status::CANCELLED; }
 
 #pragma GCC diagnostic pop

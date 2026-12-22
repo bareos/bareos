@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2025-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2025-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -259,9 +259,7 @@ template <typename WrappedOutput> struct BufferedOutput : Output {
   template <typename... WrappedArgs>
   BufferedOutput(std::size_t buffer_size, WrappedArgs&&... args)
       : wrapped{std::forward<WrappedArgs>(args)...}
-  {
-    buffer.reserve(buffer_size);
-  }
+  { buffer.reserve(buffer_size); }
 
  public:
   void flush()
@@ -334,9 +332,7 @@ template <typename WrappedOutput> struct BufferedOutput : Output {
     }
   }
   std::size_t current_offset() const override
-  {
-    return wrapped.current_offset() + buffer.size();
-  }
+  { return wrapped.current_offset() + buffer.size(); }
 
   const WrappedOutput& internal() const { return wrapped; }
 
@@ -367,9 +363,7 @@ class RestoreToStdout : public GenericHandler {
 
   void EndRestore() override {}
   void BeginDisk(disk_info info) override
-  {
-    begin_disk(geometry_for_size(info.disk_size), info.disk_size, &output);
-  }
+  { begin_disk(geometry_for_size(info.disk_size), info.disk_size, &output); }
   void EndDisk() override
   {
     disk().Finish();
@@ -377,42 +371,28 @@ class RestoreToStdout : public GenericHandler {
   }
 
   void BeginMbrTable(const partition_info_mbr& mbr) override
-  {
-    disk().BeginMbrTable(mbr);
-  }
+  { disk().BeginMbrTable(mbr); }
 
   void BeginGptTable(const partition_info_gpt& gpt) override
-  {
-    disk().BeginGptTable(gpt);
-  }
+  { disk().BeginGptTable(gpt); }
 
   void BeginRawTable(const partition_info_raw& raw) override
-  {
-    disk().BeginRawTable(raw);
-  }
+  { disk().BeginRawTable(raw); }
 
   void MbrEntry(const part_table_entry& entry,
                 const part_table_entry_mbr_data& data) override
-  {
-    disk().MbrEntry(entry, data);
-  }
+  { disk().MbrEntry(entry, data); }
 
   void GptEntry(const part_table_entry& entry,
                 const part_table_entry_gpt_data& data) override
-  {
-    disk().GptEntry(entry, data);
-  }
+  { disk().GptEntry(entry, data); }
 
   void EndPartTable() override { disk().EndPartTable(); }
 
   void BeginExtent(extent_header header) override
-  {
-    disk().BeginExtent(header);
-  }
+  { disk().BeginExtent(header); }
   void ExtentData(std::span<const char> data) override
-  {
-    disk().ExtentData(data);
-  }
+  { disk().ExtentData(data); }
   void EndExtent() override { disk().EndExtent(); }
 
  private:
@@ -480,9 +460,7 @@ class RestoreToGeneratedFiles : public GenericHandler {
 
   void EndRestore() override {}
   void BeginDisk(disk_info info) override
-  {
-    begin_disk(geometry_for_size(info.disk_size), info.disk_size);
-  }
+  { begin_disk(geometry_for_size(info.disk_size), info.disk_size); }
   void EndDisk() override
   {
     disk().Finish();
@@ -490,42 +468,28 @@ class RestoreToGeneratedFiles : public GenericHandler {
   }
 
   void BeginMbrTable(const partition_info_mbr& mbr) override
-  {
-    disk().BeginMbrTable(mbr);
-  }
+  { disk().BeginMbrTable(mbr); }
 
   void BeginGptTable(const partition_info_gpt& gpt) override
-  {
-    disk().BeginGptTable(gpt);
-  }
+  { disk().BeginGptTable(gpt); }
 
   void BeginRawTable(const partition_info_raw& raw) override
-  {
-    disk().BeginRawTable(raw);
-  }
+  { disk().BeginRawTable(raw); }
 
   void MbrEntry(const part_table_entry& entry,
                 const part_table_entry_mbr_data& data) override
-  {
-    disk().MbrEntry(entry, data);
-  }
+  { disk().MbrEntry(entry, data); }
 
   void GptEntry(const part_table_entry& entry,
                 const part_table_entry_gpt_data& data) override
-  {
-    disk().GptEntry(entry, data);
-  }
+  { disk().GptEntry(entry, data); }
 
   void EndPartTable() override { disk().EndPartTable(); }
 
   void BeginExtent(extent_header header) override
-  {
-    disk().BeginExtent(header);
-  }
+  { disk().BeginExtent(header); }
   void ExtentData(std::span<const char> data) override
-  {
-    disk().ExtentData(data);
-  }
+  { disk().ExtentData(data); }
   void EndExtent() override { disk().EndExtent(); }
 
  private:
@@ -605,31 +569,21 @@ class RestoreToSpecifiedFiles : public GenericHandler {
   }
 
   void BeginMbrTable(const partition_info_mbr& mbr) override
-  {
-    disk().BeginMbrTable(mbr);
-  }
+  { disk().BeginMbrTable(mbr); }
 
   void BeginGptTable(const partition_info_gpt& gpt) override
-  {
-    disk().BeginGptTable(gpt);
-  }
+  { disk().BeginGptTable(gpt); }
 
   void BeginRawTable(const partition_info_raw& raw) override
-  {
-    disk().BeginRawTable(raw);
-  }
+  { disk().BeginRawTable(raw); }
 
   void MbrEntry(const part_table_entry& entry,
                 const part_table_entry_mbr_data& data) override
-  {
-    disk().MbrEntry(entry, data);
-  }
+  { disk().MbrEntry(entry, data); }
 
   void GptEntry(const part_table_entry& entry,
                 const part_table_entry_gpt_data& data) override
-  {
-    disk().GptEntry(entry, data);
-  }
+  { disk().GptEntry(entry, data); }
 
   void EndPartTable() override { disk().EndPartTable(); }
 
@@ -639,9 +593,7 @@ class RestoreToSpecifiedFiles : public GenericHandler {
     disk().BeginExtent(header);
   }
   void ExtentData(std::span<const char> data) override
-  {
-    disk().ExtentData(data);
-  }
+  { disk().ExtentData(data); }
   void EndExtent() override { disk().EndExtent(); }
 
  private:

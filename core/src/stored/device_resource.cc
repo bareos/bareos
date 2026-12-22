@@ -3,7 +3,7 @@
 
    Copyright (C) 2000-2011 Free Software Foundation Europe e.V.
    Copyright (C) 2011-2012 Planets Communications B.V.
-   Copyright (C) 2013-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2013-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -197,7 +197,7 @@ static void WarnOnSetMaxBlockSize(const DeviceResource& resource)
   if (resource.IsMemberPresent("MaximumBlockSize")) {
     my_config->AddWarning(std::format(
         "Device {}: Setting 'Maximum Block Size' is only supported on "
-            "tape devices",
+        "tape devices",
         resource.resource_name_));
   }
 }
@@ -208,7 +208,7 @@ static void WarnOnZeroMaxConcurrentJobs(int max_concurrent_jobs,
   if (max_concurrent_jobs == 0) {
     my_config->AddWarning(
         std::format("Device {}: unlimited (0) 'Maximum Concurrent "
-                               "Jobs' reduces the restore performance.",
+                    "Jobs' reduces the restore performance.",
                     name));
   }
 }
@@ -219,8 +219,8 @@ static void WarnOnGtOneMaxConcurrentJobs(int max_concurrent_jobs,
   if (max_concurrent_jobs > 1) {
     my_config->AddWarning(std::format(
         "Device {}: setting 'Maximum Concurrent Jobs' on "
-            "device that are not of type tape to a value higher than 1 is not "
-            "recommended as it will reduce the restore performance.",
+        "device that are not of type tape to a value higher than 1 is not "
+        "recommended as it will reduce the restore performance.",
         name));
   }
 }

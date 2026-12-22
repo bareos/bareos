@@ -44,9 +44,7 @@ struct grpc_connection {
   std::vector<std::unique_ptr<grpc::Service>> services;
 
   void connect(int sockfd)
-  {
-    grpc::AddInsecureChannelFromFd(server.get(), sockfd);
-  }
+  { grpc::AddInsecureChannelFromFd(server.get(), sockfd); }
 
   grpc_connection(std::unique_ptr<bc::Core::Stub> stub_,
                   std::unique_ptr<grpc::Server> server_,
@@ -66,9 +64,7 @@ struct connection_builder {
   std::vector<std::unique_ptr<grpc::Service>> services;
 
   template <typename... Args> connection_builder(Args&&... args)
-  {
-    (services.emplace_back(std::forward<Args>(args)), ...);
-  }
+  { (services.emplace_back(std::forward<Args>(args)), ...); }
 
   connection_builder& connect_client(int sockfd)
   {
@@ -86,8 +82,7 @@ struct connection_builder {
 
       opt_server = builder.BuildAndStart();
     } catch (const std::exception& e) {
-      std::cerr << std::format("could not start server: Err={}",
-                               e.what())
+      std::cerr << std::format("could not start server: Err={}", e.what())
                 << std::endl;
       opt_server.reset();
     } catch (...) {

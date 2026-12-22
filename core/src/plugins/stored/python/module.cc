@@ -40,29 +40,19 @@ module_state* get_state(PyObject* module)
 }
 
 bRC registerBareosEvent(module_state* state, int event)
-{
-  return state->funs.registerBareosEvents(state->ctx, 1, event);
-}
+{ return state->funs.registerBareosEvents(state->ctx, 1, event); }
 bRC unregisterBareosEvent(module_state* state, int event)
-{
-  return state->funs.unregisterBareosEvents(state->ctx, 1, event);
-}
+{ return state->funs.unregisterBareosEvents(state->ctx, 1, event); }
 bRC getInstanceCount(module_state* state, int* ret)
-{
-  return state->funs.getInstanceCount(state->ctx, ret);
-}
+{ return state->funs.getInstanceCount(state->ctx, ret); }
 bRC getBareosValue(module_state* state,
                    storagedaemon::bsdrVariable var,
                    void* value)
-{
-  return state->funs.getBareosValue(state->ctx, var, value);
-}
+{ return state->funs.getBareosValue(state->ctx, var, value); }
 bRC setBareosValue(module_state* state,
                    storagedaemon::bsdwVariable var,
                    void* value)
-{
-  return state->funs.setBareosValue(state->ctx, var, value);
-}
+{ return state->funs.setBareosValue(state->ctx, var, value); }
 
 void Jmsg(module_state* state,
           int type,

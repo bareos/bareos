@@ -56,10 +56,8 @@ bool next_section(std::string_view& input, std::string& output, char delimiter)
   }
 
   if (escaped) {
-    DebugLog(
-        100,
-        "trailing backslash in \"{}\" detected! Refusing to parse!",
-        input);
+    DebugLog(100, "trailing backslash in \"{}\" detected! Refusing to parse!",
+             input);
     return false;
   }
 
@@ -170,9 +168,7 @@ struct plugin_ctx {
 
   struct request_deleter {
     void operator()(bareos::plugin::handlePluginEventRequest* req) const
-    {
-      delete_request(req);
-    }
+    { delete_request(req); }
   };
 
   using req_ptr = std::unique_ptr<bareos::plugin::handlePluginEventRequest,
@@ -190,9 +186,7 @@ struct plugin_ctx {
 
     filedaemon::bEventType type() const { return event_type; }
     bareos::plugin::handlePluginEventRequest* req() const
-    {
-      return request.get();
-    }
+    { return request.get(); }
   };
 
   bool cache_event(filedaemon::bEvent* e, void* data)
@@ -236,9 +230,7 @@ struct plugin_ctx {
 };
 
 plugin_ctx* get(PluginContext* ctx)
-{
-  return static_cast<plugin_ctx*>(ctx->plugin_private_context);
-}
+{ return static_cast<plugin_ctx*>(ctx->plugin_private_context); }
 
 bRC newPlugin(PluginContext* ctx)
 {
@@ -308,7 +300,7 @@ bRC handlePluginEvent(PluginContext* ctx, filedaemon::bEvent* event, void* data)
   if (!plugin) {
     JobLog(ctx, M_ERROR,
            "instructed to handle plugin event by core even though "
-                      "context was not setup");
+           "context was not setup");
     return bRC_Error;
   }
 
@@ -320,13 +312,11 @@ bRC handlePluginEvent(PluginContext* ctx, filedaemon::bEvent* event, void* data)
         return bRC_Error;
       }
 
-      DebugLog(ctx, 100, "using cmd string \"{}\" for the module",
-               plugin->cmd);
+      DebugLog(ctx, 100, "using cmd string \"{}\" for the module", plugin->cmd);
 
       auto cached = plugin->clear_cached_events();
 
-      DebugLog(ctx, 100, "inserting {} cached events",
-               cached.size());
+      DebugLog(ctx, 100, "inserting {} cached events", cached.size());
 
       bool cached_err = false;
       for (auto& cached_event : cached) {
@@ -354,13 +344,11 @@ bRC handlePluginEvent(PluginContext* ctx, filedaemon::bEvent* event, void* data)
     case bEventRestoreCommand: {
       if (!plugin->re_setup(ctx, data)) { return bRC_Error; }
 
-      DebugLog(ctx, 100, "using cmd string \"{}\" for the plugin",
-               plugin->cmd);
+      DebugLog(ctx, 100, "using cmd string \"{}\" for the plugin", plugin->cmd);
 
       auto cached = plugin->clear_cached_events();
 
-      DebugLog(ctx, 100, "inserting {} cached events",
-               cached.size());
+      DebugLog(ctx, 100, "inserting {} cached events", cached.size());
 
       bool cached_err = false;
       for (auto& cached_event : cached) {
@@ -405,11 +393,10 @@ bRC handlePluginEvent(PluginContext* ctx, filedaemon::bEvent* event, void* data)
   if (plugin->needs_setup()) {
     DebugLog(100,
              "cannot handle event {} as context was not set up "
-                        "yet, caching ...",
+             "yet, caching ...",
              event->eventType);
     if (!plugin->cache_event(event, data)) {
-      JobLog(ctx, M_FATAL, "could not cache event {}",
-             event->eventType);
+      JobLog(ctx, M_FATAL, "could not cache event {}", event->eventType);
       return bRC_Error;
     }
     return bRC_OK;
@@ -555,7 +542,7 @@ extern "C" int loadPlugin(filedaemon::PluginApiDefinition* core_info,
   if (!AmICompatibleWith(core_info)) {
     DebugLog(10,
              "ABI mismatch detected.  Cannot load plugin.  Expected "
-                        "abi version = {}",
+             "abi version = {}",
              FD_PLUGIN_INTERFACE_VERSION);
     return -1;
   }

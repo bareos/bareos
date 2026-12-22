@@ -44,8 +44,8 @@ target_link_libraries(backend-utils PUBLIC Bareos::Lib)
 add_sd_backend(bareossd-dplcompat)
 target_sources(bareossd-dplcompat PRIVATE dplcompat_device.cc crud_storage.cc)
 target_link_libraries(
-  bareossd-dplcompat PRIVATE Microsoft.GSL::GSL tl::expected
-                             chunked-device backend-utils
+  bareossd-dplcompat PRIVATE Microsoft.GSL::GSL tl::expected chunked-device
+                             backend-utils
 )
 if(HAVE_WIN32)
   target_link_libraries(bareossd-dplcompat PRIVATE shlwapi)
