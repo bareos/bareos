@@ -25,6 +25,7 @@
 #include <string_view>
 #include <format>
 #include <fmt/format.h>
+#include <cstdio>
 #include <sstream>
 #include <span>
 #include <algorithm>
@@ -420,7 +421,8 @@ int main(int argc, char* argv[])
         1, std::numeric_limits<std::uint64_t>::max()}(generator);
   }
 
-  std::print(stderr, "Chosen seed: 0x{:x}\n", seed);
+  std::fputs(std::format("Chosen seed: 0x{:x}\n", seed).c_str(),
+              stderr);
 
   prand rand{seed};
 
@@ -429,7 +431,8 @@ int main(int argc, char* argv[])
   for (std::size_t i = 0; i < command_offset + command_count; ++i) {
     auto command = generate_random_update(rand);
     if (i < command_offset) { continue; }
-    std::print(stdout, "update {}{}", command, delimiter);
+    std::fputs(std::format("update {}{}", command, delimiter).c_str(),
+              stdout);
     fflush(stdout);
   }
 }
