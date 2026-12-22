@@ -31,8 +31,7 @@
     "tl-expected",
     "ms-gsl",
     "cli11",
-    "pcre2",
-    "fmt"
+    "pcre2"
   ],
   "overrides": [
     {
