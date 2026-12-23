@@ -5,6 +5,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+- docs: add debuginfo autoupdate instructions [PR #2996]
+
 ## [26.0.0] - 2026-12-16
 
 ### Breaking changes
@@ -2519,4 +2522,5 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2978]: https://github.com/bareos/bareos/pull/2978
 [PR #2979]: https://github.com/bareos/bareos/pull/2979
 [PR #2980]: https://github.com/bareos/bareos/pull/2980
+[PR #2996]: https://github.com/bareos/bareos/pull/2996
 [unreleased]: https://github.com/bareos/bareos/tree/master
