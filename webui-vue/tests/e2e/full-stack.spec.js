@@ -1035,6 +1035,8 @@ for (const destination of [
   'settings',
   'settings while loading',
   'another job',
+  'another job while its navigation is guarded',
+  'restore load failure while another job is guarded',
 ]) {
   const description = destination === 'restore'
     ? 'opens restore for the selected job'
@@ -1042,6 +1044,8 @@ for (const destination of [
       ? 'reports a failure to load the restore page'
       : destination === 'superseded restore load failure'
         ? 'does not report a restore load failure after navigation away starts'
+        : destination === 'restore load failure while another job is guarded'
+          ? 'does not report a restore load failure while another job navigation is guarded'
         : `does not open restore after navigating to ${destination} during reconnect`
   test(description, async ({ page }) => {
     let authenticated = false
@@ -1103,7 +1107,24 @@ for (const destination of [
       return
     }
 
-    if (destination.endsWith('restore load failure')) {
+    const guardAnotherJob = async () => {
+      await page.evaluate(() => {
+        const app = document.querySelector('#app').__vue_app__
+        const auth = app.config.globalProperties.$pinia._s.get('auth')
+        const router = app.config.globalProperties.$router
+        const restoreSession = auth.restoreSession
+        auth.restoreSession = async (...args) => {
+          auth.restoreSession = restoreSession
+          window.jobNavigationGuardEntered = true
+          await new Promise(resolve => { window.releaseJobNavigation = resolve })
+          return restoreSession(...args)
+        }
+        router.push({ name: 'job-details', params: { id: '43' }, query: { director: 'bareos-dir' } })
+      })
+      await expect.poll(() => page.evaluate(() => window.jobNavigationGuardEntered)).toBe(true)
+    }
+
+    if (destination.endsWith('restore load failure') || destination === 'restore load failure while another job is guarded') {
       let releaseRestore
       let restoreRequested = false
       let releaseSettings
@@ -1127,6 +1148,8 @@ for (const destination of [
           await page.getByTestId('account-menu').click()
           await page.getByRole('link', { name: 'Settings', exact: true }).click()
           await expect.poll(() => settingsRequested).toBe(true)
+        } else if (destination === 'restore load failure while another job is guarded') {
+          await guardAnotherJob()
         }
         const requestFailed = page.waitForEvent('requestfailed', request => /\/RestorePage(?:-|\.vue)/.test(request.url()))
         releaseRestore()
@@ -1140,9 +1163,14 @@ for (const destination of [
       } finally {
         releaseRestore()
         releaseSettings?.()
+        if (destination === 'restore load failure while another job is guarded') {
+          await page.evaluate(() => window.releaseJobNavigation?.())
+        }
       }
       if (destination === 'superseded restore load failure') {
         await expect(page).toHaveURL(/#\/settings$/)
+      } else if (destination === 'restore load failure while another job is guarded') {
+        await expect(page).toHaveURL(/#\/jobs\/43\?/)
       } else {
         await expect(page).toHaveURL(/#\/jobs\/42\?/)
       }
@@ -1167,6 +1195,8 @@ for (const destination of [
         await page.getByTestId('account-menu').click()
         await page.getByRole('link', { name: 'Settings', exact: true }).click()
         await expect.poll(() => settingsRequested).toBe(true)
+      } else if (destination === 'another job while its navigation is guarded') {
+        await guardAnotherJob()
       } else {
         await page.goto(destination === 'settings'
           ? '/bareos/#/settings'
@@ -1184,6 +1214,9 @@ for (const destination of [
       }
     } finally {
       releaseSettings?.()
+      if (destination === 'another job while its navigation is guarded') {
+        await page.evaluate(() => window.releaseJobNavigation?.())
+      }
     }
     await expect(page).toHaveURL(destination.startsWith('settings') ? /#\/settings$/ : /#\/jobs\/43\?/)
     if (destination === 'another job') {

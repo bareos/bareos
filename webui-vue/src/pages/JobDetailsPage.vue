@@ -151,6 +151,7 @@ import { usePersistedTablePagination } from '../composables/usePersistedTablePag
 import { useAuthStore } from '../stores/auth.js'
 import { useDirectorStore } from '../stores/director.js'
 import { useSettingsStore } from '../stores/settings.js'
+import { jobDetailsNavigation } from '../router/index.js'
 import { buildClientDetailsQuery } from '../utils/clients.js'
 import { quoteDirectorString } from '../utils/directorStrings.js'
 import { buildDirectorPageQuery } from '../utils/director.js'
@@ -582,6 +583,7 @@ async function doCancel() {
 
 async function openRestoreJob() {
   const generation = jobSelectionGeneration
+  const routeGeneration = jobDetailsNavigation.generation
   let navigation = null
   const selectedJob = {
     client: job.value.client,
@@ -590,6 +592,7 @@ async function openRestoreJob() {
   }
   const isCurrent = () => !pageUnmounted
     && (navigation?.generation ?? generation) === jobSelectionGeneration
+    && routeGeneration === jobDetailsNavigation.generation
     && currentJobId.value === selectedJob.id
     && currentJobDirector.value === selectedJob.director
   try {
