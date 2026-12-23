@@ -86,6 +86,12 @@ if(ENABLE_GRPC)
     "proto/common.proto"
   )
   target_compile_options(grpc-proto PUBLIC ${_grpc_gcc_no_error_cpp})
+  # With sanitizers, the protobuf headers enable the new message globals layout,
+  # while the system libprotobuf is typically not built with sanitizers. Opt out
+  # to keep the ABI consistent.
+  target_compile_definitions(
+    grpc-proto PUBLIC PROTOBUF_MESSAGE_GLOBALS_TEMPORARY_OPTOUT
+  )
   target_link_libraries(
     grpc-proto PUBLIC gRPC::grpc++_reflection gRPC::grpc++
                       protobuf::libprotobuf
