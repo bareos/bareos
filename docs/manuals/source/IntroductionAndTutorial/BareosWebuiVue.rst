@@ -84,6 +84,42 @@ existing resource, replace the password placeholder with a unique, strong
 password, and reload the Director.
 The example uses the Director's default TLS-PSK settings.
 
+.. _section-webui-vue-nginx:
+
+Using nginx instead of Apache
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The packages configure Apache only. Example files for nginx are installed in
+the :file:`nginx/` subdirectory of the documentation directory of the
+:file:`bareos-webui-vue` package:
+
+* :file:`bareos-webui-vue.conf`: the locations needed by the WebUI
+* :file:`nginx.conf` and :file:`bareos-webui-nginx.service`: a dedicated nginx
+  instance for the WebUI
+
+The locations are:
+
+.. literalinclude:: ../../../../webui-vue/install/nginx/bareos-webui-vue.conf
+   :language: nginx
+
+To add the WebUI to an existing nginx site, copy
+:file:`bareos-webui-vue.conf` to the nginx configuration and include it in the
+``server`` block. Then check the configuration with ``nginx -t`` and reload
+nginx.
+
+To run a dedicated instance instead, copy both configuration files to
+:file:`/etc/bareos-webui-nginx/` and the unit to :file:`/etc/systemd/system/`,
+then start it:
+
+.. code-block:: shell-session
+
+   systemctl daemon-reload
+   systemctl enable --now bareos-webui-nginx
+
+It listens on ``127.0.0.1:9105`` without TLS. For access from other hosts, put
+a TLS reverse proxy in front of it and set ``X-Forwarded-Proto`` as described
+in the example.
+
 .. _WebuiSubscription:
 
 Subscriptions

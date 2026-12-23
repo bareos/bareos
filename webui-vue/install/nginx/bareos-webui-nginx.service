@@ -1,0 +1,34 @@
+#
+# Bareos WebUI Vue - dedicated nginx instance
+#
+# Independent of the nginx.service and Apache of the distribution.
+#
+[Unit]
+Description=Bareos WebUI nginx web server
+Documentation=https://docs.bareos.org/
+Wants=bareos-webui-proxy.service network-online.target
+After=bareos-webui-proxy.service network-online.target
+
+[Service]
+# nginx detaches once it is listening, so units ordered after it find it ready.
+Type=forking
+PIDFile=/run/bareos-webui-nginx/nginx.pid
+DynamicUser=yes
+RuntimeDirectory=bareos-webui-nginx
+ExecStartPre=/usr/sbin/nginx -t -q -c /etc/bareos-webui-nginx/nginx.conf
+ExecStart=/usr/sbin/nginx -c /etc/bareos-webui-nginx/nginx.conf
+ExecReload=/usr/sbin/nginx -t -q -c /etc/bareos-webui-nginx/nginx.conf
+ExecReload=/bin/kill -HUP $MAINPID
+KillSignal=SIGQUIT
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=5
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

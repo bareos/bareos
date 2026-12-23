@@ -982,6 +982,7 @@ mkdir -p %{?buildroot}/%{_libdir}/bareos/plugins/vmware_plugin
 %if 0%{?webui}
 %files -n bareos-webui-vue
 %defattr(-,root,root,-)
+%doc webui-vue/install/nginx
 %doc webui-vue/tests/selenium
 %{_datadir}/%{name}-webui-vue/
 %{configtemplatedir}/bareos-dir.d/console/admin.conf.example
