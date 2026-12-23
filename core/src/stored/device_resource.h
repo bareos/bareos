@@ -25,9 +25,11 @@
 #define BAREOS_STORED_DEVICE_RESOURCE_H_
 
 #include "stored/dev.h"
+#include "stored/device_init.h"
 #include "stored/io_direction.h"
 #include "lib/bareos_resource.h"
 
+#include <atomic>
 #include <string>
 #include <memory>
 
@@ -93,6 +95,10 @@ class DeviceResource : public BareosResource {
 
   Device* dev; /* Pointer to physical dev -- set at runtime */
   AutochangerResource* changer_res; /* Pointer to changer res if any */
+
+  /* Progress of the background device initialization. Only when this is
+   * neither Pending nor Initializing may other threads look at dev. */
+  std::atomic<DeviceInitState> init_state{DeviceInitState::Pending};
 
   DeviceResource() = default;
   virtual ~DeviceResource() = default;
