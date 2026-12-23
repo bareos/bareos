@@ -79,6 +79,23 @@ bool dedup_device::MountBackend(DeviceControlRecord*, int)
   return !was_mounted;
 }
 
+std::shared_ptr<dedup::volume> dedup_device::OpenVolume()
+{
+  std::lock_guard lock{openvol_mutex};
+  return openvol;
+}
+
+void dedup_device::SetOpenVolume(std::shared_ptr<dedup::volume> volume)
+{
+  std::shared_ptr<dedup::volume> previous;
+  {
+    std::lock_guard lock{openvol_mutex};
+    previous = std::exchange(openvol, std::move(volume));
+  }
+  /* The previous volume is released here, outside of the lock, because
+   * destroying it flushes and unmaps its files. */
+}
+
 // Unmount the device. Timeout is ignored.
 bool dedup_device::UnmountBackend(DeviceControlRecord*, int)
 {
@@ -94,9 +111,9 @@ bool dedup_device::ScanForVolumeImpl(DeviceControlRecord* dcr)
 
 int dedup_device::d_open(const char* path, int, int mode)
 {
-  if (openvol) {
+  if (auto current_volume = OpenVolume()) {
     Emsg0(M_ERROR, 0, T_("Volume %s is opened already on this device.\n"),
-          openvol->path());
+          current_volume->path());
     return -1;
   }
 
@@ -139,12 +156,13 @@ int dedup_device::d_open(const char* path, int, int mode)
       }
     }
 
-    auto& opened_volume
-        = (read_only)
-              ? openvol.emplace(dedup::volume::open_type::ReadOnly, path)
-              : openvol.emplace(dedup::volume::open_type::ReadWrite, path);
+    auto opened_volume = std::make_shared<dedup::volume>(
+        (read_only) ? dedup::volume::open_type::ReadOnly
+                    : dedup::volume::open_type::ReadWrite,
+        path);
+    SetOpenVolume(opened_volume);
 
-    return opened_volume.fileno();
+    return opened_volume->fileno();
   } catch (const std::exception& ex) {
     Emsg0(M_ERROR, 0, T_("Could not open volume. ERR=%s\n"), ex.what());
     return -1;
@@ -153,6 +171,7 @@ int dedup_device::d_open(const char* path, int, int mode)
 
 ssize_t dedup_device::d_write(int dird, const void* data, size_t size)
 {
+  auto current_volume = OpenVolume();
   using block_header = dedup::block_header;
   using record_header = dedup::record_header;
   using chunked_reader = dedup::chunked_reader;
@@ -183,17 +202,17 @@ ssize_t dedup_device::d_write(int dird, const void* data, size_t size)
     }
   };
 
-  if (!openvol) {
+  if (!current_volume) {
     Emsg0(M_ERROR, 0,
           T_("Trying to write dedup device with no loaded volume.\n"));
     return -1;
   }
 
-  if (openvol->fileno() != dird) {
+  if (current_volume->fileno() != dird) {
     Emsg0(M_ERROR, 0,
           T_("Trying to write dedup volume that is not open "
              "(open = %d, trying to write = %d).\n"),
-          openvol->fileno(), dird);
+          current_volume->fileno(), dird);
     return -1;
   }
 
@@ -231,7 +250,7 @@ ssize_t dedup_device::d_write(int dird, const void* data, size_t size)
 
       // when save goes out of scope without being committed, it will get
       // aborted
-      auto save = raii_save_state(openvol.value(), block);
+      auto save = raii_save_state(*current_volume, block);
 
       if (auto* block_data = stream.get(block.size()); !block_data) {
         throw std::runtime_error("Could not read block data from stream.");
@@ -258,7 +277,7 @@ ssize_t dedup_device::d_write(int dird, const void* data, size_t size)
           if (auto* record_data = records.get(rsize); !record_data) {
             throw std::runtime_error("Could not read record data from stream.");
           } else {
-            openvol->PushRecord(record, record_data, rsize);
+            current_volume->PushRecord(record, record_data, rsize);
             blocksize += rsize;
           }
         }
@@ -272,30 +291,31 @@ ssize_t dedup_device::d_write(int dird, const void* data, size_t size)
   } catch (const std::exception& ex) {
     Emsg0(M_ERROR, 0,
           T_("Encountered error while trying to write to volume %s. ERR=%s\n"),
-          openvol->path(), ex.what());
+          current_volume->path(), ex.what());
     return datawritten;
   }
 }
 
 ssize_t dedup_device::d_read(int dird, void* data, size_t size)
 {
-  if (!openvol) {
+  auto current_volume = OpenVolume();
+  if (!current_volume) {
     Emsg0(M_ERROR, 0, T_("Trying to write dedup volume when none are open.\n"));
     return -1;
   }
 
-  if (openvol->fileno() != dird) {
+  if (current_volume->fileno() != dird) {
     Emsg0(M_ERROR, 0,
           T_("Trying to write dedup volume that is not open "
              "(open = %d, trying to write = %d).\n"),
-          openvol->fileno(), dird);
+          current_volume->fileno(), dird);
     return -1;
   }
 
   try {
-    auto ret = openvol->ReadBlock(current_block(), data, size);
+    auto ret = current_volume->ReadBlock(current_block(), data, size);
 
-    if (current_block() + 1 == openvol->blockcount()) {
+    if (current_block() + 1 == current_volume->blockcount()) {
       SetEot();
     } else {
       ClearEot();
@@ -305,29 +325,32 @@ ssize_t dedup_device::d_read(int dird, void* data, size_t size)
   } catch (const std::exception& ex) {
     Emsg0(M_ERROR, 0,
           T_("Encountered error while trying to read from volume %s. ERR=%s\n"),
-          openvol->path(), ex.what());
+          current_volume->path(), ex.what());
     return -1;
   }
 }
 
 int dedup_device::d_close(int dird)
 {
-  if (!openvol) {
+  auto current_volume = OpenVolume();
+  if (!current_volume) {
     Emsg0(M_ERROR, 0, T_("Trying to close dedup volume when none are open.\n"));
     return -1;
   }
 
-  if (openvol->fileno() != dird) {
+  if (current_volume->fileno() != dird) {
     Emsg0(M_ERROR, 0,
           T_("Trying to close dedup volume that is not open "
              "(open = %d, trying to close = %d).\n"),
-          openvol->fileno(), dird);
+          current_volume->fileno(), dird);
     return -1;
   }
 
-  std::string volname = openvol->path();
+  std::string volname = current_volume->path();
   try {
-    openvol.reset();
+    /* Readers that already fetched the volume keep it alive until they are
+     * done; the volume is only destroyed after the last user lets go. */
+    SetOpenVolume(nullptr);
     return 0;
   } catch (const std::exception& ex) {
     Emsg0(M_ERROR, 0, T_("Could not close dedup device %s. ERR=%s\n"),
@@ -345,20 +368,22 @@ boffset_t dedup_device::d_lseek(DeviceControlRecord*, boffset_t, int)
 
 bool dedup_device::d_truncate(DeviceControlRecord* dcr)
 {
-  if (!openvol) {
+  auto current_volume = OpenVolume();
+  if (!current_volume) {
     Emsg0(M_ERROR, 0,
           T_("Trying to truncate dedup volume when none are open.\n"));
     return false;
   }
 
-  std::string path = openvol->path();
+  std::string path = current_volume->path();
   struct stat s;
   if (stat(path.c_str(), &s) < 0) {
     Emsg0(M_ERROR, 0, "Could not stat %s.\n", path.c_str());
     return false;
   }
 
-  openvol.reset();
+  current_volume.reset();
+  SetOpenVolume(nullptr);
 
   try {
     for (auto entry : std::filesystem::directory_iterator{path}) {
@@ -392,9 +417,10 @@ bool dedup_device::d_truncate(DeviceControlRecord* dcr)
 
     dedup::volume::create_new(s.st_mode & ~S_IXUSR, path.c_str(),
                               parsed.options.blocksize);
-    auto& opened_volume
-        = openvol.emplace(dedup::volume::open_type::ReadWrite, path.c_str());
-    Device::fd = opened_volume.fileno();
+    auto opened_volume = std::make_shared<dedup::volume>(
+        dedup::volume::open_type::ReadWrite, path.c_str());
+    SetOpenVolume(opened_volume);
+    Device::fd = opened_volume->fileno();
   } catch (const std::exception& ex) {
     Emsg0(M_ERROR, 0, T_("Could not recreate %s. ERR=%s\n"), path.c_str(),
           ex.what());
@@ -425,7 +451,8 @@ bool dedup_device::Reposition(DeviceControlRecord* dcr,
                               uint32_t rfile,
                               uint32_t rblock)
 {
-  if (!openvol) {
+  auto current_volume = OpenVolume();
+  if (!current_volume) {
     Emsg0(M_ERROR, 0,
           T_("Trying to reposition dedup volume when none are open.\n"));
     return false;
@@ -436,7 +463,7 @@ bool dedup_device::Reposition(DeviceControlRecord* dcr,
   file = rfile;
 
 
-  if (block_number(file, block_num) == openvol->blockcount()) {
+  if (block_number(file, block_num) == current_volume->blockcount()) {
     SetEot();
   } else {
     ClearEot();
@@ -447,12 +474,13 @@ bool dedup_device::Reposition(DeviceControlRecord* dcr,
 
 bool dedup_device::eod(DeviceControlRecord* dcr)
 {
-  if (!openvol) {
+  auto current_volume = OpenVolume();
+  if (!current_volume) {
     Emsg0(M_ERROR, 0,
           T_("Trying to move to end of dedup volume when none are open.\n"));
     return false;
   }
-  auto endblock = openvol->blockcount();
+  auto endblock = current_volume->blockcount();
   auto [rfile, rblock] = file_block(endblock);
 
   return Reposition(dcr, rfile, rblock);
@@ -460,7 +488,8 @@ bool dedup_device::eod(DeviceControlRecord* dcr)
 
 bool dedup_device::d_flush(DeviceControlRecord*)
 {
-  if (!openvol) {
+  auto current_volume = OpenVolume();
+  if (!current_volume) {
     // this can happen if a device gets released before any volumes were
     // loaded, or after the volume was already released.
 
@@ -469,11 +498,11 @@ bool dedup_device::d_flush(DeviceControlRecord*)
   }
 
   try {
-    openvol->flush();
+    current_volume->flush();
     return true;
   } catch (const std::exception& ex) {
     Emsg0(M_ERROR, 0, T_("Could not flush volume %s. ERR=%s\n"),
-          openvol->path(), ex.what());
+          current_volume->path(), ex.what());
     (void)ex;
     return false;
   }
@@ -481,15 +510,16 @@ bool dedup_device::d_flush(DeviceControlRecord*)
 
 bool dedup_device::ResetOpenVolume()
 {
-  ASSERT(!!openvol);
+  auto current_volume = OpenVolume();
+  ASSERT(!!current_volume);
   // FIXME: support secure erase command
   try {
-    openvol->reset();
+    current_volume->reset();
     return true;
   } catch (const std::exception& ex) {
     Emsg0(M_ERROR, 0,
           T_("Encountered error while trying to reset volume %s. ERR=%s\n"),
-          openvol->path(), ex.what());
+          current_volume->path(), ex.what());
     return false;
   }
 }

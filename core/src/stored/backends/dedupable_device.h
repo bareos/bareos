@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2023-2024 Bareos GmbH & Co. KG
+   Copyright (C) 2023-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -25,7 +25,8 @@
 #include "stored/dev.h"
 #include "dedupable/volume.h"
 
-#include <optional>
+#include <memory>
+#include <mutex>
 
 namespace storagedaemon {
 
@@ -59,7 +60,16 @@ class dedup_device : public Device {
 
  private:
   bool mounted{false};
-  std::optional<dedup::volume> openvol;
+
+  /* The open volume is used by several threads: reads, flushes and closes of
+   * the same device are not serialized by the caller.  Every user takes its
+   * own reference via OpenVolume() so that closing the volume cannot destroy
+   * it while an operation is still using it. */
+  std::mutex openvol_mutex;
+  std::shared_ptr<dedup::volume> openvol;
+
+  std::shared_ptr<dedup::volume> OpenVolume();
+  void SetOpenVolume(std::shared_ptr<dedup::volume> volume);
 
   std::size_t current_block();
   bool ResetOpenVolume();
