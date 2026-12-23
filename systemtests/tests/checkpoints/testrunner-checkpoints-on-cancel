@@ -43,6 +43,7 @@ volume_checkpoint=""
 
 while [[ ${timeout} -lt 30 ]] && [[ -z $timed_checkpoint || -z $volume_checkpoint ]]; do
   timed_checkpoint=$(grep -m 1 'Doing timed backup checkpoint. Next checkpoint in 3 seconds' "$messagesfile" || :)
+  volume_checkpoint=$(grep -m 1 'Volume changed, doing checkpoint:' "$messagesfile" || :)
   sleep 1
   ((++timeout))
 done
@@ -50,6 +51,12 @@ done
 # Check that a timed checkpoint was triggered
 if [[ -z $timed_checkpoint ]]; then
   echo "Timed checkpoint was not triggered!" >&2
+  estat=1
+fi
+
+# Check that a checkpoint happened on a volume change
+if [[ -z $volume_checkpoint ]]; then
+  echo "Checkpoint was not triggered on volume changes!" >&2
   estat=1
 fi
 
