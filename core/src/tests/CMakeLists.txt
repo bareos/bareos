@@ -541,6 +541,18 @@ if(NOT HAVE_WIN32)
     LINK_LIBRARIES Bareos::Lib CLI11::CLI11 GTest::gtest_main
                    $<$<NOT:$<PLATFORM_ID:FreeBSD>>:stdc++fs>
   )
+  if(NOT client-only)
+    bareos_add_test(
+      dedupable_device_test
+      ADDITIONAL_SOURCES
+        ../stored/backends/dedupable_device.cc
+        ../stored/backends/dedupable/device_options.cc
+        ../stored/backends/dedupable/volume.cc
+      LINK_LIBRARIES
+        Bareos::SD Bareos::LibSD Bareos::Lib backend-utils CLI11::CLI11
+        GTest::gtest_main $<$<NOT:$<PLATFORM_ID:FreeBSD>>:stdc++fs>
+    )
+  endif()
 endif()
 
 if(NOT client-only)
