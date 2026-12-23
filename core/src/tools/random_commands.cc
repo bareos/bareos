@@ -388,7 +388,8 @@ int main(int argc, char* argv[])
         1, std::numeric_limits<std::uint64_t>::max()}(generator);
   }
 
-  std::fputs(std::format("Chosen seed: 0x{:x}\n", seed).c_str(), stderr);
+  const auto seed_message = std::format("Chosen seed: 0x{:x}\n", seed);
+  std::fwrite(seed_message.data(), 1, seed_message.size(), stderr);
 
   prand rand{seed};
 
