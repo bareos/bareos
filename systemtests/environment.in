@@ -46,6 +46,11 @@ tmpsrc=${PROJECT_BINARY_DIR}/tmpsrc
 
 DBTYPE=${DBTYPE:-postgresql}
 
+# The system gRPC/protobuf libraries are built without sanitizers, which
+# triggers false container-overflow reports with gRPC 1.81+.
+# See https://github.com/grpc/grpc/issues/42831
+export ASAN_OPTIONS="${ASAN_OPTIONS:+${ASAN_OPTIONS}:}intercept_tls_get_addr=0:detect_container_overflow=0"
+
 archivedir=@archivedir@
 logdir=@logdir@
 
