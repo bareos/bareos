@@ -96,6 +96,18 @@ void dedup_device::SetOpenVolume(std::shared_ptr<dedup::volume> volume)
    * destroying it flushes and unmaps its files. */
 }
 
+void dedup_device::ClearOpenVolumeIf(
+    const std::shared_ptr<dedup::volume>& expected_volume)
+{
+  std::shared_ptr<dedup::volume> previous;
+  {
+    std::lock_guard lock{openvol_mutex};
+    if (openvol == expected_volume) {
+      previous = std::exchange(openvol, nullptr);
+    }
+  }
+}
+
 // Unmount the device. Timeout is ignored.
 bool dedup_device::UnmountBackend(DeviceControlRecord*, int)
 {
@@ -350,7 +362,7 @@ int dedup_device::d_close(int dird)
   try {
     /* Readers that already fetched the volume keep it alive until they are
      * done; the volume is only destroyed after the last user lets go. */
-    SetOpenVolume(nullptr);
+    ClearOpenVolumeIf(current_volume);
     return 0;
   } catch (const std::exception& ex) {
     Emsg0(M_ERROR, 0, T_("Could not close dedup device %s. ERR=%s\n"),

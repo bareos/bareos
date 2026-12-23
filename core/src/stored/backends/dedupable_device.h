@@ -70,6 +70,7 @@ class dedup_device : public Device {
 
   std::shared_ptr<dedup::volume> OpenVolume();
   void SetOpenVolume(std::shared_ptr<dedup::volume> volume);
+  void ClearOpenVolumeIf(const std::shared_ptr<dedup::volume>& expected_volume);
 
   std::size_t current_block();
   bool ResetOpenVolume();

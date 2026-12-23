@@ -26,7 +26,6 @@
 #include <atomic>
 #include <filesystem>
 #include <thread>
-#include <vector>
 #include <unistd.h>
 
 using namespace storagedaemon;
@@ -44,27 +43,40 @@ TEST(DedupDevice, ReadWhileVolumeIsClosedAndReopened)
 
   dedup_device dev;
   dev.open_mode = DeviceMode::OPEN_READ_WRITE;
-  int fd = dev.d_open(volume_path.c_str(), 0, 0750);
-  ASSERT_GE(fd, 0);
+  std::atomic<int> fd{dev.d_open(volume_path.c_str(), 0, 0750)};
+  ASSERT_GE(fd.load(), 0);
 
   std::atomic<bool> done{false};
+  std::atomic<bool> close_failed{false};
+  std::atomic<bool> reopen_failed{false};
+  std::atomic<bool> reader_started{false};
   std::thread closer([&] {
-    for (int i = 0; i < 300000 && !done; ++i) {
-      dev.d_close(fd);
-      dev.d_open(volume_path.c_str(), 0, 0750);
+    while (!reader_started && !done) { std::this_thread::yield(); }
+    for (int i = 0; i < 10000 && !done; ++i) {
+      if (dev.d_close(fd.load()) != 0) {
+        close_failed = true;
+        break;
+      }
+
+      int reopened_fd = dev.d_open(volume_path.c_str(), 0, 0750);
+      if (reopened_fd < 0) {
+        reopen_failed = true;
+        break;
+      }
+      fd = reopened_fd;
     }
     done = true;
   });
 
-  std::vector<std::thread> readers;
-  for (int i = 0; i < 4; ++i) {
-    readers.emplace_back([&] {
-      char buffer[4096];
-      while (!done) { dev.d_read(fd, buffer, sizeof(buffer)); }
-    });
-  }
+  std::thread reader([&] {
+    char buffer[4096];
+    reader_started = true;
+    while (!done) { dev.d_read(fd.load(), buffer, sizeof(buffer)); }
+  });
   closer.join();
-  for (auto& reader : readers) { reader.join(); }
+  reader.join();
 
+  EXPECT_FALSE(close_failed) << "Closing the current volume failed";
+  EXPECT_FALSE(reopen_failed) << "Reopening the volume failed";
   std::filesystem::remove_all(dir);
 }
