@@ -135,7 +135,7 @@
 
 <script setup>
 import { ref, computed, onUnmounted, watch, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { jobLevelMap, formatBytes, formatSpeed } from '../mock/index.js'
@@ -286,6 +286,10 @@ const rerunLoading  = ref(false)
 const cancelLoading = ref(false)
 let pageUnmounted = false
 let jobSelectionGeneration = 0
+
+onBeforeRouteLeave(() => {
+  jobSelectionGeneration++
+})
 const volumesPagination = usePersistedTablePagination('job-details.volumes', {
   rowsPerPage: 15,
   sortBy: 'volumename',

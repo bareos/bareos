@@ -1028,7 +1028,7 @@ test('retries a retained restore client after a partial director refresh', async
   await expect(page.getByTestId('restore-source-client')).toHaveValue('bareos-dir / retained-client')
 })
 
-for (const destination of ['restore', 'settings', 'another job']) {
+for (const destination of ['restore', 'settings', 'settings while loading', 'another job']) {
   const description = destination === 'restore'
     ? 'opens restore for the selected job'
     : `does not open restore after navigating to ${destination} during reconnect`
@@ -1097,14 +1097,38 @@ for (const destination of ['restore', 'settings', 'another job']) {
     await expect(page.getByTestId('director-status-label')).not.toContainText('Connected')
     await page.getByTestId('job-details-restore').click()
     await expect.poll(() => pendingAuth.some(request => !request.closed)).toBe(true)
-    await page.goto(destination === 'settings'
-      ? '/bareos/#/settings'
-      : '/bareos/#/jobs/43?director=bareos-dir')
-    holdAuth = false
-    pendingAuth.filter(request => !request.closed).forEach(request => request.reply())
-    await expect(page.getByTestId('director-status-label')).toContainText('Connected')
-    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)))
-    await expect(page).toHaveURL(destination === 'settings' ? /#\/settings$/ : /#\/jobs\/43\?/)
+    let releaseSettings
+    try {
+      if (destination === 'settings while loading') {
+        let settingsRequested = false
+        const settingsReady = new Promise(resolve => { releaseSettings = resolve })
+        await page.route(/\/(?:assets\/SettingsPage-[^/]+\.js|src\/pages\/SettingsPage\.vue)(?:\?.*)?$/, async route => {
+          settingsRequested = true
+          await settingsReady
+          await route.continue()
+        })
+        await page.getByTestId('account-menu').click()
+        await page.getByRole('link', { name: 'Settings', exact: true }).click()
+        await expect.poll(() => settingsRequested).toBe(true)
+      } else {
+        await page.goto(destination === 'settings'
+          ? '/bareos/#/settings'
+          : '/bareos/#/jobs/43?director=bareos-dir')
+        if (destination === 'settings') {
+          await expect(page.getByText('User Settings')).toBeVisible()
+        }
+      }
+      holdAuth = false
+      pendingAuth.filter(request => !request.closed).forEach(request => request.reply())
+      await expect(page.getByTestId('director-status-label')).toContainText('Connected')
+      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)))
+      if (releaseSettings) {
+        await expect(page).toHaveURL(/#\/jobs\/42\?/)
+      }
+    } finally {
+      releaseSettings?.()
+    }
+    await expect(page).toHaveURL(destination.startsWith('settings') ? /#\/settings$/ : /#\/jobs\/43\?/)
     if (destination === 'another job') {
       await expect(page.getByText('Job #43', { exact: false })).toBeVisible()
     }
