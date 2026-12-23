@@ -136,7 +136,8 @@ ensure_state
 
 case "${cmd}" in
   slots)
-    awk -F: '$1 == "S" { ++count } END { print count + 0 }' "${inv_file}"
+    #awk -F: '$1 == "S" { ++count } END { print count + 0 }' "${inv_file}"
+    awk -F: '$1 != "D" { ++count } END { print count + 0 }' "${inv_file}"
     ;;
   list)
     awk -F: '
