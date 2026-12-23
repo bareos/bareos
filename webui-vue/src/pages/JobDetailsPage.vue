@@ -292,7 +292,11 @@ let pendingRestoreNavigation = null
 onBeforeRouteLeave((to) => {
   jobSelectionGeneration++
   if (pendingRestoreNavigation?.target === to.fullPath) {
-    /* A failed Restore load must not invalidate its own notification. */
+    /*
+     * A failed Restore load must not invalidate its own notification.
+     * Clear the record so a later same-target navigation cannot revalidate
+     * a superseded Restore request.
+     */
     pendingRestoreNavigation.generation = jobSelectionGeneration
     pendingRestoreNavigation = null
   }
