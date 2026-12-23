@@ -50,6 +50,7 @@ TEST(DedupDevice, ReadWhileVolumeIsClosedAndReopened)
   std::atomic<bool> close_failed{false};
   std::atomic<bool> reopen_failed{false};
   std::atomic<bool> reader_started{false};
+  bool reader_succeeded = false;
   std::thread closer([&] {
     while (!reader_started && !done) { std::this_thread::yield(); }
     for (int i = 0; i < 10000 && !done; ++i) {
@@ -70,6 +71,11 @@ TEST(DedupDevice, ReadWhileVolumeIsClosedAndReopened)
 
   std::thread reader([&] {
     char buffer[4096];
+    if (dev.d_read(fd.load(), buffer, sizeof(buffer)) < 0) {
+      done = true;
+      return;
+    }
+    reader_succeeded = true;
     reader_started = true;
     while (!done) { dev.d_read(fd.load(), buffer, sizeof(buffer)); }
   });
@@ -78,5 +84,6 @@ TEST(DedupDevice, ReadWhileVolumeIsClosedAndReopened)
 
   EXPECT_FALSE(close_failed) << "Closing the current volume failed";
   EXPECT_FALSE(reopen_failed) << "Reopening the volume failed";
+  EXPECT_TRUE(reader_succeeded) << "No reads succeeded";
   std::filesystem::remove_all(dir);
 }
