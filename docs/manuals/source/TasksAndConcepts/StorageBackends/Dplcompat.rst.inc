@@ -149,7 +149,7 @@ that runs the |sd|.
 
 When running ``s3cmd`` as the user that also runs the |sd| and providing the
 configuration file, you should be able to access your S3 bucket.
-If the command ``s3cmd --config /etc/bareos/s3cmd.cfg info s3://your-bucket``
+If the command ``s3cmd --config /etc/bareos/s3cfg info s3://your-bucket``
 returns successfully, the configuration should be fine.
 The bucket must allow read/write access to the access key or token that is used,
 of course.
@@ -178,7 +178,7 @@ Example
 The following example configures a :ref:`StorageResourceDevice` as follows:
 
 * use ``s3cmd-wrapper.sh``
-* read ``s3cmd`` configuration from ``/etc/bareos/s3cmd.cfg``
+* read ``s3cmd`` configuration from ``/etc/bareos/s3cfg``
 * use the bucket named "bareos"
 * set the storage class to "ONEZONE_IA"
 
@@ -193,7 +193,7 @@ The following example configures a :ref:`StorageResourceDevice` as follows:
                       ",ioslots=2"
                       ",chunksize=262144000"
                       ",program=s3cmd-wrapper.sh"
-                      ",s3cfg=/etc/bareos/s3cmd.cfg"
+                      ",s3cfg=/etc/bareos/s3cfg"
                       ",bucket=bareos"
                       ",storage_class=ONEZONE_IA"
      Device Type = dplcompat

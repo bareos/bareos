@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 - docs: Update publiccode metadata and fix changelog duplicates [PR #2983]
+- docs: add debuginfo autoupdate instructions [PR #2950]
 
 ### Changed
 - prepare bareos-27: remove PHP-based WebUI, cleanup matrix [PR #2984]
@@ -2517,6 +2518,7 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2941]: https://github.com/bareos/bareos/pull/2941
 [PR #2948]: https://github.com/bareos/bareos/pull/2948
 [PR #2949]: https://github.com/bareos/bareos/pull/2949
+[PR #2950]: https://github.com/bareos/bareos/pull/2950
 [PR #2953]: https://github.com/bareos/bareos/pull/2953
 [PR #2960]: https://github.com/bareos/bareos/pull/2960
 [PR #2961]: https://github.com/bareos/bareos/pull/2961
