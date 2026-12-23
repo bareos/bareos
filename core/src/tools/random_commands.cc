@@ -397,7 +397,8 @@ int main(int argc, char* argv[])
   for (std::size_t i = 0; i < command_offset + command_count; ++i) {
     auto command = generate_random_update(rand);
     if (i < command_offset) { continue; }
-    std::fputs(std::format("update {}{}", command, delimiter).c_str(), stdout);
+    const auto output = std::format("update {}{}", command, delimiter);
+    std::fwrite(output.data(), 1, output.size(), stdout);
     fflush(stdout);
   }
 }
