@@ -1028,10 +1028,21 @@ test('retries a retained restore client after a partial director refresh', async
   await expect(page.getByTestId('restore-source-client')).toHaveValue('bareos-dir / retained-client')
 })
 
-for (const destination of ['restore', 'settings', 'settings while loading', 'another job']) {
+for (const destination of [
+  'restore',
+  'restore load failure',
+  'superseded restore load failure',
+  'settings',
+  'settings while loading',
+  'another job',
+]) {
   const description = destination === 'restore'
     ? 'opens restore for the selected job'
-    : `does not open restore after navigating to ${destination} during reconnect`
+    : destination === 'restore load failure'
+      ? 'reports a failure to load the restore page'
+      : destination === 'superseded restore load failure'
+        ? 'does not report a restore load failure after navigation away starts'
+        : `does not open restore after navigating to ${destination} during reconnect`
   test(description, async ({ page }) => {
     let authenticated = false
     let activeSocket
@@ -1089,6 +1100,52 @@ for (const destination of ['restore', 'settings', 'settings while loading', 'ano
     if (destination === 'restore') {
       await page.getByTestId('job-details-restore').click()
       await expect(page).toHaveURL(/#\/restore\?client=client-a&director=bareos-dir&jobid=42/)
+      return
+    }
+
+    if (destination.endsWith('restore load failure')) {
+      let releaseRestore
+      let restoreRequested = false
+      let releaseSettings
+      const restoreReady = new Promise(resolve => { releaseRestore = resolve })
+      await page.route(/\/(?:assets\/RestorePage-[^/]+\.js|src\/pages\/RestorePage\.vue)(?:\?.*)?$/, async route => {
+        restoreRequested = true
+        await restoreReady
+        await route.abort('failed')
+      })
+      try {
+        await page.getByTestId('job-details-restore').click()
+        await expect.poll(() => restoreRequested).toBe(true)
+        if (destination === 'superseded restore load failure') {
+          let settingsRequested = false
+          const settingsReady = new Promise(resolve => { releaseSettings = resolve })
+          await page.route(/\/(?:assets\/SettingsPage-[^/]+\.js|src\/pages\/SettingsPage\.vue)(?:\?.*)?$/, async route => {
+            settingsRequested = true
+            await settingsReady
+            await route.continue()
+          })
+          await page.getByTestId('account-menu').click()
+          await page.getByRole('link', { name: 'Settings', exact: true }).click()
+          await expect.poll(() => settingsRequested).toBe(true)
+        }
+        const requestFailed = page.waitForEvent('requestfailed', request => /\/RestorePage(?:-|\.vue)/.test(request.url()))
+        releaseRestore()
+        await requestFailed
+        if (destination === 'restore load failure') {
+          await expect(page.locator('.q-notification')).toContainText('Could not switch to director')
+        } else {
+          await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)))
+          await expect(page.locator('.q-notification')).toHaveCount(0)
+        }
+      } finally {
+        releaseRestore()
+        releaseSettings?.()
+      }
+      if (destination === 'superseded restore load failure') {
+        await expect(page).toHaveURL(/#\/settings$/)
+      } else {
+        await expect(page).toHaveURL(/#\/jobs\/42\?/)
+      }
       return
     }
 

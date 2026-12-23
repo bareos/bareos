@@ -286,9 +286,15 @@ const rerunLoading  = ref(false)
 const cancelLoading = ref(false)
 let pageUnmounted = false
 let jobSelectionGeneration = 0
+let pendingRestoreNavigation = null
 
-onBeforeRouteLeave(() => {
+onBeforeRouteLeave((to) => {
   jobSelectionGeneration++
+  if (pendingRestoreNavigation?.target === to.fullPath) {
+    /* A failed Restore load must not invalidate its own notification. */
+    pendingRestoreNavigation.generation = jobSelectionGeneration
+    pendingRestoreNavigation = null
+  }
 })
 const volumesPagination = usePersistedTablePagination('job-details.volumes', {
   rowsPerPage: 15,
@@ -576,18 +582,23 @@ async function doCancel() {
 
 async function openRestoreJob() {
   const generation = jobSelectionGeneration
+  let navigation = null
   const selectedJob = {
     client: job.value.client,
     director: currentJobDirector.value,
     id: currentJobId.value,
   }
-  const isCurrent = () => !pageUnmounted && generation === jobSelectionGeneration
+  const isCurrent = () => !pageUnmounted
+    && (navigation?.generation ?? generation) === jobSelectionGeneration
     && currentJobId.value === selectedJob.id
     && currentJobDirector.value === selectedJob.director
   try {
     await switchActiveDirector(selectedJob.director)
     if (!isCurrent()) return
-    await router.push(buildRestoreJobLocation(selectedJob))
+    const location = buildRestoreJobLocation(selectedJob)
+    navigation = { target: router.resolve(location).fullPath, generation }
+    pendingRestoreNavigation = navigation
+    await router.push(location)
   } catch (error) {
     if (!isCurrent()) return
     $q.notify({
@@ -597,6 +608,8 @@ async function openRestoreJob() {
         message: error.message,
       }),
     })
+  } finally {
+    if (pendingRestoreNavigation === navigation) pendingRestoreNavigation = null
   }
 }
 
