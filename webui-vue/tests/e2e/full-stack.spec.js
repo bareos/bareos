@@ -1270,6 +1270,59 @@ test('allows browsing backups when restore-job access is denied', async ({ page 
   await expect(page.getByRole('button', { name: 'Restore', exact: true })).toBeDisabled()
 })
 
+test('keeps the director menu open when the restore query changes', async ({ page }) => {
+  let authenticated = false
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        socket.send(JSON.stringify({ type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext' }))
+      } else if (message.type === 'ping') {
+        socket.send(JSON.stringify({ type: 'pong' }))
+      } else if (message.type === 'command') {
+        socket.send(JSON.stringify({ type: 'response', id: message.id, data: {} }))
+      }
+    })
+  })
+
+  await login(page)
+  await openNav(page, 'nav-restore', /#\/restore/)
+  await expect(page).toHaveURL(/[?&]mergejobs=/)
+  await page.getByTestId('director-scope-control').click()
+  await expect(page.getByTestId('director-scope-menu')).toBeVisible()
+  await page.evaluate(async () => {
+    const router = document.querySelector('#app').__vue_app__.config.globalProperties.$router
+    await router.replace({ query: { ...router.currentRoute.value.query, test: 'updated' } })
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  await expect(page).toHaveURL(/[?&]test=updated/)
+  await expect(page.getByTestId('director-scope-control')).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByTestId('director-scope-menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('director-scope-menu')).toBeHidden()
+  await page.getByTestId('director-scope-control').click()
+  await expect(page.getByTestId('director-scope-menu')).toBeVisible()
+  await page.evaluate(async () => {
+    const router = document.querySelector('#app').__vue_app__.config.globalProperties.$router
+    await router.push({ name: 'jobs' })
+  })
+  await expect(page).toHaveURL(/#\/jobs/)
+  await expect(page.getByTestId('director-scope-menu')).toBeHidden()
+})
+
 test('loads restore choices from the selected director without switching the shared session', async ({ page }) => {
   let authenticated = false
   let holdList = false

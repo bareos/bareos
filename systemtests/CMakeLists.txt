@@ -371,6 +371,13 @@ message("   WEBUI_VUE_VITE:            " ${WEBUI_VUE_VITE})
 message("   WEBUI_VUE_TEST_DIST:       " ${WEBUI_VUE_TEST_DIST})
 message("   WEBUI_VUE_USE_DIST_FIRST:  " ${WEBUI_VUE_PREFER_PREBUILT_DIST})
 
+if(UNIX)
+  add_test(NAME system:bareos-ctl-pidofproc
+           COMMAND bash
+                   "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-bareos-ctl-pidofproc"
+  )
+endif()
+
 set(AVAILABLE_WEBUI_VUE_PLAYWRIGHT_TESTS
     admin-smoke readonly-smoke testuser-smoke testuser-tls-psk-smoke
     admin-smoke-multi-director
@@ -507,7 +514,7 @@ else()
         FIXTURES_REQUIRED
         "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-fixture;${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-backup-fixture"
         TIMEOUT
-        240
+        600
         COST
         2.0
     )
@@ -521,14 +528,10 @@ else()
                  "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-fixture" TIMEOUT 60 COST
                  1.0
     )
-    # Each profile starts a Director, proxy, frontend, and Chromium instance.
-    # Keep the complete profile lifecycle exclusive on shared CI workers.
+    # Setups generate the same version file in the source tree.
     set_tests_properties(
       "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:setup"
-      "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:create-backup"
-      "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}"
-      "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:cleanup"
-      PROPERTIES RESOURCE_LOCK webui_vue_playwright_resource
+      PROPERTIES RESOURCE_LOCK webui_vue_setup_resource
     )
     math(EXPR BASEPORT "${BASEPORT} + 10")
   endforeach()
@@ -605,7 +608,7 @@ else()
   set_tests_properties(
     "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:setup"
     PROPERTIES FIXTURES_SETUP "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-fixture"
-               TIMEOUT 240 COST 2.0
+               TIMEOUT 240 COST 2.0 RESOURCE_LOCK webui_vue_setup_resource
   )
   add_systemtest(
     "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:create-backup"

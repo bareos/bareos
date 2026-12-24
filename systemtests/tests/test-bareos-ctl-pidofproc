@@ -1,0 +1,57 @@
+#!/bin/bash
+
+#   BAREOS® - Backup Archiving REcovery Open Sourced
+#
+#   Copyright (C) 2026 Bareos GmbH & Co. KG
+#
+#   This program is Free Software; you can redistribute it and/or
+#   modify it under the terms of version three of the GNU Affero General Public
+#   License as published by the Free Software Foundation and included
+#   in the file LICENSE.
+#
+#   This program is distributed in the hope that it will be useful, but
+#   WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+#   Affero General Public License for more details.
+#
+#   You should have received a copy of the GNU Affero General Public License
+#   along with this program; if not, write to the Free Software
+#   Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+#   02110-1301, USA.
+
+set -eu
+
+source "$(dirname "$0")/../scripts/bareos-ctl-funcs"
+tmp_dir="$(mktemp -d)"
+name="bareos_dir-pidtest-${tmp_dir##*/}"
+helper_pid=""
+trap 'if [ -n "$helper_pid" ]; then kill "$helper_pid" 2>/dev/null || true; wait "$helper_pid" 2>/dev/null || true; fi; rm -f "$tmp_dir/hold" "$tmp_dir/ready" "$tmp_dir/result" "$tmp_dir/$name.longer"; rmdir "$tmp_dir"' EXIT
+
+mkfifo "$tmp_dir/hold" "$tmp_dir/ready"
+ln -s "$(command -v bash)" "$tmp_dir/$name.longer"
+"$tmp_dir/$name.longer" -c 'exec 3<>"$1"; echo ready >"$2"; read -r <&3' _ "$tmp_dir/hold" "$tmp_dir/ready" &
+helper_pid=$!
+read -r _ <"$tmp_dir/ready"
+
+for PIDOF in "$(command -v pidof || true)" ""; do
+  for PGREP in "$(command -v pgrep || true)" ""; do
+    (pidofproc "$name" 1 >"$tmp_dir/result")
+    matched="$(cat "$tmp_dir/result")"
+    if [ -n "$matched" ]; then
+      echo "Shorter daemon name matched PID $matched" >&2
+      exit 1
+    fi
+    (pidofproc "${name}Xlonger" 1 >"$tmp_dir/result")
+    matched="$(cat "$tmp_dir/result")"
+    if [ -n "$matched" ]; then
+      echo "Daemon name matched a different literal name: PID $matched" >&2
+      exit 1
+    fi
+    (pidofproc "$name.longer" 1 >"$tmp_dir/result")
+    matched="$(cat "$tmp_dir/result")"
+    if [ "$matched" != "$helper_pid" ]; then
+      echo "Exact daemon name did not match PID $helper_pid" >&2
+      exit 1
+    fi
+  done
+done
