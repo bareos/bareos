@@ -778,8 +778,8 @@ def setup(app):
 
     # identifies the version of our extension
     return {
-        "version": "0.4",
-        "env_version": 4,
+        "version": "0.5",
+        "env_version": 5,
         "parallel_read_safe": True,
         "parallel_write_safe": True,
     }
