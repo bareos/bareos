@@ -562,7 +562,7 @@ bool DoNativeBackup(JobControlRecord* jcr)
    * Without this, they will be backed up in this job and
    * in the next job run because in that case, their date
    * is after the start of this run. */
-  jcr->start_time = time(nullptr);
+  jcr->start_time = GetJobStartTime(jcr);
   jcr->dir_impl->jr.StartTime = jcr->start_time;
   if (DbLocker _{jcr->db};
       !jcr->db->UpdateJobStartRecord(jcr, &jcr->dir_impl->jr)) {
