@@ -134,6 +134,6 @@ def setup(app):
     # identifies the version of our extension
     return {
         "version": "0.2",
-        "parallel_read_safe": False,
-        "parallel_write_safe": True
+        "parallel_read_safe": True,
+        "parallel_write_safe": True,
     }
