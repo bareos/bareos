@@ -73,6 +73,10 @@
 #include "include/protocol_types.h"
 #include "include/compiler_macro.h"
 
+#include <algorithm>
+#include <string>
+#include <unordered_map>
+
 namespace directordaemon {
 
 /* Forward referenced subroutines */
@@ -405,6 +409,49 @@ void UpdateJobEnd(JobControlRecord* jcr, int TermCode)
   UpdateJobEndRecord(jcr);
 }
 
+static std::mutex last_backup_end_mutex;
+static std::unordered_map<std::string, time_t> last_backup_end_time;
+
+void SetLastBackupEndTime(const std::string& client, time_t end_time)
+{
+  std::lock_guard l{last_backup_end_mutex};
+  time_t& last_end_time = last_backup_end_time[client];
+  // An end time after the current time is from before the clock was set back.
+  if (last_end_time > time(nullptr)) {
+    last_end_time = end_time;
+  } else {
+    last_end_time = std::max(last_end_time, end_time);
+  }
+}
+
+// Waits until the second in which the client's last backup ended is over.
+time_t GetBackupStartTime(const std::string& client)
+{
+  time_t last_end_time = 0;
+  {
+    std::lock_guard l{last_backup_end_mutex};
+    if (auto found = last_backup_end_time.find(client);
+        found != last_backup_end_time.end()) {
+      last_end_time = found->second;
+    }
+  }
+
+  time_t now = time(nullptr);
+  while (now == last_end_time) {
+    Bmicrosleep(0, 10000);
+    now = time(nullptr);
+  }
+  return now;
+}
+
+time_t GetJobStartTime(JobControlRecord* jcr)
+{
+  if (jcr->is_JobType(JT_BACKUP) && jcr->dir_impl->res.client) {
+    return GetBackupStartTime(jcr->dir_impl->res.client->resource_name_);
+  }
+  return time(nullptr);
+}
+
 /**
  * This is the engine called by jobq.c:JobqAdd() when we were pulled from the
  * work queue.
@@ -420,8 +467,8 @@ static void* job_thread(void* arg)
 
   Dmsg0(200, "=====Start Job=========\n");
   jcr->setJobStatusWithPriorityCheck(
-      JS_Running);              /* this will be set only if no error */
-  jcr->start_time = time(NULL); /* set the real start time */
+      JS_Running); /* this will be set only if no error */
+  jcr->start_time = GetJobStartTime(jcr); /* set the real start time */
   jcr->dir_impl->jr.StartTime = jcr->start_time;
 
   // Let the statistics subsystem know a new Job was started.
@@ -466,7 +513,7 @@ static void* job_thread(void* arg)
    *
    * Without this, they will be backed up in this job and in the next job run
    * because in that case, their date is after the start of this run. */
-  jcr->start_time = time(NULL);
+  jcr->start_time = GetJobStartTime(jcr);
   jcr->dir_impl->jr.StartTime = jcr->start_time;
   if (DbLocker _{jcr->db};
       !jcr->db->UpdateJobStartRecord(jcr, &jcr->dir_impl->jr)) {
@@ -1435,6 +1482,10 @@ void UpdateJobEndRecord(JobControlRecord* jcr)
 {
   jcr->dir_impl->jr.EndTime = time(NULL);
   jcr->end_time = jcr->dir_impl->jr.EndTime;
+  if (jcr->is_JobType(JT_BACKUP) && jcr->dir_impl->res.client) {
+    SetLastBackupEndTime(jcr->dir_impl->res.client->resource_name_,
+                         jcr->end_time);
+  }
   jcr->dir_impl->jr.JobId = jcr->JobId;
   jcr->dir_impl->jr.JobStatus = jcr->getJobStatus();
   jcr->dir_impl->jr.JobFiles = jcr->JobFiles;
