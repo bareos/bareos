@@ -166,7 +166,7 @@
               {{ headerScopeLabel }}
             </span>
             <q-tooltip>{{ scopeLabel }}</q-tooltip>
-            <q-menu>
+            <q-menu v-model="directorScopeMenuOpen" no-route-dismiss>
               <q-list dense style="min-width:160px">
                 <q-item-label header>{{ t('Directors') }}</q-item-label>
                 <DirectorScopeMenuContent
@@ -359,7 +359,9 @@ const preview = useSubscriptionPreviewStore()
 const releaseInfo = useReleaseInfoStore()
 const router   = useRouter()
 const drawerOpen = ref(false)
+const directorScopeMenuOpen = ref(false)
 const directorVersion = ref('')
+watch(() => router.currentRoute.value.path, () => { directorScopeMenuOpen.value = false })
 const { t } = useI18n()
 const menuOfferings = computed(() => (
   preview.showSubscription ? SUBSCRIPTION_MENU_OFFERINGS : MENU_OFFERINGS

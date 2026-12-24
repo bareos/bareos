@@ -1028,10 +1028,25 @@ test('retries a retained restore client after a partial director refresh', async
   await expect(page.getByTestId('restore-source-client')).toHaveValue('bareos-dir / retained-client')
 })
 
-for (const destination of ['restore', 'settings', 'another job']) {
+for (const destination of [
+  'restore',
+  'restore load failure',
+  'superseded restore load failure',
+  'settings',
+  'settings while loading',
+  'another job',
+  'another job while its navigation is guarded',
+  'restore load failure while another job is guarded',
+]) {
   const description = destination === 'restore'
     ? 'opens restore for the selected job'
-    : `does not open restore after navigating to ${destination} during reconnect`
+    : destination === 'restore load failure'
+      ? 'reports a failure to load the restore page'
+      : destination === 'superseded restore load failure'
+        ? 'does not report a restore load failure after navigation away starts'
+        : destination === 'restore load failure while another job is guarded'
+          ? 'does not report a restore load failure while another job navigation is guarded'
+        : `does not open restore after navigating to ${destination} during reconnect`
   test(description, async ({ page }) => {
     let authenticated = false
     let activeSocket
@@ -1092,19 +1107,118 @@ for (const destination of ['restore', 'settings', 'another job']) {
       return
     }
 
+    const guardAnotherJob = async () => {
+      await page.evaluate(() => {
+        const app = document.querySelector('#app').__vue_app__
+        const auth = app.config.globalProperties.$pinia._s.get('auth')
+        const router = app.config.globalProperties.$router
+        const restoreSession = auth.restoreSession
+        auth.restoreSession = async (...args) => {
+          auth.restoreSession = restoreSession
+          window.jobNavigationGuardEntered = true
+          await new Promise(resolve => { window.releaseJobNavigation = resolve })
+          return restoreSession(...args)
+        }
+        router.push({ name: 'job-details', params: { id: '43' }, query: { director: 'bareos-dir' } })
+      })
+      await expect.poll(() => page.evaluate(() => window.jobNavigationGuardEntered)).toBe(true)
+    }
+
+    if (destination.endsWith('restore load failure') || destination === 'restore load failure while another job is guarded') {
+      let releaseRestore
+      let restoreRequested = false
+      let releaseSettings
+      const restoreReady = new Promise(resolve => { releaseRestore = resolve })
+      await page.route(/\/(?:assets\/RestorePage-[^/]+\.js|src\/pages\/RestorePage\.vue)(?:\?.*)?$/, async route => {
+        restoreRequested = true
+        await restoreReady
+        await route.abort('failed')
+      })
+      try {
+        await page.getByTestId('job-details-restore').click()
+        await expect.poll(() => restoreRequested).toBe(true)
+        if (destination === 'superseded restore load failure') {
+          let settingsRequested = false
+          const settingsReady = new Promise(resolve => { releaseSettings = resolve })
+          await page.route(/\/(?:assets\/SettingsPage-[^/]+\.js|src\/pages\/SettingsPage\.vue)(?:\?.*)?$/, async route => {
+            settingsRequested = true
+            await settingsReady
+            await route.continue()
+          })
+          await page.getByTestId('account-menu').click()
+          await page.getByRole('link', { name: 'Settings', exact: true }).click()
+          await expect.poll(() => settingsRequested).toBe(true)
+        } else if (destination === 'restore load failure while another job is guarded') {
+          await guardAnotherJob()
+        }
+        const requestFailed = page.waitForEvent('requestfailed', request => /\/RestorePage(?:-|\.vue)/.test(request.url()))
+        releaseRestore()
+        await requestFailed
+        if (destination === 'restore load failure') {
+          await expect(page.locator('.q-notification')).toContainText('Could not switch to director')
+        } else {
+          await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)))
+          await expect(page.locator('.q-notification')).toHaveCount(0)
+        }
+      } finally {
+        releaseRestore()
+        releaseSettings?.()
+        if (destination === 'restore load failure while another job is guarded') {
+          await page.evaluate(() => window.releaseJobNavigation?.())
+        }
+      }
+      if (destination === 'superseded restore load failure') {
+        await expect(page).toHaveURL(/#\/settings$/)
+      } else if (destination === 'restore load failure while another job is guarded') {
+        await expect(page).toHaveURL(/#\/jobs\/43\?/)
+      } else {
+        await expect(page).toHaveURL(/#\/jobs\/42\?/)
+      }
+      return
+    }
+
     holdAuth = true
     activeSocket.close()
     await expect(page.getByTestId('director-status-label')).not.toContainText('Connected')
     await page.getByTestId('job-details-restore').click()
     await expect.poll(() => pendingAuth.some(request => !request.closed)).toBe(true)
-    await page.goto(destination === 'settings'
-      ? '/bareos/#/settings'
-      : '/bareos/#/jobs/43?director=bareos-dir')
-    holdAuth = false
-    pendingAuth.filter(request => !request.closed).forEach(request => request.reply())
-    await expect(page.getByTestId('director-status-label')).toContainText('Connected')
-    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)))
-    await expect(page).toHaveURL(destination === 'settings' ? /#\/settings$/ : /#\/jobs\/43\?/)
+    let releaseSettings
+    try {
+      if (destination === 'settings while loading') {
+        let settingsRequested = false
+        const settingsReady = new Promise(resolve => { releaseSettings = resolve })
+        await page.route(/\/(?:assets\/SettingsPage-[^/]+\.js|src\/pages\/SettingsPage\.vue)(?:\?.*)?$/, async route => {
+          settingsRequested = true
+          await settingsReady
+          await route.continue()
+        })
+        await page.getByTestId('account-menu').click()
+        await page.getByRole('link', { name: 'Settings', exact: true }).click()
+        await expect.poll(() => settingsRequested).toBe(true)
+      } else if (destination === 'another job while its navigation is guarded') {
+        await guardAnotherJob()
+      } else {
+        await page.goto(destination === 'settings'
+          ? '/bareos/#/settings'
+          : '/bareos/#/jobs/43?director=bareos-dir')
+        if (destination === 'settings') {
+          await expect(page.getByText('User Settings')).toBeVisible()
+        }
+      }
+      holdAuth = false
+      pendingAuth.filter(request => !request.closed).forEach(request => request.reply())
+      await expect(page.getByTestId('director-status-label')).toContainText('Connected')
+      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)))
+      if (releaseSettings) {
+        await expect(page).toHaveURL(/#\/jobs\/42\?/)
+      }
+    } finally {
+      releaseSettings?.()
+      if (destination === 'another job while its navigation is guarded') {
+        await page.evaluate(() => window.releaseJobNavigation?.())
+      }
+    }
+    await expect(page).toHaveURL(destination.startsWith('settings') ? /#\/settings$/ : /#\/jobs\/43\?/)
     if (destination === 'another job') {
       await expect(page.getByText('Job #43', { exact: false })).toBeVisible()
     }
@@ -1154,6 +1268,59 @@ test('allows browsing backups when restore-job access is denied', async ({ page 
   await page.getByText('folder/', { exact: true })
     .locator('xpath=ancestor::tr').locator('.q-checkbox').click()
   await expect(page.getByRole('button', { name: 'Restore', exact: true })).toBeDisabled()
+})
+
+test('keeps the director menu open when the restore query changes', async ({ page }) => {
+  let authenticated = false
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        socket.send(JSON.stringify({ type: 'auth_ok', transport: expectedDirectorTransport || 'cleartext' }))
+      } else if (message.type === 'ping') {
+        socket.send(JSON.stringify({ type: 'pong' }))
+      } else if (message.type === 'command') {
+        socket.send(JSON.stringify({ type: 'response', id: message.id, data: {} }))
+      }
+    })
+  })
+
+  await login(page)
+  await openNav(page, 'nav-restore', /#\/restore/)
+  await expect(page).toHaveURL(/[?&]mergejobs=/)
+  await page.getByTestId('director-scope-control').click()
+  await expect(page.getByTestId('director-scope-menu')).toBeVisible()
+  await page.evaluate(async () => {
+    const router = document.querySelector('#app').__vue_app__.config.globalProperties.$router
+    await router.replace({ query: { ...router.currentRoute.value.query, test: 'updated' } })
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  await expect(page).toHaveURL(/[?&]test=updated/)
+  await expect(page.getByTestId('director-scope-control')).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByTestId('director-scope-menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('director-scope-menu')).toBeHidden()
+  await page.getByTestId('director-scope-control').click()
+  await expect(page.getByTestId('director-scope-menu')).toBeVisible()
+  await page.evaluate(async () => {
+    const router = document.querySelector('#app').__vue_app__.config.globalProperties.$router
+    await router.push({ name: 'jobs' })
+  })
+  await expect(page).toHaveURL(/#\/jobs/)
+  await expect(page.getByTestId('director-scope-menu')).toBeHidden()
 })
 
 test('loads restore choices from the selected director without switching the shared session', async ({ page }) => {
