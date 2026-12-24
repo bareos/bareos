@@ -120,7 +120,7 @@ def get_config_directive(text):
     the different required formats of a configuration directive.
     The signature (text) must be given (depending on the type) as:
 
-    <dir|sd|fd|console>/<resourcetype_lower_case>/<DirectiveInCamelCase> = <value>
+    <dir|sd|fd|console|tray-monitor>/<resourcetype_lower_case>/<DirectiveInCamelCase> = <value>
 
     Examples for the different types:
 
@@ -217,6 +217,15 @@ def get_config_directive(text):
             result["Component"] = "Console"
             result["dmn"] = "console"
             result["Dmn"] = "Console"
+        elif (
+            daemon == "tray-monitor"
+            or daemon == "traymonitor"
+            or daemon == "bareos-tray-monitor"
+        ):
+            result["Daemon"] = "Tray Monitor"
+            result["Component"] = "Tray Monitor"
+            result["dmn"] = "tray-monitor"
+            result["Dmn"] = "TrayMonitor"
         else:
             # TODO: raise
             result["Daemon"] = "UNKNOWN"
@@ -383,7 +392,7 @@ class ConfigOption(ObjectDescription):
 
         The first argument specifies the directive
         and must be given in following syntax:
-        config::option:: <dir|sd|fd|console>/<resourcetype_lower_case>/<DirectiveInCamelCase>
+        config::option:: <dir|sd|fd|console|tray-monitor>/<resourcetype_lower_case>/<DirectiveInCamelCase>
 
         doc_field_types are only written when they should be displayed:
         :required: True
@@ -579,7 +588,9 @@ class ConfigFileDomain(Domain):
             return None
         # Match the old serial build's last definition, regardless of merge order.
         docname = max(definitions)
-        return make_refnode(builder, fromdocname, docname, definitions[docname], contnode)
+        return make_refnode(
+            builder, fromdocname, docname, definitions[docname], contnode
+        )
 
     def get_objects(self):
         for (type, name), definitions in sorted(self.data["objects"].items()):
