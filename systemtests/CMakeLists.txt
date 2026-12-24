@@ -465,6 +465,7 @@ else()
     )
     configurefilestosystemtest("systemtests" "tests/${TEST_NAME}" "*" @ONLY "")
 
+    set(BAREOS_SYSTEMTEST_USES_GRPC 0)
     configure_file(
       "environment.in" "tests/${TEST_NAME}/environment" @ONLY
       NEWLINE_STYLE UNIX
@@ -592,6 +593,7 @@ else()
     "systemtests" "tests/${TEST_NAME}" "*" @ONLY "tests/webui-vue-common"
   )
   configurefilestosystemtest("systemtests" "tests/${TEST_NAME}" "*" @ONLY "")
+  set(BAREOS_SYSTEMTEST_USES_GRPC 0)
   configure_file(
     "environment.in" "tests/${TEST_NAME}/environment" @ONLY NEWLINE_STYLE UNIX
   )

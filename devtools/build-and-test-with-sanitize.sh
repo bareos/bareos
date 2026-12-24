@@ -58,10 +58,7 @@ cmake --build cmake-build
 
 # avoid problems in containers with sanitizers
 # see https://github.com/google/sanitizers/issues/1322
-# also disable container-overflow detection, as the system gRPC/protobuf
-# libraries are not compiled with ASan, causing false positives:
-# see https://github.com/grpc/grpc/issues/42831
-export ASAN_OPTIONS=intercept_tls_get_addr=0:detect_container_overflow=0
+export ASAN_OPTIONS=intercept_tls_get_addr=0
 
 cd cmake-build
 export REGRESS_DEBUG=1

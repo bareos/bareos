@@ -1095,6 +1095,11 @@ macro(create_enabled_systemtest prefix test_name test_srcdir test_dir
   else()
     set(IGNORE_CONFIG_WARNINGS false)
   endif()
+  if("${test_name}" MATCHES "grpc")
+    set(BAREOS_SYSTEMTEST_USES_GRPC 1)
+  else()
+    set(BAREOS_SYSTEMTEST_USES_GRPC 0)
+  endif()
   configure_file(
     "${PROJECT_SOURCE_DIR}/environment.in"
     "${PROJECT_BINARY_DIR}/tests/${test_dir}/environment" @ONLY
