@@ -50,7 +50,7 @@ case "$1" in
       # caller setting.
       if [ "${BAREOS_SYSTEMTEST_USES_GRPC:-0}" = "1" ]; then
         case ":${ASAN_OPTIONS:-}:" in
-          *:detect_container_overflow=*) ;;
+          *[[:space:]:]detect_container_overflow=*) ;;
           *)
             export ASAN_OPTIONS="${ASAN_OPTIONS:+${ASAN_OPTIONS}:}detect_container_overflow=0"
             ;;
