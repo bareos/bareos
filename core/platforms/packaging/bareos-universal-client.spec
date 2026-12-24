@@ -58,10 +58,6 @@ BuildRequires: gcc15
 BuildRequires: gcc15-c++
 %endif
 
-%if 0%{?fedora} || 0%{?suse_version}
-BuildRequires: fmt-devel
-%endif
-
 BuildRequires: systemd
 # see https://en.opensuse.org/openSUSE:Systemd_packaging_guidelines
 %if 0%{?suse_version}

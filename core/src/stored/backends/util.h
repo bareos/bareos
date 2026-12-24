@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2024-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2024-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -26,7 +26,7 @@
 #include <string>
 #include <map>
 #include <variant>
-#include <fmt/format.h>
+#include <format>
 #include <lib/message.h>
 #include <lib/source_location.h>
 
@@ -36,9 +36,7 @@ int key_compare(std::string_view l, std::string_view r);
 
 struct key_comparator {
   bool operator()(std::string_view l, std::string_view r) const
-  {
-    return key_compare(l, r) == -1;
-  }
+  { return key_compare(l, r) == -1; }
 };
 
 using options = std::map<std::string, std::string, key_comparator>;
@@ -60,13 +58,12 @@ struct LevelAndLocation {
   }
 };
 
-/* emit a fmt-formatted debug message */
-template <typename Fmt, typename... Args>
-void Dfmt(LevelAndLocation lal, Fmt fmt, Args&&... args)
+/* emit a std::format-formatted debug message */
+template <typename... Args>
+void Dfmt(LevelAndLocation lal, std::format_string<Args...> fmt, Args&&... args)
 {
   if (debug_level >= lal.level) {
-    const auto formatted
-        = fmt::format(std::forward<Fmt>(fmt), std::forward<Args>(args)...);
+    const auto formatted = std::format(fmt, std::forward<Args>(args)...);
     d_msg(lal.loc.file_name(), lal.loc.line(), lal.level, "%s\n",
           formatted.c_str());
   }

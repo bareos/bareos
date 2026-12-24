@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2025-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2025-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -24,7 +24,7 @@
 
 #include <chrono>
 #include <stdexcept>
-#include <fmt/format.h>
+#include <format>
 #include <optional>
 
 #include <gsl/narrow>
@@ -82,7 +82,7 @@ class StreamOutput : public Output {
   {
     if (offset < current_offset_) {
       throw std::logic_error{
-          fmt::format("Trying to skip to offset {}, when already at offset {}",
+          std::format("Trying to skip to offset {}, when already at offset {}",
                       offset, current_offset_)};
     }
 
@@ -154,7 +154,7 @@ struct FileOutput : public Output {
     write(bytes);
     current_offset_ += bytes.size();
     if (auto offset = tell(); current_offset_ != offset) {
-      throw std::logic_error{fmt::format(
+      throw std::logic_error{std::format(
           "Wrote {} bytes to offset {} but now im at offset {} (diff = {})",
           bytes.size(), current_offset_ - bytes.size(), offset,
           offset > current_offset_ ? offset - current_offset_
@@ -165,7 +165,7 @@ struct FileOutput : public Output {
   {
     if (internal_offset_ + offset < current_offset_) {
       throw std::logic_error{
-          fmt::format("Trying to skip to offset {}, when already at offset {}",
+          std::format("Trying to skip to offset {}, when already at offset {}",
                       offset, current_offset_)};
     }
 
@@ -184,7 +184,7 @@ struct FileOutput : public Output {
   {
     off_t res = lseek(fd_, 0, SEEK_CUR);
     if (res < 0) {
-      throw std::runtime_error{fmt::format(
+      throw std::runtime_error{std::format(
           "could not determine file position: {}", strerror(errno))};
     }
 
@@ -198,17 +198,17 @@ struct FileOutput : public Output {
     off_t res = lseek(fd_, s_offset, SEEK_SET);
     if (res < 0) {
       throw std::runtime_error{
-          fmt::format("could not seek to {}: {}", offset, strerror(errno))};
+          std::format("could not seek to {}: {}", offset, strerror(errno))};
     }
 
     if (res != s_offset) {
-      throw std::runtime_error(fmt::format(
+      throw std::runtime_error(std::format(
           "wanted to seek to {}, but got {} instead", s_offset, res));
     }
 
     if (auto pos = tell(); offset != pos) {
       throw std::runtime_error(
-          fmt::format("seeked to {}, but am at {} instead", offset, pos));
+          std::format("seeked to {}, but am at {} instead", offset, pos));
     }
   }
 
@@ -218,7 +218,7 @@ struct FileOutput : public Output {
       auto actual_offset = tell();
       if (actual_offset != current_offset_) {
         throw std::runtime_error(
-            fmt::format("wanted to write to {}/{}, but got {} instead",
+            std::format("wanted to write to {}/{}, but got {} instead",
                         current_offset_, internal_offset_, actual_offset));
       }
     }
@@ -232,7 +232,7 @@ struct FileOutput : public Output {
       if (res < 0) {
         off_t actual_offset = lseek(fd_, 0, SEEK_CUR);
         throw std::runtime_error(
-            fmt::format("write() failed: {} (tried writing {} bytes to offset "
+            std::format("write() failed: {} (tried writing {} bytes to offset "
                         "{}/{}, {} still to go, {} bad writes)",
                         strerror(errno), bytes.size(), current_offset_,
                         actual_offset, towrite.size(), bad_count));
@@ -240,7 +240,7 @@ struct FileOutput : public Output {
       if (res == 0) {
         bad_count += 1;
         if (bad_count > 20) {
-          throw std::runtime_error(fmt::format(
+          throw std::runtime_error(std::format(
               "write() failed to write data too often: {}", strerror(errno)));
         }
       }
@@ -259,9 +259,7 @@ template <typename WrappedOutput> struct BufferedOutput : Output {
   template <typename... WrappedArgs>
   BufferedOutput(std::size_t buffer_size, WrappedArgs&&... args)
       : wrapped{std::forward<WrappedArgs>(args)...}
-  {
-    buffer.reserve(buffer_size);
-  }
+  { buffer.reserve(buffer_size); }
 
  public:
   void flush()
@@ -334,9 +332,7 @@ template <typename WrappedOutput> struct BufferedOutput : Output {
     }
   }
   std::size_t current_offset() const override
-  {
-    return wrapped.current_offset() + buffer.size();
-  }
+  { return wrapped.current_offset() + buffer.size(); }
 
   const WrappedOutput& internal() const { return wrapped; }
 
@@ -367,9 +363,7 @@ class RestoreToStdout : public GenericHandler {
 
   void EndRestore() override {}
   void BeginDisk(disk_info info) override
-  {
-    begin_disk(geometry_for_size(info.disk_size), info.disk_size, &output);
-  }
+  { begin_disk(geometry_for_size(info.disk_size), info.disk_size, &output); }
   void EndDisk() override
   {
     disk().Finish();
@@ -377,42 +371,28 @@ class RestoreToStdout : public GenericHandler {
   }
 
   void BeginMbrTable(const partition_info_mbr& mbr) override
-  {
-    disk().BeginMbrTable(mbr);
-  }
+  { disk().BeginMbrTable(mbr); }
 
   void BeginGptTable(const partition_info_gpt& gpt) override
-  {
-    disk().BeginGptTable(gpt);
-  }
+  { disk().BeginGptTable(gpt); }
 
   void BeginRawTable(const partition_info_raw& raw) override
-  {
-    disk().BeginRawTable(raw);
-  }
+  { disk().BeginRawTable(raw); }
 
   void MbrEntry(const part_table_entry& entry,
                 const part_table_entry_mbr_data& data) override
-  {
-    disk().MbrEntry(entry, data);
-  }
+  { disk().MbrEntry(entry, data); }
 
   void GptEntry(const part_table_entry& entry,
                 const part_table_entry_gpt_data& data) override
-  {
-    disk().GptEntry(entry, data);
-  }
+  { disk().GptEntry(entry, data); }
 
   void EndPartTable() override { disk().EndPartTable(); }
 
   void BeginExtent(extent_header header) override
-  {
-    disk().BeginExtent(header);
-  }
+  { disk().BeginExtent(header); }
   void ExtentData(std::span<const char> data) override
-  {
-    disk().ExtentData(data);
-  }
+  { disk().ExtentData(data); }
   void EndExtent() override { disk().EndExtent(); }
 
  private:
@@ -455,7 +435,7 @@ class RestoreToGeneratedFiles : public GenericHandler {
   {
     directory_fd = auto_fd{open(directory.c_str(), O_DIRECTORY | O_RDONLY)};
     if (!directory_fd.ok()) {
-      throw std::runtime_error(fmt::format("cannot open '{}': {}",
+      throw std::runtime_error(std::format("cannot open '{}': {}",
                                            directory.c_str(), strerror(errno)));
     }
   }
@@ -464,14 +444,14 @@ class RestoreToGeneratedFiles : public GenericHandler {
   {
     disk_files.reserve(num_disks);
     for (std::size_t idx = 0; idx < num_disks; ++idx) {
-      auto disk_name = fmt::format("disk-{}.raw", idx);
+      auto disk_name = std::format("disk-{}.raw", idx);
 
       auto_fd fd{openat(directory_fd.get(), disk_name.c_str(),
                         O_CREAT | O_WRONLY | O_EXCL, 0664)};
 
       if (!fd.ok()) {
         throw std::runtime_error{
-            fmt::format("could not open '{}': {}", disk_name, strerror(errno))};
+            std::format("could not open '{}': {}", disk_name, strerror(errno))};
       }
 
       disk_files.emplace_back(std::move(fd));
@@ -480,9 +460,7 @@ class RestoreToGeneratedFiles : public GenericHandler {
 
   void EndRestore() override {}
   void BeginDisk(disk_info info) override
-  {
-    begin_disk(geometry_for_size(info.disk_size), info.disk_size);
-  }
+  { begin_disk(geometry_for_size(info.disk_size), info.disk_size); }
   void EndDisk() override
   {
     disk().Finish();
@@ -490,42 +468,28 @@ class RestoreToGeneratedFiles : public GenericHandler {
   }
 
   void BeginMbrTable(const partition_info_mbr& mbr) override
-  {
-    disk().BeginMbrTable(mbr);
-  }
+  { disk().BeginMbrTable(mbr); }
 
   void BeginGptTable(const partition_info_gpt& gpt) override
-  {
-    disk().BeginGptTable(gpt);
-  }
+  { disk().BeginGptTable(gpt); }
 
   void BeginRawTable(const partition_info_raw& raw) override
-  {
-    disk().BeginRawTable(raw);
-  }
+  { disk().BeginRawTable(raw); }
 
   void MbrEntry(const part_table_entry& entry,
                 const part_table_entry_mbr_data& data) override
-  {
-    disk().MbrEntry(entry, data);
-  }
+  { disk().MbrEntry(entry, data); }
 
   void GptEntry(const part_table_entry& entry,
                 const part_table_entry_gpt_data& data) override
-  {
-    disk().GptEntry(entry, data);
-  }
+  { disk().GptEntry(entry, data); }
 
   void EndPartTable() override { disk().EndPartTable(); }
 
   void BeginExtent(extent_header header) override
-  {
-    disk().BeginExtent(header);
-  }
+  { disk().BeginExtent(header); }
   void ExtentData(std::span<const char> data) override
-  {
-    disk().ExtentData(data);
-  }
+  { disk().ExtentData(data); }
   void EndExtent() override { disk().EndExtent(); }
 
  private:
@@ -584,7 +548,7 @@ class RestoreToSpecifiedFiles : public GenericHandler {
   void BeginRestore(std::size_t num_disks) override
   {
     if (disk_files.size() != num_disks)
-      throw std::runtime_error{fmt::format(
+      throw std::runtime_error{std::format(
           "image contains {} disks, but only {} were specified on the "
           "command line",
           num_disks, disk_files.size())};
@@ -605,31 +569,21 @@ class RestoreToSpecifiedFiles : public GenericHandler {
   }
 
   void BeginMbrTable(const partition_info_mbr& mbr) override
-  {
-    disk().BeginMbrTable(mbr);
-  }
+  { disk().BeginMbrTable(mbr); }
 
   void BeginGptTable(const partition_info_gpt& gpt) override
-  {
-    disk().BeginGptTable(gpt);
-  }
+  { disk().BeginGptTable(gpt); }
 
   void BeginRawTable(const partition_info_raw& raw) override
-  {
-    disk().BeginRawTable(raw);
-  }
+  { disk().BeginRawTable(raw); }
 
   void MbrEntry(const part_table_entry& entry,
                 const part_table_entry_mbr_data& data) override
-  {
-    disk().MbrEntry(entry, data);
-  }
+  { disk().MbrEntry(entry, data); }
 
   void GptEntry(const part_table_entry& entry,
                 const part_table_entry_gpt_data& data) override
-  {
-    disk().GptEntry(entry, data);
-  }
+  { disk().GptEntry(entry, data); }
 
   void EndPartTable() override { disk().EndPartTable(); }
 
@@ -639,9 +593,7 @@ class RestoreToSpecifiedFiles : public GenericHandler {
     disk().BeginExtent(header);
   }
   void ExtentData(std::span<const char> data) override
-  {
-    disk().ExtentData(data);
-  }
+  { disk().ExtentData(data); }
   void EndExtent() override { disk().EndExtent(); }
 
  private:

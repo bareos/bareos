@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2025-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2025-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -24,6 +24,7 @@
 
 #include <string>
 #include <string_view>
+#include <climits>
 #include <cstdint>
 
 #include "format.h"
@@ -65,9 +66,7 @@ inline std::string FromUtf16(const wchar_t* utf16p)
 #endif
 
 inline bool GetBit(unsigned char* data, std::size_t index)
-{
-  return (data[index / CHAR_BIT] >> (index % CHAR_BIT)) & 0x1;
-}
+{ return (data[index / CHAR_BIT] >> (index % CHAR_BIT)) & 0x1; }
 
 template <class... Ts> struct overloads : Ts... {
   using Ts::operator()...;

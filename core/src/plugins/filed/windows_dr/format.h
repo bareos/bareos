@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2025-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2025-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -21,21 +21,12 @@
 
 #ifndef BAREOS_PLUGINS_FILED_WINDOWS_DR_FORMAT_H_
 #define BAREOS_PLUGINS_FILED_WINDOWS_DR_FORMAT_H_
-#if defined(USE_STD_FMT)
-#  include <format>
+#include <format>
+
 namespace libbareos {
 using std::format;
 using std::format_string;
 using std::format_to;
 }  // namespace libbareos
-#else
-#  include <fmt/format.h>
-#  include <fmt/xchar.h>
-namespace libbareos {
-using fmt::format;
-using fmt::format_string;
-using fmt::format_to;
-}  // namespace libbareos
-#endif
 
 #endif  // BAREOS_PLUGINS_FILED_WINDOWS_DR_FORMAT_H_

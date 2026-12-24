@@ -22,7 +22,7 @@
 #include "common.h"
 #include "common_module.h"
 #include "module.h"
-#include "fmt/format.h"
+#include <format>
 #include "lib/source_location.h"
 
 namespace {
@@ -40,29 +40,19 @@ module_state* get_state(PyObject* module)
 }
 
 bRC registerBareosEvent(module_state* state, int event)
-{
-  return state->funs.registerBareosEvents(state->ctx, 1, event);
-}
+{ return state->funs.registerBareosEvents(state->ctx, 1, event); }
 bRC unregisterBareosEvent(module_state* state, int event)
-{
-  return state->funs.unregisterBareosEvents(state->ctx, 1, event);
-}
+{ return state->funs.unregisterBareosEvents(state->ctx, 1, event); }
 bRC getInstanceCount(module_state* state, int* ret)
-{
-  return state->funs.getInstanceCount(state->ctx, ret);
-}
+{ return state->funs.getInstanceCount(state->ctx, ret); }
 bRC getBareosValue(module_state* state,
                    storagedaemon::bsdrVariable var,
                    void* value)
-{
-  return state->funs.getBareosValue(state->ctx, var, value);
-}
+{ return state->funs.getBareosValue(state->ctx, var, value); }
 bRC setBareosValue(module_state* state,
                    storagedaemon::bsdwVariable var,
                    void* value)
-{
-  return state->funs.setBareosValue(state->ctx, var, value);
-}
+{ return state->funs.setBareosValue(state->ctx, var, value); }
 
 void Jmsg(module_state* state,
           int type,
@@ -147,7 +137,7 @@ static PyObject* PyBareosGetValue(PyObject* module, PyObject* args)
     } break;
     default: {
       Dmsg(state, debuglevel,
-           fmt::format("PyBareosGetValue unknown variable requested {}", var));
+           std::format("PyBareosGetValue unknown variable requested {}", var));
     } break;
   }
 
@@ -207,7 +197,7 @@ static PyObject* PyBareosSetValue(PyObject* module, PyObject* args)
     } break;
     default: {
       Dmsg(state, debuglevel,
-           fmt::format("PyBareosSetValue unknown variable requested {}", var));
+           std::format("PyBareosSetValue unknown variable requested {}", var));
     } break;
   }
 
@@ -259,7 +249,7 @@ static PyObject* PyBareosJobMessage(PyObject* module, PyObject* args)
     return NULL;
   }
 
-  if (jobmsg) { Jmsg(state, type, fmt::format("{}", jobmsg)); }
+  if (jobmsg) { Jmsg(state, type, std::format("{}", jobmsg)); }
 
   Py_RETURN_NONE;
 }
@@ -300,7 +290,7 @@ static PyObject* PyBareosRegisterEvents(PyObject* module, PyObject* args)
 
     if (event >= 1 && event <= storagedaemon::PLUGIN_EVENT_COUNT) {
       Dmsg(state, debuglevel,
-           fmt::format("PyBareosRegisterEvents registering event {}", event));
+           std::format("PyBareosRegisterEvents registering event {}", event));
       retval = registerBareosEvent(state, event);
 
       if (retval != bRC_OK) { break; }
@@ -349,7 +339,7 @@ static PyObject* PyBareosUnRegisterEvents(PyObject* module, PyObject* args)
 
     if (event >= 1 && event <= storagedaemon::PLUGIN_EVENT_COUNT) {
       Dmsg(state, debuglevel,
-           fmt::format("PyBareosUnRegisterEvents: unregistering event {}",
+           std::format("PyBareosUnRegisterEvents: unregistering event {}",
                        event));
       retval = unregisterBareosEvent(state, event);
 

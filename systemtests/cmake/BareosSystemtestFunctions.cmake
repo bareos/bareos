@@ -16,6 +16,18 @@
 #   along with this program; if not, write to the Free Software
 #   Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
 #   02110-1301, USA.
+
+# Print variable values.  cmake_print_variables() is deprecated starting with
+# CMake 4.5, while its replacement cmake_language(PRINT_VARIABLES) is only
+# available from that version on.  Use the appropriate call per CMake version.
+macro(bareos_print_variables)
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.5")
+    cmake_language(PRINT_VARIABLES NAMED ${ARGV})
+  else()
+    cmake_print_variables(${ARGV})
+  endif()
+endmacro()
+
 macro(create_systemtests_directory)
   configurefilestosystemtest("systemtests" "data" "*.tgz" COPYONLY "")
   configurefilestosystemtest("systemtests" "data" "*.gz" COPYONLY "")
@@ -210,10 +222,10 @@ macro(find_systemtests_binary_paths SYSTEMTESTS_BINARIES)
 
   endif()
 
-  cmake_print_variables(FD_PLUGINS_DIR_TO_TEST)
-  cmake_print_variables(SD_PLUGINS_DIR_TO_TEST)
-  cmake_print_variables(DIR_PLUGINS_DIR_TO_TEST)
-  cmake_print_variables(SD_BACKEND_DIR_TO_TEST)
+  bareos_print_variables(FD_PLUGINS_DIR_TO_TEST)
+  bareos_print_variables(SD_PLUGINS_DIR_TO_TEST)
+  bareos_print_variables(DIR_PLUGINS_DIR_TO_TEST)
+  bareos_print_variables(SD_BACKEND_DIR_TO_TEST)
 
 endmacro()
 
@@ -1082,6 +1094,11 @@ macro(create_enabled_systemtest prefix test_name test_srcdir test_dir
     message(STATUS "ignoring config warnings for test ${test_fullname}")
   else()
     set(IGNORE_CONFIG_WARNINGS false)
+  endif()
+  if("${test_name}" MATCHES "grpc")
+    set(BAREOS_SYSTEMTEST_USES_GRPC 1)
+  else()
+    set(BAREOS_SYSTEMTEST_USES_GRPC 0)
   endif()
   configure_file(
     "${PROJECT_SOURCE_DIR}/environment.in"
