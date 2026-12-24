@@ -31,15 +31,18 @@ export TestName
 
 export BAREOS_WEBUI_BASE_URL="${BAREOS_WEBUI_BASE_URL%/}/bareos/"
 
-proxy_log="${tmp}/webui-vue-proxy.out"
-frontend_log="${tmp}/webui-vue-frontend.out"
-playwright_log="${tmp}/webui-vue-playwright.out"
+# Fixture cleanup removes tmp, so keep diagnostics outside it.
+artifact_dir="${current_test_directory}/webui-artifacts"
+mkdir -p "${artifact_dir}"
+proxy_log="${artifact_dir}/webui-vue-proxy.out"
+frontend_log="${artifact_dir}/webui-vue-frontend.out"
+playwright_log="${artifact_dir}/webui-vue-playwright.out"
 
 start_test
 
 pushd "${CMAKE_SOURCE_DIR}/webui-vue" >/dev/null
 if ! PLAYWRIGHT_BASE_URL="${BAREOS_WEBUI_BASE_URL}" \
-  PLAYWRIGHT_ARTIFACTS_DIR="${tmp}/playwright-artifacts" \
+  PLAYWRIGHT_ARTIFACTS_DIR="${artifact_dir}/playwright-artifacts" \
   BAREOS_WEBUI_RESTORE_TEST_FILE="${BackupDirectory}/restore-test-files/000-webui-vue-restore-test.txt" \
   BAREOS_WEBUI_RESTORE_TEST_DESTINATION="${tmp}/webui-vue-restore-output" \
   BAREOS_WEBUI_USERNAME="${BAREOS_WEBUI_USERNAME}" \
