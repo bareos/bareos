@@ -3,6 +3,13 @@ FileSet {
   Description = "fileset just to backup some files for selftest"
   Enable VSS = No
   Include {
+    # compress some of the files to test both kinds of encrypted data
+    Options {
+      Signature = XXH128
+      HardLinks = Yes
+      Compression = GZIP
+      WildFile = "*.c"
+    }
     Options {
       Signature = XXH128
       HardLinks = Yes
