@@ -96,6 +96,26 @@ static uint32_t wsize;        /* write size */
 static uint64_t fileAddr = 0; /* file write address */
 static uint32_t num_decryption_errors = 0;
 
+static constexpr bool IsEncryptedStream(int32_t stream)
+{
+  switch (stream) {
+    case STREAM_ENCRYPTED_FILE_DATA:
+    case STREAM_ENCRYPTED_WIN32_DATA:
+    case STREAM_ENCRYPTED_FILE_GZIP_DATA:
+    case STREAM_ENCRYPTED_WIN32_GZIP_DATA:
+    case STREAM_ENCRYPTED_FILE_COMPRESSED_DATA:
+    case STREAM_ENCRYPTED_WIN32_COMPRESSED_DATA:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static_assert(IsEncryptedStream(STREAM_ENCRYPTED_FILE_DATA));
+static_assert(IsEncryptedStream(STREAM_ENCRYPTED_FILE_COMPRESSED_DATA));
+static_assert(!IsEncryptedStream(STREAM_FILE_DATA));
+static_assert(!IsEncryptedStream(STREAM_SPARSE_DATA));
+
 // Key pairs that can decrypt data of clients using "Pki Encryption"
 class DecryptionKeys {
  public:
@@ -169,7 +189,8 @@ class FileDecryptor {
   // Write what is left. Fails if the data of the file is not complete.
   bool Finish()
   {
-    bool ok = true;
+    // There is no data after the session data if the file is empty.
+    bool ok = !session_ || cipher_ || attr->statp.st_size == 0;
     if (cipher_) {
       uint32_t decrypted = 0;
       ok = CryptoCipherFinalize(cipher_.get(), Reserve(0), &decrypted);
@@ -263,6 +284,7 @@ static FileDecryptor* decryptor = nullptr;
 static void DecryptionError(const char* reason)
 {
   num_decryption_errors++;
+  num_files--; /* was counted as restored when it was created */
   Emsg2(M_ERROR, 0, T_("Could not decrypt %s: %s\n"), attr->ofname, reason);
 }
 
@@ -885,7 +907,9 @@ static bool RecordCb(DeviceControlRecord* dcr, DeviceRecord* rec)
       break;
 
     case STREAM_ENCRYPTED_SESSION_DATA:
-      if (extract) {
+      /* The client also sends session data if it does not encrypt the data of
+       * the file, which is the case for data with offsets. */
+      if (extract && IsEncryptedStream(attr->data_stream)) {
         const char* reason = nullptr;
         if (decryption_keys->empty()) {
           reason = T_("No decryption key given");
@@ -898,7 +922,6 @@ static bool RecordCb(DeviceControlRecord* dcr, DeviceRecord* rec)
           // Do not leave an empty file that looks like a restored one.
           bclose(&g_bfd);
           SecureErase(jcr, attr->ofname);
-          num_files--;
           extract = false;
         }
       }
