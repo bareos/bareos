@@ -6,6 +6,12 @@ FileSet {
     Options {
       Signature = XXH128
       HardLinks = Yes
+      Compression = GZIP
+      WildFile = "*.txt"
+    }
+    Options {
+      Signature = XXH128
+      HardLinks = Yes
     }
    #File = "@sbindir@"
     File=<@tmpdir@/file-list
