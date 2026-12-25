@@ -35,6 +35,7 @@
 #include "include/streams.h"
 #include "stored/stored.h"
 #include "stored/stored_globals.h"
+#include "lib/crypto.h"
 #include "lib/crypto_cache.h"
 #include "stored/acquire.h"
 #include "stored/butil.h"
@@ -70,6 +71,7 @@ static void DoExtract(char* devname,
                       BootStrapRecord* bsr,
                       DirectorResource* director);
 static bool RecordCb(DeviceControlRecord* dcr, DeviceRecord* rec);
+static bool StoreData(BareosFilePacket* bfd, char* data, const int32_t length);
 
 static Device* dev = nullptr;
 static DeviceControlRecord* g_dcr;
@@ -92,6 +94,177 @@ static alist<DelayedDataStream*>* delayed_streams = nullptr;
 static char* wbuf;            /* write buffer address */
 static uint32_t wsize;        /* write size */
 static uint64_t fileAddr = 0; /* file write address */
+static uint32_t num_decryption_errors = 0;
+
+// Key pairs that can decrypt data of clients using "Pki Encryption"
+class DecryptionKeys {
+ public:
+  DecryptionKeys() = default;
+  DecryptionKeys(const DecryptionKeys&) = delete;
+  DecryptionKeys& operator=(const DecryptionKeys&) = delete;
+  ~DecryptionKeys()
+  {
+    for (auto* keypair : keypairs_) { CryptoKeypairFree(keypair); }
+  }
+
+  // The PEM file must contain both the certificate and the private key.
+  bool Load(const char* file)
+  {
+    X509_KEYPAIR* keypair = crypto_keypair_new();
+    if (!keypair) { return false; }
+    keypairs_.append(keypair);
+    return CryptoKeypairLoadCert(keypair, file)
+           && CryptoKeypairLoadKey(keypair, file, nullptr, nullptr);
+  }
+
+  bool empty() const { return keypairs_.empty(); }
+  alist<X509_KEYPAIR*>* get() { return &keypairs_; }
+
+ private:
+  alist<X509_KEYPAIR*> keypairs_{10, not_owned_by_alist};
+};
+
+static DecryptionKeys* decryption_keys = nullptr;
+
+/* Decrypts the data of one file.
+ *
+ * The client puts the length in front of each block of (compressed) data and
+ * encrypts the result as one continuous stream. The records on the volume are
+ * therefore not aligned with these blocks. */
+class FileDecryptor {
+ public:
+  // Start a new file with the content of its encrypted session data record.
+  crypto_error_t Start(const DeviceRecord* rec)
+  {
+    Reset();
+    CRYPTO_SESSION* session = nullptr;
+    crypto_error_t error
+        = CryptoSessionDecode(reinterpret_cast<const uint8_t*>(rec->data),
+                              rec->data_len, decryption_keys->get(), &session);
+    session_.reset(session);
+    return error;
+  }
+
+  // Decrypt a data record and write all blocks that are complete.
+  bool Process(const DeviceRecord* rec)
+  {
+    if (!cipher_) {
+      if (!session_) { return false; }
+      cipher_.reset(
+          crypto_cipher_new(session_.get(), false, &cipher_blocksize_));
+      if (!cipher_) { return false; }
+      stream_ = rec->maskedStream;
+    }
+
+    uint32_t decrypted = 0;
+    if (!CryptoCipherUpdate(
+            cipher_.get(), reinterpret_cast<const uint8_t*>(rec->data),
+            rec->data_len, Reserve(rec->data_len), &decrypted)) {
+      return false;
+    }
+    used_ += decrypted;
+    return WriteCompleteBlocks();
+  }
+
+  // Write what is left. Fails if the data of the file is not complete.
+  bool Finish()
+  {
+    bool ok = true;
+    if (cipher_) {
+      uint32_t decrypted = 0;
+      ok = CryptoCipherFinalize(cipher_.get(), Reserve(0), &decrypted);
+      if (ok) {
+        used_ += decrypted;
+        ok = WriteCompleteBlocks() && used_ == 0;
+      }
+    }
+    Reset();
+    return ok;
+  }
+
+  void Reset()
+  {
+    cipher_.reset();
+    session_.reset();
+    used_ = 0;
+  }
+
+ private:
+  static constexpr std::size_t kLengthSize = sizeof(uint32_t);
+  /* Far more than a client sends at once. A bigger length means that the data
+   * is damaged, do not try to collect that much of it. */
+  static constexpr uint32_t kMaxBlockLength = 64 * 1024 * 1024;
+
+  struct SessionDeleter {
+    void operator()(CRYPTO_SESSION* session) { CryptoSessionFree(session); }
+  };
+  struct CipherDeleter {
+    void operator()(CIPHER_CONTEXT* cipher) { CryptoCipherFree(cipher); }
+  };
+
+  // Make room for the output of the cipher, returns where to put it.
+  uint8_t* Reserve(std::size_t length)
+  {
+    std::size_t needed = used_ + length + cipher_blocksize_;
+    if (buffer_.size() < needed) { buffer_.resize(needed); }
+    return reinterpret_cast<uint8_t*>(buffer_.data() + used_);
+  }
+
+  bool WriteCompleteBlocks()
+  {
+    std::size_t pos = 0;
+    while (used_ - pos >= kLengthSize) {
+      uint32_t block_length;
+      unser_declare;
+      UnserBegin(buffer_.data() + pos, kLengthSize);
+      unser_uint32(block_length);
+      if (block_length > kMaxBlockLength) { return false; }
+      if (used_ - pos - kLengthSize < block_length) { break; }
+
+      if (!WriteBlock(buffer_.data() + pos + kLengthSize, block_length)) {
+        return false;
+      }
+      pos += kLengthSize + block_length;
+    }
+    memmove(buffer_.data(), buffer_.data() + pos, used_ - pos);
+    used_ -= pos;
+    return true;
+  }
+
+  bool WriteBlock(char* data, uint32_t length)
+  {
+    switch (stream_) {
+      case STREAM_ENCRYPTED_FILE_DATA:
+      case STREAM_ENCRYPTED_WIN32_DATA:
+        break;
+      default:
+        if (!DecompressData(g_jcr, attr->ofname, stream_, &data, &length,
+                            false)) {
+          return false;
+        }
+        break;
+    }
+    if (!StoreData(&g_bfd, data, length)) { return false; }
+    total += length;
+    fileAddr += length;
+    return true;
+  }
+
+  std::unique_ptr<CRYPTO_SESSION, SessionDeleter> session_;
+  std::unique_ptr<CIPHER_CONTEXT, CipherDeleter> cipher_;
+  uint32_t cipher_blocksize_ = 0;
+  int32_t stream_ = 0;
+  std::vector<char> buffer_; /* decrypted, but not yet written */
+  std::size_t used_ = 0;     /* used bytes of buffer_ */
+};
+
+static FileDecryptor* decryptor = nullptr;
+
+static void DecryptionError(const char* reason)
+{
+  num_decryption_errors++;
+  Emsg2(M_ERROR, 0, T_("Could not decrypt %s: %s\n"), attr->ofname, reason);
+}
 
 
 int main(int argc, char* argv[])
@@ -198,6 +371,16 @@ int main(int argc, char* argv[])
 
   AddVerboseOption(bextract_app);
 
+  std::vector<std::string> decryption_key_files;
+  bextract_app
+      .add_option("-k,--decryption-key", decryption_key_files,
+                  "PEM file with the certificate and the private key of the "
+                  "client or of a master key. Required to extract files that "
+                  "were encrypted by the client. Can be given multiple times.")
+      ->check(CLI::ExistingFile)
+      ->type_name("<file>")
+      ->allow_extra_args(false);
+
   std::string VolumeNames;
   bextract_app
       .add_option("-V,--volumes", VolumeNames, "Volume names (separated by |).")
@@ -218,6 +401,21 @@ int main(int argc, char* argv[])
       ->type_name(" ");
 
   ParseBareosApp(bextract_app, argc, argv);
+
+  if (InitCrypto() != 0) {
+    Emsg0(M_ERROR_TERM, 0, T_("Cryptography library initialization failed.\n"));
+  }
+
+  // Must be freed before OpenSSL cleans up at exit, so do not make it static.
+  DecryptionKeys keys;
+  decryption_keys = &keys;
+  for (const auto& file : decryption_key_files) {
+    if (!keys.Load(file.c_str())) {
+      Emsg1(M_ERROR_TERM, 0,
+            T_("Could not load certificate and private key from %s\n"),
+            file.c_str());
+    }
+  }
 
   my_config = InitSdConfig(configfile, M_CONFIG_ERROR);
   ParseSdConfig(configfile, M_CONFIG_ERROR);
@@ -267,6 +465,10 @@ int main(int argc, char* argv[])
   }
   TermIncludeExcludeFiles(ff);
   TermFindFiles(ff);
+  if (num_decryption_errors > 0) {
+    Pmsg1(000, T_("%u files could not be decrypted.\n"), num_decryption_errors);
+    return BEXIT_FAILURE;
+  }
   return BEXIT_SUCCESS;
 }
 
@@ -382,6 +584,9 @@ static inline void PopDelayedDataStreams()
 
 static void ClosePreviousStream(void)
 {
+  if (!decryptor->Finish()) {
+    DecryptionError(T_("Data is damaged or incomplete"));
+  }
   PopDelayedDataStreams();
   SetAttributes(g_jcr, attr, &g_bfd);
 }
@@ -444,6 +649,9 @@ static void DoExtract(char* devname,
       }
     }
   }
+
+  FileDecryptor file_decryptor;
+  decryptor = &file_decryptor;
 
   acl_data.last_fname = GetPoolMemory(PM_FNAME);
   xattr_data.last_fname = GetPoolMemory(PM_FNAME);
@@ -674,8 +882,40 @@ static bool RecordCb(DeviceControlRecord* dcr, DeviceRecord* rec)
       break;
 
     case STREAM_SIGNED_DIGEST:
+      break;
+
     case STREAM_ENCRYPTED_SESSION_DATA:
-      // TODO landonf: Investigate crypto support in the storage daemon
+      if (extract) {
+        const char* reason = nullptr;
+        if (decryption_keys->empty()) {
+          reason = T_("No decryption key given");
+        } else if (crypto_error_t error = decryptor->Start(rec);
+                   error != CRYPTO_ERROR_NONE) {
+          reason = crypto_strerror(error);
+        }
+        if (reason) {
+          DecryptionError(reason);
+          // Do not leave an empty file that looks like a restored one.
+          bclose(&g_bfd);
+          SecureErase(jcr, attr->ofname);
+          num_files--;
+          extract = false;
+        }
+      }
+      break;
+
+    case STREAM_ENCRYPTED_FILE_DATA:
+    case STREAM_ENCRYPTED_WIN32_DATA:
+    case STREAM_ENCRYPTED_FILE_GZIP_DATA:
+    case STREAM_ENCRYPTED_WIN32_GZIP_DATA:
+    case STREAM_ENCRYPTED_FILE_COMPRESSED_DATA:
+    case STREAM_ENCRYPTED_WIN32_COMPRESSED_DATA:
+      if (extract && !decryptor->Process(rec)) {
+        DecryptionError(T_("Data is damaged"));
+        decryptor->Reset();
+        ClosePreviousStream();
+        extract = false;
+      }
       break;
 
     case STREAM_PROGRAM_NAMES:
