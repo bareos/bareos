@@ -115,6 +115,8 @@ std::optional<ParsedHello> parse_hello(global_resource::Type my_type,
   int fd_protocol_version = {};
   Type type{}, from = Type::Unknown;
   char version[128] = {};
+  /* Default to false; eligible File Daemon hello flows opt in below. */
+  bool cleartext_fallback_eligible = false;
 
   switch (my_type) {
     case global_resource::Type::Client: {
@@ -150,6 +152,8 @@ std::optional<ParsedHello> parse_hello(global_resource::Type my_type,
           || sscanf(cpy.c_str(), "Hello Client %127s calling", name) == 1) {
         from = Type::Client;
         type = Type::Client;
+        /* File daemons may connect without TLS when it is optional. */
+        cleartext_fallback_eligible = true;
       } else if (sscanf(
                      cpy.c_str(),
                      "Hello %127s calling version %127s Version=\"%u.%u.%u\"",
@@ -175,6 +179,9 @@ std::optional<ParsedHello> parse_hello(global_resource::Type my_type,
           || sscanf(cpy.c_str(), "Hello Start Job %127s", name) == 1) {
         from = Type::Client;
         type = Type::Job;
+        /* File daemons may connect to storage jobs without TLS when optional.
+         */
+        cleartext_fallback_eligible = true;
       } else if (sscanf(cpy.c_str(),
                         "Hello Start Storage Job %127s Version=\"%u.%u.%u\"",
                         name, &major, &minor, &patch)
@@ -208,5 +215,6 @@ std::optional<ParsedHello> parse_hello(global_resource::Type my_type,
       .name = name,
       .fd_protocol_version = fd_protocol_version,
       .bareos_version = VERSION_HEX(major, minor, patch),
+      .cleartext_fallback_eligible = cleartext_fallback_eligible,
   };
 }

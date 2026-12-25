@@ -72,8 +72,8 @@ Requirements
 
 Install the |fd| and plugin on the |proxmox ve| node running the VM.
 The VM must be running during backup, and the |fd| must be able to access
-its QMP socket and Proxmox configuration. The plugin uses ``qm``,
-``qemu-img`` and ``qemu-storage-daemon`` on the node.
+its QMP socket and Proxmox configuration. The plugin uses the ``qm``,
+``qemu-img`` and ``qemu-storage-daemon`` commands on the node.
 
 For restore destinations, the plugin supports file-backed storage with
 ``raw`` or ``qcow2`` images, LVM/LVM-thin, ZFS zvols, and Ceph RBD using
@@ -543,3 +543,22 @@ those saved with the backup.
 
 Boolean options accept ``yes``, ``on``, ``true`` or ``1`` for true, and
 ``no``, ``off``, ``false`` or ``0`` for false.
+
+Caveats
+^^^^^^^
+
+Incremental backups store all changed blocks since the last successful backup
+that was performed on the VM.
+
+If you delete the last incremental backup job and run an incremental backup again,
+the backup chain will be inconsistent, because the dirty block bitmaps will
+only track the changes since the deleted incremental backup.
+
+If there is a write error at the very end of a backup job, there is a
+slight chance that the dirty block bitmaps were already committed and from
+the point of view of the VM the backup was successful. In that case,
+there will be an unsuccessful job in the Bareos job list, but the next
+incremental backup will contain the changes since the unsuccessful job, not
+the last successful job. Even if that chance is very low, you should
+consider running a full backup of the VM whenever an I/O error occurs 
+during a backup job.

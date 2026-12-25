@@ -17,13 +17,6 @@ If step 2 fails, ensure that the environment variable `$PATH` includes a directo
 >Install it and login (using `gh auth`) to your GitHub account you have your pull requests on. 
 ---
 
-### PHP CS Fixer (for WebUI)
-Ensure that:
-- `composer` is installed.
-
-1. Navigate to the `devtools/` directory.
-2. Run `php-cs-fixer/install-php-cs-fixer.sh`.
-
 ## Tool Usage
 
 ### Check Sources
@@ -52,17 +45,6 @@ Options:
 - `--since-merge` – Additionally check all files that were part of a commit since the last merge.
 - `--diff` – Output the difference between your source and the requested changes.
 - `--modify` – Automatically apply the requested changes to the checked files.
-
----
-
-#### Format PHP Source (for WebUI)
-Ensure that `php-cs-fixer` is installed as described above.
-
-Run `php-cs-fixer/run-php-cs-fixer.sh` to:
-- Scan all PHP files in the WebUI folder for rule violations according to [PSR-12](https://www.php-fig.org/psr/psr-12/).
-- If a file violates the rules, apply necessary fixes and stop.
-
-> **NOTE**: Only one file is fixed at a time.
 
 ---
 

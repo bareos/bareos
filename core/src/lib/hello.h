@@ -97,6 +97,9 @@ struct ParsedHello {
   int fd_protocol_version;  // only for fd -> dir connections
 
   uint32_t bareos_version;  // = 0 means < 26.0.0
+
+  /* Eligible for cleartext fallback when TLS is optional. */
+  bool cleartext_fallback_eligible{false};
 };
 
 std::optional<ParsedHello> parse_hello(global_resource::Type my_type,

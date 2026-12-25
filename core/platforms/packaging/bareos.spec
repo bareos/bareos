@@ -588,72 +588,13 @@ This package contains the common files for the python storage plugins.
 %endif
 
 %if 0%{?webui}
-%package -n bareos-webui-php
-Summary:       Bareos Web User Interface
-Group:         Productivity/Archiving/Backup
-# The PHP WebUI was renamed to bareos-webui-php in 25.1.3~pre25.
-Obsoletes:     bareos-webui < 25.1.3~pre25
-
-BuildRequires: httpd
-BuildRequires: httpd-devel
-
-Requires: php >= 7.4.0
-Requires: php-fpm
-Requires: php-bz2
-Requires: php-ctype
-Requires: php-curl
-Requires: php-date
-Requires: php-dom
-Requires: php-fileinfo
-Requires: php-filter
-Requires: php-gettext
-Requires: php-gd
-Requires: php-hash
-Requires: php-iconv
-Requires: php-intl
-Requires: php-json
-Requires: php-mbstring
-Requires: php-openssl
-Requires: php-pcre
-Requires: php-reflection
-Requires: php-session
-Requires: php-simplexml
-Requires: php-spl
-Requires: php-xml
-Requires: php-xmlreader
-Requires: php-xmlwriter
-Requires: php-zip
-
-%if !0%{?suse_version}
-Requires: php-libxml
-%endif
-
-%if 0%{?suse_version}
-Requires: apache2
-Requires: apache2-utils
-Requires: hostname
-Requires: openssl
-%else
-Requires: httpd
-Requires: mod_ssl
-%endif
 %if 0%{?rhel} || 0%{?fedora}
 %define _apache_conf_dir /etc/httpd/conf.d/
-%define www_daemon_user apache
-%define www_daemon_group apache
 %endif
 
 %if 0%{?suse_version}
-Conflicts: mod_php_any
 %define _apache_conf_dir /etc/apache2/conf.d/
-%define www_daemon_user wwwrun
-%define www_daemon_group www
 %endif
-
-%description -n bareos-webui-php
-%{dscr}
-
-This package contains the PHP-based Bareos Web User Interface.
 
 %package -n bareos-webui-vue
 Summary:       Bareos Web User Interface (Vue)
@@ -919,7 +860,6 @@ cmake  .. \
 %if 0%{?enable_incus}
   -DENABLE_INCUS_PLUGIN=yes \
 %endif
-  -Dwebuiconfdir=%{_sysconfdir}/bareos-webui \
   -DVERSION_STRING=%version
 %if 0%{?make_build:1}
 %make_build
@@ -1040,17 +980,6 @@ mkdir -p %{?buildroot}/%{_libdir}/bareos/plugins/vmware_plugin
 %{_docdir}/%{name}/README.bareos
 
 %if 0%{?webui}
-%files -n bareos-webui-php
-%defattr(-,root,root,-)
-%doc webui/README.md webui/copyright
-%doc webui/doc/README-TRANSLATION.md
-%doc webui/tests/selenium
-%{_datadir}/%{name}-webui/
-%dir /etc/bareos-webui
-%config(noreplace) /etc/bareos-webui/directors.ini
-%config(noreplace) /etc/bareos-webui/configuration.ini
-%config(noreplace) %{_apache_conf_dir}/bareos-webui.conf
-
 %files -n bareos-webui-vue
 %defattr(-,root,root,-)
 %doc webui-vue/tests/selenium
@@ -1944,10 +1873,9 @@ exit 0
 
 %if 0%{?webui}
 
-%pre -n bareos-webui-php
-%logging_start webui-php pre
+%pre -n bareos-webui-vue
+%logging_start webui-vue pre
 if rpm -q %{name}-webui >/dev/null 2>&1; then
-  # A differently named replacement also receives an install count of one.
   %if_package_version_lt %{name}-webui 25.0.0
     %pre_backup_file "/etc/bareos/bareos-dir.d/profile/webui-admin.conf"
     %pre_backup_file "/etc/bareos/bareos-dir.d/profile/webui-readonly.conf"
@@ -1955,25 +1883,6 @@ if rpm -q %{name}-webui >/dev/null 2>&1; then
 fi
 %logging_end
 exit 0
-
-%post -n bareos-webui-php
-%logging_start webui-php post
-%if 0%{?suse_version}
-a2enmod rewrite &> /dev/null || true
-a2enmod proxy &> /dev/null || true
-a2enmod proxy_fcgi &> /dev/null || true
-a2enmod fcgid &> /dev/null || true
-apachectl configtest || exit $?
-if systemctl is-active --quiet apache2; then
-  systemctl reload apache2
-fi
-%else
-if systemctl is-active --quiet httpd; then
-  apachectl configtest || exit $?
-  systemctl reload httpd
-fi
-%endif
-%logging_end
 
 %post -n bareos-webui-vue
 %logging_start webui-vue post
@@ -1994,9 +1903,8 @@ fi
 %endif
 %logging_end
 
-%posttrans -n bareos-webui-php
-%logging_start webui-php posttrans
-# update from bareos < 25
+%posttrans -n bareos-webui-vue
+%logging_start webui-vue posttrans
 %posttrans_restore_file "/etc/bareos/bareos-dir.d/profile/webui-admin.conf"
 %posttrans_restore_file "/etc/bareos/bareos-dir.d/profile/webui-readonly.conf"
 %logging_end

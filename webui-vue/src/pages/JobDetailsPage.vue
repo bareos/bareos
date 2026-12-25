@@ -66,6 +66,8 @@
             <q-card-section class="q-gutter-sm">
               <q-btn icon="restart_alt" :label="t('Rerun Job')" color="primary" no-caps
                      :loading="rerunLoading" @click="confirmRerun" />
+              <q-btn v-if="!isRestoreJob" icon="restore" :label="t('Restore this job')" color="teal"
+                     no-caps data-testid="job-details-restore" @click="openRestoreJob" />
               <q-btn v-if="isRunning" icon="cancel" :label="t('Cancel Job')" color="negative" no-caps
                      :loading="cancelLoading" @click="confirmCancel" />
             </q-card-section>
@@ -154,6 +156,7 @@ import { quoteDirectorString } from '../utils/directorStrings.js'
 import { buildDirectorPageQuery } from '../utils/director.js'
 import { formatNumber } from '../utils/locales.js'
 import {
+  buildRestoreJobLocation,
   buildCancelJobCommand,
   buildJobDetailsQuery,
   buildListJobCommand,
@@ -281,6 +284,8 @@ const volumeDetailsByName = ref({})
 const error         = ref(null)
 const rerunLoading  = ref(false)
 const cancelLoading = ref(false)
+let pageUnmounted = false
+let jobSelectionGeneration = 0
 const volumesPagination = usePersistedTablePagination('job-details.volumes', {
   rowsPerPage: 15,
   sortBy: 'volumename',
@@ -375,6 +380,7 @@ async function loadJob() {
 }
 
 watch(() => `${currentJobId.value}\u0000${requestedDirector.value}`, async () => {
+  jobSelectionGeneration++
   loading.value = true
   error.value = null
   jobData.value = null
@@ -467,7 +473,10 @@ watch(isRunning, (running) => {
   else stopPolling()
 }, { immediate: true })
 
-onUnmounted(stopPolling)
+onUnmounted(() => {
+  pageUnmounted = true
+  stopPolling()
+})
 
 // ── actions ───────────────────────────────────────────────────────────────────
 function escapeHtml(value) {
@@ -558,6 +567,32 @@ async function doCancel() {
     $q.notify({ type: 'negative', message: `${t('Cancel failed')}: ${e.message}` })
   } finally {
     cancelLoading.value = false
+  }
+}
+
+async function openRestoreJob() {
+  const generation = jobSelectionGeneration
+  const selectedJob = {
+    client: job.value.client,
+    director: currentJobDirector.value,
+    id: currentJobId.value,
+  }
+  const isCurrent = () => !pageUnmounted && generation === jobSelectionGeneration
+    && currentJobId.value === selectedJob.id
+    && currentJobDirector.value === selectedJob.director
+  try {
+    await switchActiveDirector(selectedJob.director)
+    if (!isCurrent()) return
+    await router.push(buildRestoreJobLocation(selectedJob))
+  } catch (error) {
+    if (!isCurrent()) return
+    $q.notify({
+      type: 'negative',
+      message: t('Could not switch to director {director}: {message}', {
+        director: selectedJob.director || t('unknown'),
+        message: error.message,
+      }),
+    })
   }
 }
 

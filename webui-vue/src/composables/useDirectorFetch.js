@@ -104,6 +104,7 @@ export function normaliseJob(j) {
     level:     j.joblevel   ?? j.level      ?? '',
     status:    j.jobstatus  ?? j.status     ?? '',
     starttime: j.starttime  ?? '',
+    schedtime: j.schedtime  ?? '',
     endtime:   endtime.startsWith('0000') ? '' : endtime,
     duration:  j.duration   ?? '',
     files:     Number(j.jobfiles   ?? j.files   ?? 0),

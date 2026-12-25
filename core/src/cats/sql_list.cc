@@ -564,10 +564,11 @@ void BareosDb::ListJobRecords(JobControlRecord* jcr,
 
   DbLocker _{this};
 
-  // For non-count queries the ORDER BY clause accepts an optional direction
-  // suffix (" DESC") followed by the LIMIT/OFFSET range string.
+  // For non-count queries the ORDER BY clause accepts a direction, NULL
+  // ordering, and then the LIMIT/OFFSET range string.
   const std::string order_range
-      = (descending ? std::string(" DESC") : std::string()) + range;
+      = (descending ? std::string(" DESC") : std::string()) + " NULLS LAST"
+        + range;
 
   if (count) {
     FillQuery<SQL_QUERY::list_jobs_count>(cmd, selection.c_str(), range);

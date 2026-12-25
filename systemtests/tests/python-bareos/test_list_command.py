@@ -184,6 +184,21 @@ class PythonBareosListCommandTest(bareos_unittest.Json):
         result = director.call("llist jobs last current enable")
         self.assertTrue(result["jobs"])
 
+        for listing in ("list", "llist"):
+            for last in ("", " last"):
+                for reverse in ("", " reverse"):
+                    command = f"{listing} jobs{last}{reverse}"
+                    jobs = director.call(command)["jobs"]
+                    self.assertTrue(jobs)
+                    for offset in (0, 1):
+                        with self.subTest(command=command, offset=offset):
+                            page = director.call(f"{command} limit=1 offset={offset}")[
+                                "jobs"
+                            ]
+                            self.assertEqual(
+                                len(page), min(1, max(0, len(jobs) - offset))
+                            )
+
         # Counting jobs
         result = director.call("list jobs count")
 

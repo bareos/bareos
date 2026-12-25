@@ -21,6 +21,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  buildRestoreJobLocation,
   buildCancelJobCommand,
   buildJobDefaultsCommand,
   buildJobDetailsQuery,
@@ -72,6 +73,23 @@ import {
   withJobsStatusFilterQuery,
   withJobsTypeFilterQuery,
 } from '../../src/utils/jobs.js'
+
+describe('job restore location', () => {
+  it('preserves the client, director, and job id for the restore page', () => {
+    expect(buildRestoreJobLocation({
+      id: 42,
+      client: 'bareos-fd',
+      director: 'prod-a',
+    })).toEqual({
+      name: 'restore',
+      query: {
+        client: 'bareos-fd',
+        director: 'prod-a',
+        jobid: 42,
+      },
+    })
+  })
+})
 
 describe('jobs filter helpers', () => {
   it('accepts supported job status filters only', () => {

@@ -85,6 +85,11 @@ export function createDirectorCommandSession(credentials, options = {}) {
 
     function cleanup() {
       clearTimeout(authTimer)
+      options.signal?.removeEventListener('abort', abortConnecting)
+    }
+
+    function abortConnecting() {
+      fail(new Error('Connection cancelled'))
     }
 
     function closeSocket() {
@@ -108,7 +113,7 @@ export function createDirectorCommandSession(credentials, options = {}) {
       }
     }
 
-    function call(command) {
+    function call(command, callOptions = {}) {
       return new Promise((resolveCommand, rejectCommand) => {
         if (socket.readyState !== WebSocket.OPEN || !authenticated) {
           rejectCommand(new Error('Not connected to director'))
@@ -116,22 +121,27 @@ export function createDirectorCommandSession(credentials, options = {}) {
         }
 
         const id = String(++commandId)
-        const timer = setTimeout(() => {
+        const timeoutMs = callOptions.timeoutMs === undefined
+          ? commandTimeoutMs : callOptions.timeoutMs
+        const timer = timeoutMs === null ? null : setTimeout(() => {
           if (!pendingCommands.has(id)) {
             return
           }
 
           pendingCommands.delete(id)
           rejectCommand(new Error(`Command timed out: ${command}`))
-        }, commandTimeoutMs)
+        }, timeoutMs)
 
-        pendingCommands.set(id, {
+        const pending = {
           resolve: resolveCommand,
           reject: rejectCommand,
           timer,
-        })
+        }
+        pendingCommands.set(id, pending)
 
-        socket.send(JSON.stringify({ type: 'command', id, command }))
+        socket.send(JSON.stringify({
+          type: 'command', id, command,
+        }))
       })
     }
 
@@ -230,6 +240,11 @@ export function createDirectorCommandSession(credentials, options = {}) {
         settleReject(new Error(disconnectErrorMessage))
       }
       rejectPendingCommands(pendingCommands, 'WebSocket closed')
+    }
+    if (options.signal?.aborted) {
+      abortConnecting()
+    } else {
+      options.signal?.addEventListener('abort', abortConnecting, { once: true })
     }
   })
 }

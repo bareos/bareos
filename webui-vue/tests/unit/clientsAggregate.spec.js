@@ -85,8 +85,8 @@ describe('clients aggregate helpers', () => {
     socketA.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
     socketB.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
     await vi.waitFor(() => {
-      expect(socketA.sent).toHaveLength(3)
-      expect(socketB.sent).toHaveLength(3)
+      expect(socketA.sent).toHaveLength(2)
+      expect(socketB.sent).toHaveLength(2)
     })
 
     const socketCommands = (socket) => new Map(
@@ -96,13 +96,10 @@ describe('clients aggregate helpers', () => {
       })
     )
 
-    const commandsA = socketCommands(socketA)
-    const commandsB = socketCommands(socketB)
-
     socketA.onmessage?.({
       data: JSON.stringify({
         type: 'response',
-        id: commandsA.get('llist clients'),
+        id: socketCommands(socketA).get('llist clients'),
         data: {
           clients: [
             { name: 'alpha-fd', uname: '26.0.0 (27Apr26) Fedora,x86_64-pc-linux-gnu' },
@@ -110,20 +107,10 @@ describe('clients aggregate helpers', () => {
         },
       }),
     })
-    socketA.onmessage?.({
-      data: JSON.stringify({
-        type: 'response',
-        id: commandsA.get('.clients'),
-        data: {
-          clients: [{ name: 'alpha-fd', enabled: false }],
-        },
-      }),
-    })
-
     socketB.onmessage?.({
       data: JSON.stringify({
         type: 'response',
-        id: commandsB.get('llist clients'),
+        id: socketCommands(socketB).get('llist clients'),
         data: {
           clients: [
             { name: 'beta-fd', uname: '26.0.0 (27Apr26) Debian,x86_64-pc-linux-gnu' },
@@ -131,10 +118,23 @@ describe('clients aggregate helpers', () => {
         },
       }),
     })
+    await vi.waitFor(() => {
+      expect(socketA.sent).toHaveLength(3)
+      expect(socketB.sent).toHaveLength(3)
+    })
+    socketA.onmessage?.({
+      data: JSON.stringify({
+        type: 'response',
+        id: socketCommands(socketA).get('.clients'),
+        data: {
+          clients: [{ name: 'alpha-fd', enabled: false }],
+        },
+      }),
+    })
     socketB.onmessage?.({
       data: JSON.stringify({
         type: 'response',
-        id: commandsB.get('.clients'),
+        id: socketCommands(socketB).get('.clients'),
         data: {
           clients: [{ name: 'beta-fd', enabled: true }],
         },
@@ -158,5 +158,25 @@ describe('clients aggregate helpers', () => {
       ],
       directorErrors: [],
     })
+
+  })
+
+  it('closes active and connecting director sessions when cancelled', async () => {
+    const controller = new AbortController()
+    const loading = fetchAggregatedClients(
+      { username: 'admin', password: 'secret' },
+      ['prod-a', 'prod-b'],
+      { signal: controller.signal }
+    )
+    const [active, connecting] = FakeWebSocket.instances
+    active.open()
+    active.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
+    await vi.waitFor(() => expect(active.sent.length).toBeGreaterThan(1))
+
+    controller.abort()
+
+    expect(active.readyState).toBe(FakeWebSocket.CLOSED)
+    expect(connecting.readyState).toBe(FakeWebSocket.CLOSED)
+    await loading
   })
 })

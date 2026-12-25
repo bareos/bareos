@@ -23,7 +23,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_WEBUI_LOCALE,
   WEBUI_LOCALES,
-} from '../../src/generated/webui-locales.js'
+} from '../../src/i18n/locales.js'
 import {
   detectPreferredLocale,
   formatDirectorRelativeTime,
@@ -35,7 +35,7 @@ import {
 } from '../../src/utils/locales.js'
 
 describe('webui locales', () => {
-  it('matches the PHP WebUI locale catalog', () => {
+  it('lists the supported WebUI locales', () => {
     expect(WEBUI_LOCALES.map(({ value }) => value)).toEqual([
       'cn_CN',
       'cs_CZ',
@@ -55,7 +55,7 @@ describe('webui locales', () => {
     ])
   })
 
-  it('maps browser locales onto the PHP locale keys', () => {
+  it('maps browser locales onto the WebUI locale keys', () => {
     expect(normalizeWebUiLocale('de-DE')).toBe('de_DE')
     expect(normalizeWebUiLocale('en-US')).toBe('en_EN')
     expect(normalizeWebUiLocale('zh-CN')).toBe('cn_CN')

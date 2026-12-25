@@ -38,24 +38,13 @@ In addition, the Start\->All Programs\->Bareos menu item will be created during 
 
 During installation you can decide, what Bareos components you want to install.
 
-Typically, you only want to install the Bareos Client (|fd|) and optionally some interface tools on a Windows system. Normally, we recommend to let the server components run on a Linux or other Unix system. However, it is possible, to run the |dir|, |sd| and |webui| on a Windows systems. You should be aware about following limitations:
+Typically, you only want to install the Bareos Client (|fd|) and optionally some interface tools on a Windows system. Normally, we recommend to let the server components run on a Linux or other Unix system. The |dir| and |sd| can also run on Windows, with the following limitation:
 
 
 .. limitation:: Windows: Storage Daemon only supports backup to disk, not to tape.
 
    The Windows version of the |sd| currently only supports backup to disk.
    Access to tape devices and to media changers is not supported.
-
-
-.. limitation:: Windows: The default installation of |webui| is only suitable for local access.
-
-   Normally the |webui| is running on a Apache server on Linux.
-   While it is possible, to run the |webui| under Apache or another Webserver which supports PHP under Windows,
-   the configuration shipped the the **winbareos** package uses the PHP internal webserver.
-   This is okay for local access, but not suitable for being accessed via the network.
-   To guarantee this, it is configured to only listen locally (http://localhost:9100).
-
-
 
 
 Graphical Installation
