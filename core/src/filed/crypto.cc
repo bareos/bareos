@@ -279,7 +279,6 @@ bool FlushCipher(JobControlRecord* jcr,
   char ec1[50];   /* Buffer printing huge values */
   bool second_pass = false;
 
-again:
   // Write out the remaining block and free the cipher context
   cipher_ctx->buf = CheckPoolMemorySize(
       cipher_ctx->buf, cipher_ctx->buf_len + cipher_ctx->block_size);
@@ -301,6 +300,9 @@ again:
 
   cipher_ctx->buf_len += decrypted_len;
 
+  /* Two packets are left if the last one is smaller than a cipher block.
+   * The cipher must not be finalized again for the second one. */
+again:
   UnserCryptoPacketLen(cipher_ctx);
   Dmsg1(500, "Crypto unser block size=%d\n",
         cipher_ctx->packet_len - CRYPTO_LEN_SIZE);
