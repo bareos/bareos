@@ -109,6 +109,9 @@ inline constexpr const char passiveclientcmd[]
     = "passive client address=%S port=%d ssl=%d";
 inline constexpr const char resolvecmd[] = "resolve %S";
 inline constexpr const char pluginoptionscmd[] = "pluginoptions %S";
+inline constexpr const char resumecmd[]
+    = "resume tape_mediaid=%lld tape_file=%u tape_block=%u"
+      " disk_mediaid=%lld disk_file=%u disk_block=%u";
 
 /* Responses sent to Director */
 inline constexpr const char derrmsg[] = "3900 Invalid command:";
@@ -128,6 +131,7 @@ inline constexpr const char OKBandwidth[] = "2000 OK Bandwidth\n";
 inline constexpr const char OKpassive[] = "2000 OK passive client\n";
 inline constexpr const char OKpluginoptions[] = "2000 OK plugin options\n";
 inline constexpr const char OKsecureerase[] = "2000 OK SDSecureEraseCmd %s \n";
+inline constexpr const char OK_resume[] = "3000 OK resume seek_mode=%s\n";
 
 #define MAX_SETDEVICE_NAME_LENGTH 128  // including the trailing zero
 inline constexpr const char setdevice_autoselect[]
@@ -151,6 +155,7 @@ static bool RelabelCmd(JobControlRecord* jcr);
 static bool ReleaseCmd(JobControlRecord* jcr);
 static bool ReplicateCmd(JobControlRecord* jcr);
 static bool RunCmd(JobControlRecord* jcr);
+static bool ResumeCmd(JobControlRecord* jcr);
 static bool SecureerasereqCmd(JobControlRecord* jcr);
 static bool SetbandwidthCmd(JobControlRecord* jcr);
 static bool SetdebugCmd(JobControlRecord* jcr);
@@ -208,6 +213,7 @@ static struct s_sd_dir_cmds cmds[] = {
     {"release", ReleaseCmd, false},
     {"resolve", ResolveCmd, false},
     {"replicate", ReplicateCmd, false}, /**< Replicate data to an external SD */
+    {"resume ", ResumeCmd, false},      /**< Where a resumed job continues */
     {"run", RunCmd, false},             /**< Start of Job */
     {"getSecureEraseCmd", SecureerasereqCmd, false},
     {"setbandwidth=", SetbandwidthCmd, false},
@@ -1703,6 +1709,123 @@ static bool ReplicateCmd(JobControlRecord* jcr)
 
   jcr->store_bsock = storage_daemon_socket.release();
   return dir->fsend(OK_replicate);
+}
+
+// Seek mode of a configured device, creating the device if needed.
+static bool GetDeviceSeekMode(JobControlRecord* jcr,
+                              DeviceResource* device_resource,
+                              SeekMode& mode)
+{
+  if (!device_resource->dev) {
+    device_resource->dev = FactoryCreateDevice(jcr, device_resource);
+  }
+  if (!device_resource->dev) { return false; }
+  mode = device_resource->dev->GetSeekMode();
+  return true;
+}
+
+/* With just in time reservation the device is chosen when the data arrives.
+ * Until then, the seek mode is known if all devices the job may get agree on
+ * it. */
+static bool GetCandidateSeekMode(JobControlRecord* jcr, SeekMode& mode)
+{
+  bool found = false;
+  auto agrees = [&](DeviceResource* device_resource) {
+    SeekMode m;
+    if (!GetDeviceSeekMode(jcr, device_resource, m)) { return false; }
+    if (!found) {
+      mode = m;
+      found = true;
+    }
+    return m == mode;
+  };
+
+  for (auto& store : jcr->sd_impl->dirstores) {
+    if (!store.append) { continue; }
+    for (auto& device_name : store.device_names) {
+      AutochangerResource* changer;
+      foreach_res (changer, R_AUTOCHANGER) {
+        if (!bstrcmp(device_name.c_str(), changer->resource_name_)
+            || !changer->device_resources) {
+          continue;
+        }
+        for (auto* device_resource : changer->device_resources) {
+          if (!agrees(device_resource)) { return false; }
+        }
+      }
+      DeviceResource* device_resource;
+      foreach_res (device_resource, R_DEVICE) {
+        if (bstrcmp(device_name.c_str(), device_resource->resource_name_)
+            && !agrees(device_resource)) {
+          return false;
+        }
+      }
+    }
+    if (me->device_reserve_by_mediatype) {
+      DeviceResource* device_resource;
+      foreach_res (device_resource, R_DEVICE) {
+        if (bstrcmp(store.media_type.c_str(), device_resource->media_type)
+            && !agrees(device_resource)) {
+          return false;
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The director offers where a resumed job may continue writing, for tape
+ * and for disk devices, as MediaId and position (MediaId 0: append at the
+ * end). Keep the one that fits the device of the job and tell the director
+ * which kind of device it is ("unknown" if that is not certain yet).
+ */
+static bool ResumeCmd(JobControlRecord* jcr)
+{
+  BareosSocket* dir = jcr->dir_bsock;
+  int64_t tape_mediaid, disk_mediaid;
+  uint32_t tape_file, tape_block, disk_file, disk_block;
+
+  if (bsscanf(dir->msg, resumecmd, &tape_mediaid, &tape_file, &tape_block,
+              &disk_mediaid, &disk_file, &disk_block)
+      != 6) {
+    dir->fsend(BADcmd, "resume", dir->msg);
+    return false;
+  }
+
+  const char* seek_mode = "unknown";
+  SeekMode mode;
+  DeviceControlRecord* dcr = jcr->sd_impl->dcr;
+  bool known = dcr && dcr->dev;
+  if (known) {
+    mode = dcr->dev->GetSeekMode();
+  } else {
+    known = GetCandidateSeekMode(jcr, mode);
+  }
+  if (known) {
+    jcr->sd_impl->resume_seek_mode = mode;
+    switch (mode) {
+      case SeekMode::FILE_BLOCK:
+        seek_mode = "tape";
+        jcr->sd_impl->resume_media_id = tape_mediaid;
+        jcr->sd_impl->resume_file = tape_file;
+        jcr->sd_impl->resume_block = tape_block;
+        break;
+      case SeekMode::BYTES:
+        seek_mode = "disk";
+        jcr->sd_impl->resume_media_id = disk_mediaid;
+        jcr->sd_impl->resume_file = disk_file;
+        jcr->sd_impl->resume_block = disk_block;
+        break;
+      case SeekMode::NOSEEK:
+        seek_mode = "none";
+        break;
+    }
+  }
+  Dmsg2(100, "resume seek_mode=%s mediaid=%" PRId64 "\n", seek_mode,
+        jcr->sd_impl->resume_media_id);
+
+  return dir->fsend(OK_resume, seek_mode);
 }
 
 static bool RunCmd(JobControlRecord* jcr)

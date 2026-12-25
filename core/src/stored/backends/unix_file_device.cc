@@ -3,7 +3,7 @@
 
    Copyright (C) 2000-2012 Free Software Foundation Europe e.V.
    Copyright (C) 2013-2013 Planets Communications B.V.
-   Copyright (C) 2013-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2013-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -238,6 +238,18 @@ boffset_t unix_file_device::d_lseek(DeviceControlRecord*,
                                     int whence)
 {
   return ::lseek(fd, offset, whence);
+}
+
+bool unix_file_device::TruncateAt(DeviceControlRecord*, boffset_t offset)
+{
+  if (ftruncate(fd, offset) != 0) {
+    BErrNo be;
+
+    Mmsg3(errmsg, T_("Unable to truncate device %s at %llu. ERR=%s\n"),
+          prt_name, static_cast<unsigned long long>(offset), be.bstrerror());
+    return false;
+  }
+  return true;
 }
 
 bool unix_file_device::d_truncate(DeviceControlRecord* dcr)

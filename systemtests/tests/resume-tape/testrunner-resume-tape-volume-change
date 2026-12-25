@@ -1,0 +1,67 @@
+#!/bin/bash
+set -e
+set -o pipefail
+set -u
+#
+# Interrupt the job on its second tape. The resumed job continues on that
+# tape, and the restore reads both tapes in order.
+#
+TestName="$(basename "$(pwd)")"
+export TestName
+
+#shellcheck source=../../environment.in
+. ./environment
+
+#shellcheck source=../../scripts/functions
+. "${BAREOS_SCRIPTS_DIR}"/functions
+#shellcheck source=../resume/functions
+. functions
+#shellcheck source=tape-functions
+. tape-functions
+
+# skip before start_test, its exit trap would turn 77 into a failure
+if [[ -n ${SINGLE_TAPE_DEVICE} ]]; then
+  echo "${TestName}: skipped, a single drive without changer holds one tape."
+  exit 77
+fi
+
+start_test
+
+backup_log=${runner_tmp}/backup.out
+resume_log=${runner_tmp}/resume.out
+restore_log=${runner_tmp}/restore.out
+restore_directory=${runner_tmp}/restore
+
+reset_tapes
+setup_runner_data
+start_slow_backup "${backup_log}" pool=TapeSmall
+wait_for_message 'Volume changed, doing checkpoint'
+# a checkpoint at a file mark on the second tape and blocks behind it
+wait_for_uncheckpointed_writes Tape-0
+kill_storage_daemon
+
+cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out ${backup_log}
+wait
+messages
+quit
+END_OF_DATA
+run_bconsole
+expect_job_status "${jobid}" E f
+expect_uncheckpointed_writes
+volume=$(last_volume "${jobid}")
+sql "SELECT 'volumes=' || count(DISTINCT MediaId) FROM JobMedia WHERE JobId=${jobid}" \
+  "${runner_tmp}/volumes-before.out" >/dev/null
+expect_grep "^| volumes=[2-9] " "${runner_tmp}/volumes-before.out" \
+  "The interrupted job did not reach a second tape."
+
+resume_job "${jobid}" "${resume_log}"
+check_resumed_job "${jobid}" "${resume_log}"
+
+expect_resume_at_file_mark "${volume}" "${resume_log}"
+
+restore_current "${restore_log}" "${restore_directory}"
+check_restore_diff "${data}" "${restore_directory}"
+
+check_for_zombie_jobs storage=Tape-0
+end_test

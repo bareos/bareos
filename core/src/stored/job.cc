@@ -118,6 +118,26 @@ bool job_cmd(JobControlRecord* jcr)
    *  check to see if we have it already. If so
    *  free the old jcr and use the new one. */
   ojcr = get_jcr_by_full_name(job.c_str());
+  /* A resumed job has the name of the job it continues. If that one still
+   * runs here, the file daemon could connect to the wrong one. A canceled
+   * job may still be closing its volume, a tape drive takes a while for
+   * that, so give it some time to end. */
+  if (jcr->rerunning) {
+    for (int waited = 0; ojcr && ojcr->authenticated && waited < 60; waited++) {
+      FreeJcr(ojcr);
+      Bmicrosleep(1, 0);
+      ojcr = get_jcr_by_full_name(job.c_str());
+    }
+    if (ojcr && ojcr->authenticated) {
+      FreeJcr(ojcr);
+      Mmsg(jcr->errmsg,
+           T_("Job %s still runs in the storage daemon, cannot resume it."),
+           job.c_str());
+      dir->fsend("3915 %s\n", jcr->errmsg);
+      jcr->setJobStatusWithPriorityCheck(JS_ErrorTerminated);
+      return false;
+    }
+  }
   if (ojcr && !ojcr->authenticated) {
     Dmsg2(100, "Found ojcr=0x%x Job %s\n", (unsigned)(intptr_t)ojcr,
           job.c_str());

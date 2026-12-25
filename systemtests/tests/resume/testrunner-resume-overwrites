@@ -1,0 +1,78 @@
+#!/bin/bash
+set -e
+set -o pipefail
+set -u
+#
+# Kill the storage daemon in the middle of a large volume, so that data
+# follows the last checkpoint that the catalog does not know of. The resumed
+# job cuts the volume off behind the safe part and continues there.
+#
+TestName="$(basename "$(pwd)")"
+export TestName
+
+#shellcheck source=../../environment.in
+. ./environment
+
+#shellcheck source=../../scripts/functions
+. "${BAREOS_SCRIPTS_DIR}"/functions
+#shellcheck source=functions
+. functions
+
+start_test
+
+backup_log=${runner_tmp}/backup.out
+resume_log=${runner_tmp}/resume.out
+restore_log=${runner_tmp}/restore.out
+restore_directory=${runner_tmp}/restore
+
+setup_runner_data
+start_slow_backup "${backup_log}" pool=ResumeFull
+# a few checkpoints, timed or at file marks, put files into the catalog
+wait_for_message 'Insert of attributes batch table done' 3
+# let the job write some blocks behind the last checkpoint
+wait_for_uncheckpointed_writes File2
+kill_daemon "${BAREOS_STORAGEDAEMON_BINARY}"
+"${BAREOS_SCRIPTS_DIR}"/bareos-ctl-sd start
+
+cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out ${backup_log}
+wait
+messages
+quit
+END_OF_DATA
+run_bconsole
+expect_job_status "${jobid}" E f
+expect_uncheckpointed_writes
+
+sql "SELECT 'volume=' || VolumeName FROM JobMedia JOIN Media USING (MediaId) WHERE JobId=${jobid} ORDER BY JobMediaId DESC LIMIT 1" \
+  "${runner_tmp}/volume.out" >/dev/null
+volume=$(sed -n -e 's/^| volume=\([^ ]*\) *|$/\1/p' "${runner_tmp}/volume.out")
+size_before=$(file_size "storage/${volume}")
+# Another job that mounts the volume without writing corrects its size in the
+# catalog to the end of data, the unsafe rest included.
+sql "UPDATE Media SET VolBytes=${size_before} WHERE VolumeName='${volume}'" \
+  "${runner_tmp}/volbytes-update.out" >/dev/null
+
+resume_job "${jobid}" "${resume_log}"
+check_resumed_job "${jobid}" "${resume_log}"
+
+expect_grep "Resuming on volume \"${volume}\" at" "${resume_log}" \
+  "Resumed job did not continue on the volume of the interrupted run."
+position=$(sed -n -e 's/^.*Resuming on volume.* at \([0-9]*\):\([0-9]*\),.*$/\1 \2/p' \
+  "${resume_log}")
+read -r file block <<<"${position}"
+offset=$(((file << 32) | block))
+echo "volume ${volume}: ${size_before} bytes after the kill, resumed at ${offset}"
+if [[ ${offset} -ge ${size_before} ]]; then
+  echo "Nothing was overwritten: resumed at ${offset} of ${size_before} bytes" >&2
+  estat=1
+fi
+expect_not_grep "Ignoring Volume" "${resume_log}" \
+  "The catalog kept the size of the volume from before it was cut off."
+check_volume_size "${volume}"
+
+restore_current "${restore_log}" "${restore_directory}"
+check_restore_diff "${data}" "${restore_directory}"
+
+check_for_zombie_jobs storage=File2
+end_test
