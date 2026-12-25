@@ -48,11 +48,11 @@ The basic algorithm used for each backup session (Job) is:
 
 #. The FD uses that session key to perform symmetric encryption on the data.
 
-.. warning::
+.. note::
 
-   PKI Encryption disables Parallel Send code path, as such whatever the configuration option
-   :config:option:`fd/client/MaximumWorkersPerJob` is set, the FD has to handle compression, digests,
-   transport encryption, data encryption, and data sending all in a single thread per job.
+   The blocks of a file are encrypted in order by a single thread per job, as they form one cipher
+   stream. Compression and digests are handled by the worker threads configured with
+   :config:option:`fd/client/MaximumWorkersPerJob`.
 
 
 Encryption Technical Details
