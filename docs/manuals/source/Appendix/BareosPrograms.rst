@@ -496,7 +496,7 @@ Please note that some of the current limitations of :command:`bextract` are:
 
 #. It cannot restore access control lists (ACL) that have been backed up along with the file data.
 
-#. It cannot restore encrypted files.
+#. It can only restore encrypted files (see :ref:`DataEncryption`) if the key pair of the client or a master key pair is given by :strong:`--decryption-key`. Signatures (:config:option:`fd/client/PkiSignatures`) are not verified.
 
 #. The command line length is relatively limited, which means that you cannot enter a huge number of volumes. If you need to enter more volumes than the command line supports, please use a bootstrap file (see below).
 

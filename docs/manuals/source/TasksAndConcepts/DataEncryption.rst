@@ -170,3 +170,5 @@ You must:
          PKI Keypair = master.keypair
 
 -  Start the restore. The master keypair will be used to decrypt the file data.
+
+If the |dir| or the catalog are not available, :ref:`bextract` can decrypt the data with the same keypair file, see its option :strong:`--decryption-key`.

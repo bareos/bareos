@@ -1152,6 +1152,7 @@ crypto_error_t CryptoSessionDecode(const uint8_t* data,
   }
 
   /* No matching recipient found */
+  CryptoSessionFree(cs);
   return CRYPTO_ERROR_NORECIPIENT;
 
 err:
@@ -1278,9 +1279,7 @@ bool CryptoCipherFinalize(CIPHER_CONTEXT* cipher_ctx,
 void CryptoCipherFree(CIPHER_CONTEXT* cipher_ctx) { delete cipher_ctx; }
 
 const char* crypto_digest_name(DIGEST* digest)
-{
-  return crypto_digest_name(digest->type);
-}
+{ return crypto_digest_name(digest->type); }
 
 std::optional<std::string> compute_hash(const std::string& unhashed,
                                         const std::string& digestname)
