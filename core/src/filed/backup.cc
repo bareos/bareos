@@ -1168,17 +1168,59 @@ class data_message {
 
 using shared_message = std::shared_ptr<data_message>;
 
+/* Encrypts messages in exactly the way EncryptData() does, i.e. every message
+ * is prefixed by its length and then fed into one cipher stream per file.
+ * As that stream depends on the order of the messages, this has to be done by
+ * a single thread, after the messages were compressed in parallel. */
+class message_encryptor {
+  CIPHER_CONTEXT* cipher_ctx;
+  data_message encrypted{};
+
+ public:
+  explicit message_encryptor(CIPHER_CONTEXT* ctx) : cipher_ctx{ctx} {}
+
+  // the returned message is valid until the next call; it may be empty
+  result<data_message*> encrypt(data_message& input)
+  {
+    const auto size = static_cast<uint32_t>(input.message_size());
+    const network_order::network net_size{size};
+
+    encrypted.resize(sizeof(net_size) + size + CRYPTO_CIPHER_MAX_BLOCK_SIZE);
+    auto* out = reinterpret_cast<uint8_t*>(encrypted.data_ptr());
+
+    uint32_t header_len = 0;
+    uint32_t data_len = 0;
+    if (!CryptoCipherUpdate(cipher_ctx,
+                            reinterpret_cast<const uint8_t*>(&net_size),
+                            sizeof(net_size), out, &header_len)
+        || !CryptoCipherUpdate(
+            cipher_ctx,
+            reinterpret_cast<const uint8_t*>(input.as_socket_message()), size,
+            out + header_len, &data_len)) {
+      // Encryption failed. Shouldn't happen.
+      PoolMem error;
+      Mmsg(error, T_("Encryption error"));
+      return error;
+    }
+
+    encrypted.resize(header_len + data_len);
+    return &encrypted;
+  }
+};
+
 static std::future<result<std::size_t>> MakeSendThread(
     thread_pool& pool,
     BareosSocket* sd,
+    CIPHER_CONTEXT* cipher,
     channel::output<std::future<result<shared_message>>> out)
 {
   std::promise<result<std::size_t>> promise;
   std::future fut = promise.get_future();
 
   pool.borrow_thread(
-      [prom = std::move(promise), out = std::move(out), sd]() mutable {
+      [prom = std::move(promise), out = std::move(out), sd, cipher]() mutable {
         std::size_t accumulated = 0;
+        message_encryptor encryptor{cipher};
         for (;;) {
           std::optional out_fut = out.get();
           if (!out_fut) { break; }
@@ -1188,7 +1230,17 @@ static std::future<result<std::size_t>> MakeSendThread(
             return;
           }
 
-          auto& val = p.value_unchecked();
+          data_message* val = p.value_unchecked().get();
+          if (cipher) {
+            result encrypted = encryptor.encrypt(*val);
+            if (encrypted.holds_error()) {
+              prom.set_value(std::move(encrypted.error_unchecked()));
+              return;
+            }
+            val = encrypted.value_unchecked();
+            // no full cipher block available yet
+            if (val->message_size() == 0) { continue; }
+          }
           auto size = val->message_size();
           POOLMEM* msg = val->as_socket_message();
 
@@ -1268,11 +1320,6 @@ static inline bool SendPlainData(b_ctx& bctx)
   auto* flags = bctx.ff_pkt->flags;
 
   const std::size_t num_workers = me->MaxWorkersPerJob;
-  // Currently we do not support encryption while doing
-  // parallel sending/checksumming/compression/etc.
-  // This is mostly because EncryptData() is weird!
-  if (BitIsSet(FO_ENCRYPT, flags)) { return SendPlainDataSerially(bctx); }
-
   // Setting up the parallel pipeline is not worth it for small files.
   if (static_cast<std::size_t>(file_size) < 2 * max_buf_size) {
     return SendPlainDataSerially(bctx);
@@ -1319,7 +1366,10 @@ static inline bool SendPlainData(b_ctx& bctx)
       = channel::CreateBufferedChannel<std::future<result<shared_message>>>(
           num_workers);
 
-  std::future bytes_send_fut = MakeSendThread(threadpool, sd, std::move(out));
+  CIPHER_CONTEXT* cipher_ctx
+      = BitIsSet(FO_ENCRYPT, flags) ? bctx.cipher_ctx : nullptr;
+  std::future bytes_send_fut
+      = MakeSendThread(threadpool, sd, cipher_ctx, std::move(out));
 
   DIGEST* checksum = bctx.digest;
   DIGEST* signing = bctx.signing_digest;
