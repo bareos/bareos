@@ -623,6 +623,68 @@ test('reconnects the console after typing exit', async ({ page }) => {
   await expect(consoleOutput).toContainText('status director')
 })
 
+test('filters all failure statuses as one selection', async ({ page }) => {
+  const commands = []
+  let authenticated = false
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        socket.send(JSON.stringify({ type: 'auth_ok' }))
+      } else if (message.type === 'command') {
+        commands.push(message.command)
+        const jobs = message.command.startsWith('list jobs count') ? [{ count: '0' }] : []
+        socket.send(JSON.stringify({
+          type: 'response',
+          id: message.id,
+          data: { jobs, header: { binary_info: 'Bareos community', version: '26.0.0' } },
+        }))
+      }
+    })
+  })
+
+  await login(page, { loginUsername: 'admin', loginPassword: 'admin' })
+  await page.goto('/bareos/#/jobs?status=f')
+
+  const failureChip = page.locator('.q-chip').filter({ hasText: 'Status: Failure' })
+  await expect(failureChip).toHaveCount(1)
+  await expect.poll(() => ['E', 'e', 'f'].every(
+    (status) => commands.includes(`list jobs count jobstatus=${status}`)
+  )).toBe(true)
+
+  await failureChip.locator('.q-chip__icon--remove').click()
+  await expect(failureChip).toHaveCount(0)
+  await page.getByLabel('Status', { exact: true }).click()
+  const failureOption = page.getByRole('option', { name: 'Failure', exact: true })
+  await expect(failureOption).toHaveCount(1)
+  await failureOption.click()
+  await expect(failureChip).toHaveCount(1)
+  await expect.poll(() => new URLSearchParams(page.url().split('?')[1]).get('status'))
+    .toBe('E,e,f')
+
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Status', { exact: true }).click()
+  await page.getByRole('option', { name: 'OK', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await failureChip.locator('.q-chip__icon--remove').click()
+  await expect(failureChip).toHaveCount(0)
+  await expect.poll(() => new URLSearchParams(page.url().split('?')[1]).get('status'))
+    .toBe('T')
+})
+
 test('opens jobs and job details through the real director connection', async ({
   page,
 }) => {

@@ -64,6 +64,22 @@ export function normaliseJobStatusFilter(value) {
 }
 
 export const failedJobStatuses = ['E', 'e', 'f']
+export const FAILED_JOB_STATUS_FILTER = 'failure'
+
+export function groupJobStatusFilters(filters) {
+  return [...new Set(normaliseJobStatusFilters(filters).map((status) => (
+    failedJobStatuses.includes(status) ? FAILED_JOB_STATUS_FILTER : status
+  )))]
+}
+
+export function expandJobStatusFilters(filters) {
+  const values = Array.isArray(filters) ? filters : []
+  return normaliseJobStatusFilters(values.flatMap((status) => (
+    status === FAILED_JOB_STATUS_FILTER || failedJobStatuses.includes(status)
+      ? failedJobStatuses
+      : [status]
+  )))
+}
 
 export function countJobsByStatus(jobs, statuses) {
   const statusSet = new Set(Array.isArray(statuses) ? statuses : [statuses])

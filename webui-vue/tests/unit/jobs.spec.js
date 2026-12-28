@@ -30,6 +30,7 @@ import {
   buildListJobsCommand,
   buildListJobsCountCommand,
   countJobsByStatus,
+  FAILED_JOB_STATUS_FILTER,
   failedJobStatuses,
   buildRerunJobCommand,
   buildRunJobCommand,
@@ -41,8 +42,10 @@ import {
   encodeJobsLevelFilters,
   encodeJobsStatusFilters,
   encodeJobsTypeFilters,
+  expandJobStatusFilters,
   filterJobsBySearch,
   filterJobsTextOptions,
+  groupJobStatusFilters,
   normaliseJobId,
   normaliseJobLevelFilter,
   normaliseJobLevelFilters,
@@ -95,6 +98,16 @@ describe('job restore location', () => {
 })
 
 describe('jobs filter helpers', () => {
+  it('groups failure statuses for display and expands them for queries', () => {
+    expect(groupJobStatusFilters(['T', 'f', 'E', 'e', 'W']))
+      .toEqual(['T', FAILED_JOB_STATUS_FILTER, 'W'])
+    expect(expandJobStatusFilters(['T', FAILED_JOB_STATUS_FILTER, 'W']))
+      .toEqual(['T', 'E', 'e', 'f', 'W'])
+    expect(expandJobStatusFilters(['f'])).toEqual(['E', 'e', 'f'])
+    expect(expandJobStatusFilters(['E', 'e', 'f'])).toEqual(['E', 'e', 'f'])
+    expect(expandJobStatusFilters(null)).toEqual([])
+  })
+
   it('accepts supported job status filters only', () => {
     expect(normaliseJobStatusFilter('T')).toBe('T')
     expect(normaliseJobStatusFilter('R')).toBe('R')

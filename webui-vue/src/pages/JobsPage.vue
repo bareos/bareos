@@ -78,7 +78,7 @@
               class="jobs-list-header__filter"
             />
             <q-select
-              v-model="statusFilters"
+              v-model="statusFilterGroups"
               dense
               outlined
               clearable
@@ -151,16 +151,16 @@
                 {{ t('Client') }}: {{ clientFilter }}
               </q-chip>
               <q-chip
-                v-for="status in (statusFilters ?? [])"
+                v-for="status in statusFilterGroups"
                 :key="status"
                 removable
                 color="primary"
                 text-color="white"
                 icon="filter_list"
                 class="q-mb-xs q-mr-xs"
-                @remove="statusFilters = statusFilters.filter(value => value !== status)"
+                @remove="statusFilterGroups = statusFilterGroups.filter(value => value !== status)"
               >
-                {{ t('Status') }}: {{ t(jobStatusMap[status]?.label ?? status) }}
+                {{ t('Status') }}: {{ t(status === FAILED_JOB_STATUS_FILTER ? 'Failure' : (jobStatusMap[status]?.label ?? status)) }}
               </q-chip>
               <q-chip
                 v-for="level in (levelFilters ?? [])"
@@ -698,13 +698,16 @@ import {
   buildRerunJobCommand,
   buildRunJobCommand,
   buildSetJobEnabledCommand,
+  FAILED_JOB_STATUS_FILTER,
   encodeJobsLevelFilters,
   encodeJobsStatusFilters,
   encodeJobsTypeFilters,
+  expandJobStatusFilters,
   filterRunnableJobOptions,
   filterJobsBySearch,
   filterJobsTextOptions,
   formatRunWhenPickerDate,
+  groupJobStatusFilters,
   normaliseJobId,
   normaliseJobsSearchTerm,
   normaliseJobsTextOptions,
@@ -762,7 +765,11 @@ function jobsTextFiltersEqual(left, right) {
 
 const tab          = ref(normaliseTab(route.query.action))
 const search       = ref(resolveJobsSearchQuery(route.query))
-const statusFilters = ref(resolveJobsStatusFilters(route.query))
+const statusFilters = ref(expandJobStatusFilters(resolveJobsStatusFilters(route.query)))
+const statusFilterGroups = computed({
+  get: () => groupJobStatusFilters(statusFilters.value),
+  set: (value) => { statusFilters.value = expandJobStatusFilters(value) },
+})
 const levelFilters = ref(resolveJobsLevelFilters(route.query))
 const typeFilters = ref(resolveJobsTypeFilters(route.query))
 const jobFilter = ref(resolveJobsJobQuery(route.query))
@@ -785,9 +792,9 @@ const pagination = usePersistedTablePagination('jobs.list', {
 const jobDefsPagination = usePersistedTablePagination('jobs.defs', {
   rowsPerPage: 15,
 })
-const jobStatusOptions = computed(() => Object.entries(jobStatusMap).map(([value, meta]) => ({
+const jobStatusOptions = computed(() => groupJobStatusFilters(Object.keys(jobStatusMap)).map((value) => ({
   value,
-  label: t(meta.label),
+  label: t(value === FAILED_JOB_STATUS_FILTER ? 'Failure' : jobStatusMap[value].label),
 })))
 const jobLevelLabels = {
   F: 'Full',
@@ -1166,7 +1173,7 @@ function applyStatusFilter(status) {
     return
   }
 
-  statusFilters.value = [status]
+  statusFilters.value = expandJobStatusFilters([status])
 }
 
 function applyLevelFilter(level) {
@@ -1836,7 +1843,7 @@ watch(() => director.isConnected, (connected) => {
 })
 
 watch(() => route.query.status, (value) => {
-  const next = resolveJobsStatusFilters({ status: value })
+  const next = expandJobStatusFilters(resolveJobsStatusFilters({ status: value }))
   if (!jobsStatusFiltersEqual(statusFilters.value, next)) {
     statusFilters.value = next
   }
