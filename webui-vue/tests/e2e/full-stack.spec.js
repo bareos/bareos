@@ -671,7 +671,11 @@ test('filters all failure statuses as one selection', async ({ page }) => {
     })
   })
 
-  await login(page, { loginUsername: 'admin', loginPassword: 'admin' })
+  await page.goto('/bareos/')
+  await page.getByLabel('Username').fill('admin')
+  await page.getByLabel('Password').fill('admin')
+  await page.getByRole('button', { name: 'Login' }).click()
+  await expect(page.getByTestId('director-status-label')).toContainText('Connected')
   const failed = page.getByRole('link').filter({ has: page.locator('.stat-label', { hasText: 'Failed' }) })
   await expect(failed.locator('.stat-number')).toHaveText('3')
   await failed.click()
