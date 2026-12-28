@@ -411,6 +411,18 @@ class ConfigOption(ObjectDescription):
         sig = directive["signature"]
         targetname = directive["target"]
         signode["ids"].append(targetname)
+        # Tray Monitor options used to be documented as Console options. Emit a
+        # page-local legacy anchor so links to the old fragment ids keep working,
+        # without registering the options under the Console namespace again.
+        if directive.get("dmn") == "tray-monitor":
+            legacy_target = "config-Console_" + directive["Resource"]
+            if "CamelCaseDirective" in directive:
+                legacy_target += "_" + directive["CamelCaseDirective"]
+            if "CamelCaseSub1" in directive:
+                legacy_target += "_" + directive["CamelCaseSub1"]
+            if "CamelCaseSub2" in directive:
+                legacy_target += "_" + directive["CamelCaseSub2"]
+            signode["ids"].append(legacy_target)
         self.state.document.note_explicit_target(signode)
 
         if "indexentry" in directive:
