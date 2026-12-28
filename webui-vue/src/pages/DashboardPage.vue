@@ -291,6 +291,8 @@ import { resolveDirectorColors } from '../utils/directorColors.js'
 import {
   buildCancelJobCommand,
   buildJobDetailsQuery,
+  countJobsByStatus,
+  failedJobStatuses,
   withJobsStatusFilterQuery,
 } from '../utils/jobs.js'
 import { formatNumber } from '../utils/locales.js'
@@ -596,13 +598,18 @@ function durationGauge(str) { return parseDurationSecs(str) / maxDurationSecs.va
 function speedGauge(row) { return jobSpeedBps(row) / maxSpeedBps.value }
 
 const summaryStats = computed(() => {
-  const countByStatus = (code) => past24hJobs.value.filter(j => j.status === code).length
+  const countByStatus = (status) => countJobsByStatus(past24hJobs.value, status)
   return [
     { label: t('Running'), status: 'R', color: 'info', count: countByStatus('R') },
     { label: t('Waiting'), status: 'C', color: 'grey', count: countByStatus('C') },
     { label: t('Successful'), status: 'T', color: 'positive', count: countByStatus('T') },
     { label: t('Warning'), status: 'W', color: 'warning', count: countByStatus('W') },
-    { label: t('Failed'), status: 'f', color: 'negative', count: countByStatus('f') },
+    {
+      label: t('Failed'),
+      status: failedJobStatuses,
+      color: 'negative',
+      count: countByStatus(failedJobStatuses),
+    },
   ]
 })
 

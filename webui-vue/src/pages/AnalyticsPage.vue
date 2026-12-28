@@ -146,6 +146,8 @@ import { useAuthStore } from '../stores/auth.js'
 import { useDirectorStore } from '../stores/director.js'
 import { useSettingsStore } from '../stores/settings.js'
 import {
+  countJobsByStatus,
+  failedJobStatuses,
   withJobsSearchQuery,
   withJobsStatusFilterQuery,
 } from '../utils/jobs.js'
@@ -238,9 +240,9 @@ const overallStats = computed(() => {
     },
     {
       label: t('Failed'),
-      value: j.filter(x => x.status === 'f' || x.status === 'E').length,
+      value: countJobsByStatus(j, failedJobStatuses),
       color: 'negative',
-      jobsQuery: withJobsStatusFilterQuery({}, ['f', 'E']),
+      jobsQuery: withJobsStatusFilterQuery({}, failedJobStatuses),
     },
     {
       label: t('Total Bytes'),
@@ -276,8 +278,8 @@ const statusRows = computed(() => {
     {
       label: t('Failed'),
       color: 'negative',
-      count: count('f') + count('E'),
-      jobsQuery: withJobsStatusFilterQuery({}, ['f', 'E']),
+      count: failedJobStatuses.reduce((total, status) => total + count(status), 0),
+      jobsQuery: withJobsStatusFilterQuery({}, failedJobStatuses),
     },
     {
       label: t('Canceled'),

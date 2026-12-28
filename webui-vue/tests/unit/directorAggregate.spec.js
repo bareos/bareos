@@ -119,6 +119,15 @@ describe('director aggregate dashboard helpers', () => {
             jobfiles: '42',
             jobbytes: '2048',
             joberrors: '0',
+          }, {
+            jobid: '9',
+            jobstatus: 'E',
+          }, {
+            jobid: '10',
+            jobstatus: 'e',
+          }, {
+            jobid: '11',
+            jobstatus: 'f',
           }],
         },
       }),
@@ -212,6 +221,9 @@ describe('director aggregate dashboard helpers', () => {
           id: 7,
           scopeKey: 'prod-dir:7',
         }),
+        expect.objectContaining({ id: 9, status: 'E' }),
+        expect.objectContaining({ id: 10, status: 'e' }),
+        expect.objectContaining({ id: 11, status: 'f' }),
       ],
       runningJobs: [
         expect.objectContaining({

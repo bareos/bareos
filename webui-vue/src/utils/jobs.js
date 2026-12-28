@@ -63,6 +63,26 @@ export function normaliseJobStatusFilter(value) {
   return Object.hasOwn(jobStatusMap, value) ? value : ''
 }
 
+export const failedJobStatuses = ['E', 'e', 'f']
+
+export function countJobsByStatus(jobs, statuses) {
+  const statusSet = new Set(Array.isArray(statuses) ? statuses : [statuses])
+  return jobs.filter((job) => statusSet.has(job.status)).length
+}
+
+export function resolveJobStatusInfo(status) {
+  if (status === 'OK' || status === 'T') {
+    return { label: 'OK', color: 'positive', translate: false }
+  }
+
+  const statusInfo = jobStatusMap[status]
+  if (statusInfo) {
+    return { ...statusInfo, translate: true }
+  }
+
+  return { label: status, color: 'grey', translate: false }
+}
+
 export function normaliseJobLevelFilter(value) {
   if (typeof value !== 'string') {
     return ''

@@ -306,7 +306,7 @@ describe('jobs aggregate helpers', () => {
       },
       ['prod-a', 'prod-b'],
       { page: 1, rowsPerPage: 3 },
-      ['f', 'E']
+      ['f', 'E', 'e']
     )
 
     const socketA = FakeWebSocket.instances[0]
@@ -316,8 +316,8 @@ describe('jobs aggregate helpers', () => {
     socketA.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
     socketB.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
     await vi.waitFor(() => {
-      expect(socketA.sent).toHaveLength(6)
-      expect(socketB.sent).toHaveLength(6)
+      expect(socketA.sent).toHaveLength(8)
+      expect(socketB.sent).toHaveLength(8)
     })
 
     const socketCommands = (socket) => new Map(
@@ -344,6 +344,13 @@ describe('jobs aggregate helpers', () => {
         data: { jobs: [{ count: '1' }] },
       }),
     })
+    socketA.onmessage?.({
+      data: JSON.stringify({
+        type: 'response',
+        id: commandsA.get('list jobs count jobstatus=e'),
+        data: { jobs: [{ count: '1' }] },
+      }),
+    })
 
     socketB.onmessage?.({
       data: JSON.stringify({
@@ -356,6 +363,13 @@ describe('jobs aggregate helpers', () => {
       data: JSON.stringify({
         type: 'response',
         id: commandsB.get('list jobs count jobstatus=E'),
+        data: { jobs: [{ count: '1' }] },
+      }),
+    })
+    socketB.onmessage?.({
+      data: JSON.stringify({
+        type: 'response',
+        id: commandsB.get('list jobs count jobstatus=e'),
         data: { jobs: [{ count: '1' }] },
       }),
     })
@@ -402,6 +416,17 @@ describe('jobs aggregate helpers', () => {
         },
       }),
     })
+    socketA.onmessage?.({
+      data: JSON.stringify({
+        type: 'response',
+        id: jobsCommandsA.get('llist jobs reverse limit=3 offset=0 jobstatus=e'),
+        data: {
+          jobs: [
+            { jobid: '32', name: 'nonfatal-a', clientname: 'fd-a', jobstatus: 'e', starttime: '2026-04-29 08:00:00' },
+          ],
+        },
+      }),
+    })
     socketB.onmessage?.({
       data: JSON.stringify({
         type: 'response',
@@ -424,14 +449,25 @@ describe('jobs aggregate helpers', () => {
         },
       }),
     })
+    socketB.onmessage?.({
+      data: JSON.stringify({
+        type: 'response',
+        id: jobsCommandsB.get('llist jobs reverse limit=3 offset=0 jobstatus=e'),
+        data: {
+          jobs: [
+            { jobid: '42', name: 'nonfatal-b', clientname: 'fd-b', jobstatus: 'e', starttime: '2026-04-29 13:00:00' },
+          ],
+        },
+      }),
+    })
 
     await expect(loading).resolves.toEqual({
       jobs: [
+        expect.objectContaining({ scopeKey: 'prod-b:42', director: 'prod-b', id: 42, status: 'e' }),
         expect.objectContaining({ scopeKey: 'prod-b:41', director: 'prod-b', id: 41, status: 'f' }),
         expect.objectContaining({ scopeKey: 'prod-b:40', director: 'prod-b', id: 40, status: 'E' }),
-        expect.objectContaining({ scopeKey: 'prod-a:31', director: 'prod-a', id: 31, status: 'f' }),
       ],
-      totalJobs: 4,
+      totalJobs: 6,
       directorErrors: [],
     })
   })

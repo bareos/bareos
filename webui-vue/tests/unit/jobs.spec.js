@@ -29,6 +29,8 @@ import {
   buildListJobCommand,
   buildListJobsCommand,
   buildListJobsCountCommand,
+  countJobsByStatus,
+  failedJobStatuses,
   buildRerunJobCommand,
   buildRunJobCommand,
   buildSetJobEnabledCommand,
@@ -59,6 +61,7 @@ import {
   resolveJobDetailsDirectorOrigin,
   resolveJobDetailsRestoreOrigin,
   resolveJobDetailsVolumeOrigin,
+  resolveJobStatusInfo,
   resolveJobsClientQuery,
   resolveJobsJobQuery,
   resolveJobsLevelFilters,
@@ -95,8 +98,41 @@ describe('jobs filter helpers', () => {
   it('accepts supported job status filters only', () => {
     expect(normaliseJobStatusFilter('T')).toBe('T')
     expect(normaliseJobStatusFilter('R')).toBe('R')
+    expect(normaliseJobStatusFilter('e')).toBe('e')
     expect(normaliseJobStatusFilter('successful')).toBe('')
     expect(normaliseJobStatusFilter(undefined)).toBe('')
+  })
+
+  it('counts and formats all legacy failure statuses consistently', () => {
+    const jobs = [
+      { status: 'E' },
+      { status: 'e' },
+      { status: 'f' },
+      { status: 'T' },
+      { status: 'W' },
+    ]
+
+    expect(countJobsByStatus(jobs, failedJobStatuses)).toBe(3)
+    expect(failedJobStatuses.map(resolveJobStatusInfo)).toEqual([
+      { label: 'Failure', color: 'negative', translate: true },
+      { label: 'Failure', color: 'negative', translate: true },
+      { label: 'Failure', color: 'negative', translate: true },
+    ])
+    expect(resolveJobStatusInfo('OK')).toEqual({
+      label: 'OK',
+      color: 'positive',
+      translate: false,
+    })
+    expect(resolveJobStatusInfo('T')).toEqual({
+      label: 'OK',
+      color: 'positive',
+      translate: false,
+    })
+    expect(resolveJobStatusInfo('unknown')).toEqual({
+      label: 'unknown',
+      color: 'grey',
+      translate: false,
+    })
   })
 
   it('accepts supported job level filters only', () => {
@@ -191,9 +227,9 @@ describe('jobs filter helpers', () => {
   })
 
   it('normalizes and encodes multi-status filters', () => {
-    expect(normaliseJobStatusFilters('f,E,f,invalid')).toEqual(['f', 'E'])
+    expect(normaliseJobStatusFilters('f,E,e,f,invalid')).toEqual(['f', 'E', 'e'])
     expect(normaliseJobStatusFilters(['R', 'A', 'R', 'invalid'])).toEqual(['R', 'A'])
-    expect(encodeJobsStatusFilters(['f', 'E', 'f'])).toBe('f,E')
+    expect(encodeJobsStatusFilters(['f', 'E', 'e', 'f'])).toBe('f,E,e')
   })
 
   it('normalizes and encodes multi-level filters', () => {
@@ -297,6 +333,10 @@ describe('jobs filter helpers', () => {
     expect(withJobsStatusFilterQuery({ search: 'Backup' }, ['f', 'E'])).toEqual({
       search: 'Backup',
       status: 'f,E',
+    })
+    expect(withJobsStatusFilterQuery({ search: 'Backup' }, failedJobStatuses)).toEqual({
+      search: 'Backup',
+      status: 'E,e,f',
     })
     expect(withJobsStatusFilterQuery({ search: 'Backup', status: 'T' }, '')).toEqual({
       search: 'Backup',
