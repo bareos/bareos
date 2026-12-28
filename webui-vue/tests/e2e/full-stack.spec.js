@@ -522,7 +522,7 @@ async function selectFirstQOption(
       }
       const option = options.first()
       await expect(option).toBeVisible({ timeout: optionTimeoutMs })
-      await option.click()
+      await option.click({ timeout: optionTimeoutMs })
       if (selected) {
         await selected()
       }
@@ -535,6 +535,44 @@ async function selectFirstQOption(
 
   throw new Error(`Could not open option menu for ${testId}`)
 }
+
+profileIndependentTest('retries selecting an option when its menu is replaced', async ({ page }) => {
+  test.setTimeout(15000)
+  await page.setContent(`
+    <style>
+      @keyframes move { from { transform: translateX(0) } to { transform: translateX(100px) } }
+      .moving { animation: move 2s linear infinite }
+    </style>
+    <div class="q-field">
+      <div data-testid="fixture-select">
+        <button role="combobox">Open</button>
+      </div>
+    </div>
+    <script>
+      const combo = document.querySelector('[role=combobox]')
+      let openings = 0
+      combo.addEventListener('click', () => {
+        openings += 1
+        combo.dataset.openings = openings
+        const list = document.createElement('div')
+        list.id = 'list-' + openings
+        list.innerHTML = '<div role="option">Choice</div>'
+        combo.setAttribute('aria-controls', list.id)
+        document.body.append(list)
+        const option = list.firstElementChild
+        option.addEventListener('click', () => combo.dataset.selected = 'yes')
+        if (openings === 1) {
+          option.className = 'moving'
+          setTimeout(() => list.remove(), 150)
+        }
+      })
+    </script>
+  `)
+
+  await selectFirstQOption(page, 'fixture-select', { optionTimeoutMs: 1000 })
+  await expect(page.getByRole('combobox')).toHaveAttribute('data-openings', '2')
+  await expect(page.getByRole('combobox')).toHaveAttribute('data-selected', 'yes')
+})
 
 async function waitForQSelectReady(page, testId) {
   const field = page.locator(`[data-testid="${testId}"]`)
