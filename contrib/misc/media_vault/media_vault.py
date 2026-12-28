@@ -358,7 +358,8 @@ class MediaVault():
                 error_data = json_exp.jsondata["error"].get("data")
                 messages = error_data.get("messages") if isinstance(error_data, dict) else None
                 if isinstance(messages, dict):
-                    if warnings := messages.get("warning"):
+                    warnings = messages.get("warning")
+                    if warnings:
                         msg = f"{''.join(warnings).strip()}\n"
                         logger.debug (
                                 "_bconsole_export_volumes unsuccessful\n"
