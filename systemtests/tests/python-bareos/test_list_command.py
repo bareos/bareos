@@ -281,6 +281,33 @@ class PythonBareosListCommandTest(bareos_unittest.Json):
         self.assertTrue(terminated_jobs >= 1)
         self.assertTrue(canceled_jobs >= 1)
 
+        statuses = ("T", "A", "E", "e", "f")
+        status_filter = ",".join(statuses)
+        count = director.call(f"list jobs count jobstatus={status_filter}")["jobs"][0][
+            "count"
+        ]
+        combined_jobs = director.call(f"llist jobs reverse jobstatus={status_filter}")[
+            "jobs"
+        ]
+        self.assertEqual(int(count), len(combined_jobs))
+        start_times = [
+            job["starttime"] for job in combined_jobs if job.get("starttime")
+        ]
+        self.assertEqual(start_times, sorted(start_times, reverse=True))
+        individual_count = sum(
+            int(
+                director.call(f"list jobs count jobstatus={status}")["jobs"][0]["count"]
+            )
+            for status in statuses
+        )
+        self.assertEqual(int(count), individual_count)
+        page = director.call(
+            f"llist jobs reverse limit=1 offset=1 jobstatus={status_filter}"
+        )["jobs"]
+        self.assertEqual(len(page), 1)
+        self.assertIn(page[0]["jobstatus"], statuses)
+        self.assertIn(page[0]["jobid"], {job["jobid"] for job in combined_jobs})
+
         result = director.call("list jobs jobstatus=R")
         self.assertFalse(result["jobs"])
 

@@ -624,7 +624,7 @@ test('reconnects the console after typing exit', async ({ page }) => {
 })
 
 test('filters all failure statuses as one selection', async ({ page }) => {
-  const commands = []
+  const commandSessions = []
   const failureJobs = ['E', 'e', 'f'].map((status, index) => ({
     jobid: String(index + 1),
     name: `failure-${status}`,
@@ -633,6 +633,8 @@ test('filters all failure statuses as one selection', async ({ page }) => {
     starttime: '2026-12-28 12:00:00',
   }))
   let authenticated = false
+  let countBehavior = 'success'
+  const delayedCounts = []
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.endsWith('/directors')) {
@@ -647,20 +649,33 @@ test('filters all failure statuses as one selection', async ({ page }) => {
     }
   })
   await page.routeWebSocket('**/ws', (socket) => {
+    const commands = []
+    commandSessions.push(commands)
     socket.onMessage((data) => {
       const message = JSON.parse(data)
       if (message.type === 'session') {
         socket.send(JSON.stringify({ type: 'auth_ok' }))
       } else if (message.type === 'command') {
         commands.push(message.command)
-        const status = message.command.match(/(?:^| )jobstatus=([Eef])(?: |$)/)?.[1]
+        const status = message.command.match(/(?:^| )jobstatus=([A-Za-z,]+)(?: |$)/)?.[1]
+        const selectedJobs = failureJobs.filter((job) => status?.split(',').includes(job.jobstatus))
+        if (message.command === 'list jobs count jobstatus=E,e,f') {
+          if (countBehavior === 'fail') {
+            socket.send(JSON.stringify({ type: 'error', id: message.id, message: 'Count unavailable' }))
+            return
+          }
+          if (countBehavior === 'delay') {
+            delayedCounts.push({ socket, id: message.id, commands })
+            return
+          }
+        }
         let jobs = []
         if (message.command.startsWith('list jobs count')) {
-          jobs = [{ count: status ? '1' : '0' }]
+          jobs = [{ count: String(selectedJobs.length) }]
         } else if (message.command === 'llist jobs days=1') {
           jobs = failureJobs
         } else if (message.command.startsWith('llist jobs') && status) {
-          jobs = failureJobs.filter((job) => job.jobstatus === status)
+          jobs = selectedJobs
         }
         socket.send(JSON.stringify({
           type: 'response',
@@ -686,12 +701,84 @@ test('filters all failure statuses as one selection', async ({ page }) => {
   }
 
   await page.goto('/bareos/#/jobs?status=f')
+  const previousSessions = commandSessions.length
+  await page.reload()
 
   const failureChip = page.locator('.q-chip').filter({ hasText: 'Status: Failure' })
   await expect(failureChip).toHaveCount(1)
-  await expect.poll(() => ['E', 'e', 'f'].every(
-    (status) => commands.includes(`list jobs count jobstatus=${status}`)
-  )).toBe(true)
+  await expect.poll(() => commandSessions.slice(previousSessions).some((commands) => (
+    commands.includes('list jobs count jobstatus=E,e,f')
+      && commands.includes('llist jobs reverse limit=3 offset=0 jobstatus=E,e,f')
+  ))).toBe(true)
+  for (const label of ['Terminated with errors', 'Non-fatal error', 'Fatal error']) {
+    await expect(page.locator('tbody').getByText(label, { exact: true })).toBeVisible()
+  }
+
+  const refresh = page.locator('.jobs-list-header__actions button')
+  countBehavior = 'fail'
+  await refresh.click()
+  await expect(page.getByText('Count unavailable', { exact: true })).toBeVisible()
+  await expect(page.locator('tbody').getByText('Fatal error', { exact: true })).toHaveCount(0)
+  countBehavior = 'success'
+  await refresh.click()
+  await expect(page.getByText('Count unavailable', { exact: true })).toHaveCount(0)
+  await expect(page.locator('tbody').getByText('Fatal error', { exact: true })).toBeVisible()
+
+  countBehavior = 'delay'
+  await refresh.click()
+  await expect.poll(() => delayedCounts.length).toBe(1)
+  countBehavior = 'success'
+  const directCommands = delayedCounts[0].commands
+  const priorLists = directCommands.filter(command => command.startsWith('llist jobs reverse limit=3')).length
+  await refresh.click()
+  await expect.poll(() => directCommands.filter(
+    command => command.startsWith('llist jobs reverse limit=3')
+  ).length).toBeGreaterThan(priorLists)
+  countBehavior = 'delay'
+  await refresh.click()
+  await expect.poll(() => delayedCounts.length).toBe(2)
+  const latestLists = directCommands.filter(command => command.startsWith('llist jobs reverse limit=3')).length
+  delayedCounts[0].socket.send(JSON.stringify({
+    type: 'error',
+    id: delayedCounts[0].id,
+    message: 'Old count failed',
+  }))
+  delayedCounts[1].socket.send(JSON.stringify({
+    type: 'response',
+    id: delayedCounts[1].id,
+    data: { jobs: [{ count: '3' }] },
+  }))
+  await expect.poll(() => directCommands.filter(
+    command => command.startsWith('llist jobs reverse limit=3')
+  ).length).toBeGreaterThan(latestLists)
+  await expect(page.getByText('Old count failed', { exact: true })).toHaveCount(0)
+  await expect(page.locator('tbody').getByText('Fatal error', { exact: true })).toBeVisible()
+
+  countBehavior = 'success'
+  failureJobs.push(...Array.from({ length: 25 }, (_, index) => ({
+    jobid: String(index + 4),
+    name: `failure-extra-${index}`,
+    clientname: 'client-a',
+    jobstatus: 'E',
+    starttime: '2026-12-28 12:00:00',
+  })), {
+    jobid: '29',
+    name: 'fallback-newest',
+    clientname: 'client-a',
+    jobstatus: 'f',
+    starttime: '',
+    endtime: '2027-01-01 12:00:00',
+  })
+  await refresh.click()
+  await expect(page.locator('tbody tr')).toHaveCount(25)
+  await expect(page.locator('tbody tr').first()).toContainText('fallback-newest')
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(4)
+  await expect(page.locator('tbody tr').last()).toContainText('failure-E')
+  await page.getByTestId('jobs-results-search').fill('fallback-newest')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  await expect(page.locator('tbody tr').first()).toContainText('fallback-newest')
+  await page.getByTestId('jobs-results-search').clear()
 
   await failureChip.locator('.q-chip__icon--remove').click()
   await expect(failureChip).toHaveCount(0)
@@ -707,10 +794,78 @@ test('filters all failure statuses as one selection', async ({ page }) => {
   await page.getByLabel('Status', { exact: true }).click()
   await page.getByRole('option', { name: 'OK', exact: true }).click()
   await page.keyboard.press('Escape')
+  await expect.poll(() => commandSessions.slice(previousSessions).some(commands => (
+    commands.includes('list jobs count jobstatus=E,e,f,T')
+  ))).toBe(true)
   await failureChip.locator('.q-chip__icon--remove').click()
   await expect(failureChip).toHaveCount(0)
   await expect.poll(() => new URLSearchParams(page.url().split('?')[1]).get('status'))
     .toBe('T')
+})
+
+test('marks multi-director job totals incomplete when a count fails', async ({ page }) => {
+  let authenticated = false
+  let failureMessage = 'Count unavailable'
+  const directors = [
+    { director: 'bareos-dir', username: 'admin' },
+    { director: 'other-dir', username: 'admin' },
+  ]
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: directors.map(item => item.director) } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: directors } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: directors } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    let target
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        target = message.director
+        socket.send(JSON.stringify({ type: 'auth_ok' }))
+      } else if (message.type === 'command') {
+        if (target === 'other-dir' && message.command.startsWith('list jobs count')) {
+          socket.send(JSON.stringify({ type: 'error', id: message.id, message: failureMessage }))
+          return
+        }
+        let jobs = []
+        if (message.command.startsWith('list jobs count')) {
+          jobs = [{ count: '1' }]
+        } else if (message.command.startsWith('llist jobs')) {
+          jobs = [{ jobid: '1', name: 'successful-director-job', jobstatus: 'T' }]
+        }
+        socket.send(JSON.stringify({
+          type: 'response',
+          id: message.id,
+          data: { jobs, header: { binary_info: 'Bareos community', version: '26.0.0' } },
+        }))
+      }
+    })
+  })
+  await page.goto('/bareos/')
+  await page.getByLabel('Username').fill('admin')
+  await page.getByLabel('Password').fill('admin')
+  await page.getByRole('button', { name: 'Login' }).click()
+  await expect(page.getByTestId('director-status-label')).toContainText('Connected')
+  await openNav(page, 'nav-jobs', /#\/jobs/)
+  await page.getByTestId('director-scope-control').click()
+  await page.getByTestId('director-scope-menu').getByRole('button', { name: 'Select all' }).click()
+  await page.keyboard.press('Escape')
+  const warning = page.getByTestId('jobs-incomplete')
+  await expect(warning).toContainText('Jobs and totals exclude directors that could not be loaded.')
+  await expect(warning).toContainText('other-dir')
+  await expect(warning).toContainText('Count unavailable')
+  await expect(page.locator('tbody').getByText('successful-director-job', { exact: true })).toBeVisible()
+  failureMessage = 'Please log in to director "other-dir" first.'
+  await page.locator('.jobs-list-header__actions button').click()
+  await expect(warning).toContainText(failureMessage)
 })
 
 test('opens jobs and job details through the real director connection', async ({

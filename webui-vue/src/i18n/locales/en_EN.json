@@ -521,6 +521,7 @@
   "Job ID must be a positive integer.": "Job ID must be a positive integer.",
   "Job Level Distribution": "Job Level Distribution",
   "Job List": "Job List",
+  "Jobs and totals exclude directors that could not be loaded.": "Jobs and totals exclude directors that could not be loaded.",
   "Job Log": "Job Log",
   "Job Name": "Job Name",
   "Job not found.": "Job not found.",
