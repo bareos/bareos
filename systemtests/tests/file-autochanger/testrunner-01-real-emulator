@@ -83,8 +83,8 @@ expect_grep '^S:2:F:000002HD$' "${tmp}/mtx-inventory.txt" \
   "slot 2 should start with its volume"
 
 slots="$(run_changer slots 0 "${archivedir}/drv_0" 0)"
-[[ "${slots}" == "5" ]] || {
-  echo "expected 5 slots, got ${slots}" >&2
+[[ "${slots}" == "9" ]] || {
+  echo "expected 9 slots (5 storage + 4 import/export), got ${slots}" >&2
   estat=3
 }
 
