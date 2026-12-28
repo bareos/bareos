@@ -1695,7 +1695,7 @@ function startAutoRefresh() {
   _timer = setInterval(() => {
     countdown.value -= 1
     if (countdown.value <= 0) {
-      refresh()
+      if (!loading.value) { refresh() }
       countdown.value = settings.refreshInterval
     }
   }, 1000)

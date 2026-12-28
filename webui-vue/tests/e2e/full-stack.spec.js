@@ -623,6 +623,109 @@ test('reconnects the console after typing exit', async ({ page }) => {
   await expect(consoleOutput).toContainText('status director')
 })
 
+test('lets slow jobs requests finish before automatic refresh', async ({ page }) => {
+  await page.clock.install()
+  let authenticated = false
+  let holdCounts = false
+  let holdFilteredCounts = false
+  let jobName = 'initial-job'
+  const counts = []
+  const delayedCounts = []
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/directors')) {
+      await route.fulfill({ json: { type: 'director_list', directors: ['bareos-dir'] } })
+    } else if (url.pathname.endsWith('/login')) {
+      authenticated = true
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else if (url.pathname.endsWith('/session') && authenticated) {
+      await route.fulfill({ json: { authenticatedDirectors: [{ director: 'bareos-dir', username: 'admin' }] } })
+    } else {
+      await route.fulfill({ status: 401, json: {} })
+    }
+  })
+  await page.routeWebSocket('**/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(data)
+      if (message.type === 'session') {
+        socket.send(JSON.stringify({ type: 'auth_ok' }))
+      } else if (message.type === 'command') {
+        let jobs = []
+        if (message.command.startsWith('list jobs count')) {
+          counts.push(message.command)
+          if (holdCounts && (message.command === 'list jobs count' || holdFilteredCounts)) {
+            delayedCounts.push({ socket, id: message.id })
+            return
+          }
+          jobs = [{ count: '1' }]
+        } else if (message.command.startsWith('llist jobs reverse')) {
+          jobs = [{ jobid: '1', name: jobName, jobstatus: message.command.includes('jobstatus=') ? 'E' : 'T' }]
+        }
+        socket.send(JSON.stringify({
+          type: 'response',
+          id: message.id,
+          data: { jobs, header: { binary_info: 'Bareos community', version: '26.0.0' } },
+        }))
+      }
+    })
+  })
+
+  await page.goto('/bareos/')
+  await page.getByLabel('Username').fill('admin')
+  await page.getByLabel('Password').fill('admin')
+  await page.getByRole('button', { name: 'Login' }).click()
+  await expect(page.getByTestId('director-status-label')).toContainText('Connected')
+  await openNav(page, 'nav-jobs', /#\/jobs/)
+  await expect(page.locator('tbody').getByText('initial-job', { exact: true })).toBeVisible()
+
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000)
+  holdCounts = true
+  jobName = 'slow-result'
+  await page.locator('.jobs-list-header__actions button').click()
+  await expect.poll(() => delayedCounts.length).toBe(1)
+  await page.clock.runFor(11_000)
+  delayedCounts[0].socket.send(JSON.stringify({
+    type: 'response',
+    id: delayedCounts[0].id,
+    data: { jobs: [{ count: '1' }] },
+  }))
+  await expect(page.locator('tbody').getByText('slow-result', { exact: true })).toBeVisible()
+  expect(delayedCounts).toHaveLength(1)
+
+  holdCounts = false
+  jobName = 'automatic-result'
+  const previousCounts = counts.length
+  await page.clock.runFor(9_000)
+  await expect.poll(() => counts.length).toBe(previousCounts + 1)
+  await expect(page.locator('tbody').getByText('automatic-result', { exact: true })).toBeVisible()
+
+  holdCounts = true
+  await page.locator('.jobs-list-header__actions button').click()
+  await expect.poll(() => delayedCounts.length).toBe(2)
+  jobName = 'filtered-result'
+  await page.getByLabel('Status', { exact: true }).click()
+  await page.getByRole('option', { name: 'Failure', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect.poll(() => counts.includes('list jobs count jobstatus=E,e,f')).toBe(true)
+  await expect(page.locator('tbody').getByText('filtered-result', { exact: true })).toBeVisible()
+  holdFilteredCounts = true
+  await page.locator('.jobs-list-header__actions button').click()
+  await expect.poll(() => delayedCounts.length).toBe(3)
+  jobName = 'filtered-refresh-result'
+  delayedCounts[1].socket.send(JSON.stringify({
+    type: 'error',
+    id: delayedCounts[1].id,
+    message: 'Old count failed',
+  }))
+  delayedCounts[2].socket.send(JSON.stringify({
+    type: 'response',
+    id: delayedCounts[2].id,
+    data: { jobs: [{ count: '1' }] },
+  }))
+  await expect(page.locator('tbody').getByText('filtered-refresh-result', { exact: true })).toBeVisible()
+  await expect(page.getByText('Old count failed', { exact: true })).toHaveCount(0)
+})
+
 test('filters all failure statuses as one selection', async ({ page }) => {
   const commandSessions = []
   const failureJobs = ['E', 'e', 'f'].map((status, index) => ({
