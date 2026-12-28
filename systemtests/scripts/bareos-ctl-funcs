@@ -69,7 +69,7 @@ pidofproc()
   fi
 
   # Finally try to extract it from ps
-  pid=$(ps -e -o pid= -o args= | awk -v base="$base" '
+  pid=$(ps -A -o pid= -o args= | awk -v base="$base" '
     { program = $2; sub(/^.*\//, "", program); if (program == base) { print $1; exit } }
   ')
   echo $pid

@@ -517,6 +517,8 @@ else()
         600
         COST
         2.0
+        ENVIRONMENT
+        "BAREOS_WEBUI_TEST_MODE=profile"
     )
     add_systemtest(
       "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:cleanup"
@@ -535,6 +537,25 @@ else()
     )
     math(EXPR BASEPORT "${BASEPORT} + 10")
   endforeach()
+  # Run mocked browser scenarios once, after the real profiles.
+  add_systemtest(
+    "${WEBUI_VUE_TEST_PREFIX}profile-independent"
+    ${tests_dir}/admin-smoke/testrunner
+  )
+  set_tests_properties(
+    "${WEBUI_VUE_TEST_PREFIX}profile-independent"
+    PROPERTIES
+      FIXTURES_REQUIRED
+      "${WEBUI_VUE_TEST_PREFIX}admin-smoke-fixture;${WEBUI_VUE_TEST_PREFIX}admin-smoke-backup-fixture"
+      DEPENDS
+      "webui-vue:admin-smoke;webui-vue:readonly-smoke;webui-vue:testuser-smoke;webui-vue:testuser-tls-psk-smoke;webui-vue:admin-smoke-multi-director;webui-vue:admin-selenium-smoke"
+      ENVIRONMENT
+      "BAREOS_WEBUI_TEST_MODE=independent"
+      TIMEOUT
+      600
+      COST
+      2.0
+  )
   set(BAREOS_WEBUI_PROFILE "")
   set(BAREOS_WEBUI_USERNAME "")
   set(BAREOS_WEBUI_PASSWORD "")
@@ -648,6 +669,7 @@ else()
     PROPERTIES FIXTURES_CLEANUP "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-fixture"
                TIMEOUT 60 COST 1.0
   )
+  math(EXPR BASEPORT "${BASEPORT} + 10")
 
   set(BAREOS_WEBUI_PROFILE "")
   set(BAREOS_WEBUI_USERNAME "")
@@ -661,3 +683,19 @@ endif()
 #
 
 add_subdirectory(tests)
+
+if(ENABLE_WEBUI_VUE_SELENIUM_TEST)
+  if(lmdb)
+    set(FIRST_SYSTEM_TEST accurate-lmdb-stresstest)
+  else()
+    set(FIRST_SYSTEM_TEST accurate-stresstest)
+  endif()
+  add_test(
+    NAME system:systemtest-port-allocation
+    COMMAND
+      "${CMAKE_COMMAND}"
+      "-DSELENIUM_ENV=${tests_dir}/${WEBUI_VUE_SELENIUM_TEST_NAME}/environment"
+      "-DSYSTEM_ENV=${tests_dir}/${FIRST_SYSTEM_TEST}/environment" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-systemtest-ports.cmake"
+  )
+endif()

@@ -34,8 +34,11 @@ const isMultiDirectorProfile
   = process.env.BAREOS_WEBUI_PROXY_ENABLE_MULTI_DIRECTOR === '1'
 const LOGIN_ATTEMPTS = 3
 const LOGIN_RESULT_TIMEOUT_MS = 10_000
+const profileIndependentTest = (title, body) => (
+  test(title, { tag: '@profile-independent' }, body)
+)
 
-test('temporarily previews subscription links in a non-subscription package', async ({ page }) => {
+profileIndependentTest('temporarily previews subscription links in a non-subscription package', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-03T12:00:00Z') })
   await page.goto('/bareos/')
   await expect(page.getByTestId('login-form')).toBeVisible()
@@ -58,7 +61,7 @@ test('temporarily previews subscription links in a non-subscription package', as
   await expect(page.getByTestId('subscription-preview')).toBeVisible()
 })
 
-test('keeps the preview through login and restores menus when it expires', async ({ page }) => {
+profileIndependentTest('keeps the preview through login and restores menus when it expires', async ({ page }) => {
   async function expectPreviewUnobstructed() {
     const banner = page.getByTestId('subscription-preview')
     await expect(banner).toBeVisible()
@@ -136,7 +139,7 @@ test('keeps the preview through login and restores menus when it expires', async
   await expect(page.getByTestId('menu-offering-support-center')).toHaveCount(0)
 })
 
-test('subscription packages remain subscription packages when preview is requested', async ({ page }) => {
+profileIndependentTest('subscription packages remain subscription packages when preview is requested', async ({ page }) => {
   await page.goto('/bareos/')
   await expect(page.getByTestId('login-form')).toBeVisible()
   test.skip(await page.getByTestId('login-subscription-offering').count() === 0,
@@ -146,7 +149,7 @@ test('subscription packages remain subscription packages when preview is request
   await expect(page.getByTestId('subscription-preview')).toHaveCount(0)
 })
 
-test('expires the preview when a suspended tab becomes visible', async ({ page }) => {
+profileIndependentTest('expires the preview when a suspended tab becomes visible', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-03T12:00:00Z') })
   await page.goto('/bareos/')
   await expect(page.getByTestId('login-form')).toBeVisible()
@@ -160,7 +163,7 @@ test('expires the preview when a suspended tab becomes visible', async ({ page }
   await expect(page.getByTestId('subscription-preview')).toHaveCount(0)
 })
 
-test('does not renew the preview on reload when tab storage is unavailable', async ({ page }) => {
+profileIndependentTest('does not renew the preview on reload when tab storage is unavailable', async ({ page }) => {
   await page.addInitScript(() => {
     const getItem = Storage.prototype.getItem
     const setItem = Storage.prototype.setItem
@@ -189,7 +192,7 @@ for (const [description, binaryInfo, promoted] of [
   ['mixed', ['Bareos community', 'Bareos subscription'], true],
   ['subscription', ['Bareos subscription', 'Bareos subscription'], false],
 ]) {
-  test(`shows commercial offerings for ${description} directors`, async ({ page }) => {
+  profileIndependentTest(`shows commercial offerings for ${description} directors`, async ({ page }) => {
     await page.clock.install({ time: new Date('2026-12-03T12:00:00Z') })
     let authenticated = false
     const directors = ['bareos-dir', 'bareos-dir-2']
@@ -661,7 +664,7 @@ test('loads the restore workflow selections', async ({ page }) => {
   await expect(page.locator('[data-testid="restore-submit"]')).toBeDisabled()
 })
 
-test('keeps backup loading bound to the latest source selection', async ({ page }) => {
+profileIndependentTest('keeps backup loading bound to the latest source selection', async ({ page }) => {
   let authenticated = false
   let failBackups = false
   let holdNextAuth = false
@@ -810,7 +813,7 @@ test('keeps backup loading bound to the latest source selection', async ({ page 
   await expect(page).toHaveURL(/jobid=43/)
 })
 
-test('retries client and routed backup loads without losing the requested job', async ({ page }) => {
+profileIndependentTest('retries client and routed backup loads without losing the requested job', async ({ page }) => {
   let authenticated = false
   let failClients = true
   let failBackups = true
@@ -869,7 +872,7 @@ test('retries client and routed backup loads without losing the requested job', 
   await expect(page).toHaveURL(/jobid=42/)
 })
 
-test('applies the latest restore route after clients finish loading', async ({ page }) => {
+profileIndependentTest('applies the latest restore route after clients finish loading', async ({ page }) => {
   let authenticated = false
   let holdClients = false
   let failClients = false
@@ -951,7 +954,7 @@ test('applies the latest restore route after clients finish loading', async ({ p
   await expect(page).toHaveURL(/jobid=42/)
 })
 
-test('retries a retained restore client after a partial director refresh', async ({ page }) => {
+profileIndependentTest('retries a retained restore client after a partial director refresh', async ({ page }) => {
   let authenticated = false
   let holdAggregates = false
   let failBackups = true
@@ -1047,7 +1050,7 @@ for (const destination of [
         : destination === 'restore load failure while another job is guarded'
           ? 'does not report a restore load failure while another job navigation is guarded'
         : `does not open restore after navigating to ${destination} during reconnect`
-  test(description, async ({ page }) => {
+  profileIndependentTest(description, async ({ page }) => {
     let authenticated = false
     let activeSocket
     const pendingAuth = []
@@ -1226,7 +1229,7 @@ for (const destination of [
   })
 }
 
-test('allows browsing backups when restore-job access is denied', async ({ page }) => {
+profileIndependentTest('allows browsing backups when restore-job access is denied', async ({ page }) => {
   let authenticated = false
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
@@ -1270,7 +1273,7 @@ test('allows browsing backups when restore-job access is denied', async ({ page 
   await expect(page.getByRole('button', { name: 'Restore', exact: true })).toBeDisabled()
 })
 
-test('keeps the director menu open when the restore query changes', async ({ page }) => {
+profileIndependentTest('keeps the director menu open when the restore query changes', async ({ page }) => {
   let authenticated = false
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
@@ -1323,7 +1326,7 @@ test('keeps the director menu open when the restore query changes', async ({ pag
   await expect(page.getByTestId('director-scope-menu')).toBeHidden()
 })
 
-test('loads restore choices from the selected director without switching the shared session', async ({ page }) => {
+profileIndependentTest('loads restore choices from the selected director without switching the shared session', async ({ page }) => {
   let authenticated = false
   let holdList = false
   let pendingList
@@ -1460,7 +1463,7 @@ test('loads restore choices from the selected director without switching the sha
   await expect.poll(() => pendingAggregates.every(request => request.closed)).toBe(true)
 })
 
-test('waits for the restore cache and reports errors before listing files', async ({ page }) => {
+profileIndependentTest('waits for the restore cache and reports errors before listing files', async ({ page }) => {
   await page.clock.install()
   let authenticated = false
   const updates = []
