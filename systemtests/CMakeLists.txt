@@ -646,6 +646,8 @@ else()
                TIMEOUT 60 COST 1.0
   )
 
+  math(EXPR BASEPORT "${BASEPORT} + 10")
+
   set(BAREOS_WEBUI_PROFILE "")
   set(BAREOS_WEBUI_USERNAME "")
   set(BAREOS_WEBUI_PASSWORD "")
