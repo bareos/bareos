@@ -284,6 +284,7 @@
   "disabled": "disabled",
   "Non-fatal error": "Non-fatal error",
   "Failure": "Failure",
+  "Terminated with errors": "Terminated with errors",
   "Job terminated in error": "Job terminated in error",
   "Fatal error": "Fatal error",
   "Terminated normally": "Terminated normally",

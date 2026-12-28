@@ -87,12 +87,12 @@ export const mockFilesets = [
 export const jobStatusMap = {
   T: { label: 'OK',       color: 'positive' },
   W: { label: 'Warning',  color: 'warning'  },
-  f: { label: 'Failure', color: 'negative' },
+  f: { label: 'Fatal error', color: 'negative' },
   A: { label: 'Canceled', color: 'grey'     },
   R: { label: 'Running',  color: 'info'     },
   C: { label: 'Waiting',  color: 'grey'     },
-  E: { label: 'Failure', color: 'negative' },
-  e: { label: 'Failure', color: 'negative' },
+  E: { label: 'Terminated with errors', color: 'negative' },
+  e: { label: 'Non-fatal error', color: 'negative' },
 }
 
 export const jobTypeMap = {

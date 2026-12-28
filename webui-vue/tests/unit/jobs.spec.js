@@ -116,7 +116,7 @@ describe('jobs filter helpers', () => {
     expect(normaliseJobStatusFilter(undefined)).toBe('')
   })
 
-  it('counts and formats all legacy failure statuses consistently', () => {
+  it('counts all failure statuses and preserves their distinct meanings', () => {
     const jobs = [
       { status: 'E' },
       { status: 'e' },
@@ -127,9 +127,9 @@ describe('jobs filter helpers', () => {
 
     expect(countJobsByStatus(jobs, failedJobStatuses)).toBe(3)
     expect(failedJobStatuses.map(resolveJobStatusInfo)).toEqual([
-      { label: 'Failure', color: 'negative', translate: true },
-      { label: 'Failure', color: 'negative', translate: true },
-      { label: 'Failure', color: 'negative', translate: true },
+      { label: 'Terminated with errors', color: 'negative', translate: true },
+      { label: 'Non-fatal error', color: 'negative', translate: true },
+      { label: 'Fatal error', color: 'negative', translate: true },
     ])
     expect(resolveJobStatusInfo('OK')).toEqual({
       label: 'OK',

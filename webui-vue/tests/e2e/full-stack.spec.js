@@ -625,6 +625,13 @@ test('reconnects the console after typing exit', async ({ page }) => {
 
 test('filters all failure statuses as one selection', async ({ page }) => {
   const commands = []
+  const failureJobs = ['E', 'e', 'f'].map((status, index) => ({
+    jobid: String(index + 1),
+    name: `failure-${status}`,
+    clientname: 'client-a',
+    jobstatus: status,
+    starttime: '2026-12-28 12:00:00',
+  }))
   let authenticated = false
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
@@ -646,7 +653,15 @@ test('filters all failure statuses as one selection', async ({ page }) => {
         socket.send(JSON.stringify({ type: 'auth_ok' }))
       } else if (message.type === 'command') {
         commands.push(message.command)
-        const jobs = message.command.startsWith('list jobs count') ? [{ count: '0' }] : []
+        const status = message.command.match(/(?:^| )jobstatus=([Eef])(?: |$)/)?.[1]
+        let jobs = []
+        if (message.command.startsWith('list jobs count')) {
+          jobs = [{ count: status ? '1' : '0' }]
+        } else if (message.command === 'llist jobs days=1') {
+          jobs = failureJobs
+        } else if (message.command.startsWith('llist jobs') && status) {
+          jobs = failureJobs.filter((job) => job.jobstatus === status)
+        }
         socket.send(JSON.stringify({
           type: 'response',
           id: message.id,
@@ -657,6 +672,15 @@ test('filters all failure statuses as one selection', async ({ page }) => {
   })
 
   await login(page, { loginUsername: 'admin', loginPassword: 'admin' })
+  const failed = page.getByRole('link').filter({ has: page.locator('.stat-label', { hasText: 'Failed' }) })
+  await expect(failed.locator('.stat-number')).toHaveText('3')
+  await failed.click()
+  await expect.poll(() => new URLSearchParams(page.url().split('?')[1]).get('status'))
+    .toBe('E,e,f')
+  for (const label of ['Terminated with errors', 'Non-fatal error', 'Fatal error']) {
+    await expect(page.locator('tbody').getByText(label, { exact: true })).toBeVisible()
+  }
+
   await page.goto('/bareos/#/jobs?status=f')
 
   const failureChip = page.locator('.q-chip').filter({ hasText: 'Status: Failure' })
