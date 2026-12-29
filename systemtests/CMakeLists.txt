@@ -371,6 +371,13 @@ message("   WEBUI_VUE_VITE:            " ${WEBUI_VUE_VITE})
 message("   WEBUI_VUE_TEST_DIST:       " ${WEBUI_VUE_TEST_DIST})
 message("   WEBUI_VUE_USE_DIST_FIRST:  " ${WEBUI_VUE_PREFER_PREBUILT_DIST})
 
+if(UNIX)
+  add_test(NAME system:bareos-ctl-pidofproc
+           COMMAND bash
+                   "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-bareos-ctl-pidofproc"
+  )
+endif()
+
 set(AVAILABLE_WEBUI_VUE_PLAYWRIGHT_TESTS
     admin-smoke readonly-smoke testuser-smoke testuser-tls-psk-smoke
     admin-smoke-multi-director
@@ -507,9 +514,11 @@ else()
         FIXTURES_REQUIRED
         "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-fixture;${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-backup-fixture"
         TIMEOUT
-        240
+        600
         COST
         2.0
+        ENVIRONMENT
+        "BAREOS_WEBUI_TEST_MODE=profile"
     )
     add_systemtest(
       "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:cleanup"
@@ -521,17 +530,32 @@ else()
                  "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-fixture" TIMEOUT 60 COST
                  1.0
     )
-    # Each profile starts a Director, proxy, frontend, and Chromium instance.
-    # Keep the complete profile lifecycle exclusive on shared CI workers.
+    # Setups generate the same version file in the source tree.
     set_tests_properties(
       "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:setup"
-      "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:create-backup"
-      "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}"
-      "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:cleanup"
-      PROPERTIES RESOURCE_LOCK webui_vue_playwright_resource
+      PROPERTIES RESOURCE_LOCK webui_vue_setup_resource
     )
     math(EXPR BASEPORT "${BASEPORT} + 10")
   endforeach()
+  # Run mocked browser scenarios once, after the real profiles.
+  add_systemtest(
+    "${WEBUI_VUE_TEST_PREFIX}profile-independent"
+    ${tests_dir}/admin-smoke/testrunner
+  )
+  set_tests_properties(
+    "${WEBUI_VUE_TEST_PREFIX}profile-independent"
+    PROPERTIES
+      FIXTURES_REQUIRED
+      "${WEBUI_VUE_TEST_PREFIX}admin-smoke-fixture;${WEBUI_VUE_TEST_PREFIX}admin-smoke-backup-fixture"
+      DEPENDS
+      "webui-vue:admin-smoke;webui-vue:readonly-smoke;webui-vue:testuser-smoke;webui-vue:testuser-tls-psk-smoke;webui-vue:admin-smoke-multi-director;webui-vue:admin-selenium-smoke"
+      ENVIRONMENT
+      "BAREOS_WEBUI_TEST_MODE=independent"
+      TIMEOUT
+      600
+      COST
+      2.0
+  )
   set(BAREOS_WEBUI_PROFILE "")
   set(BAREOS_WEBUI_USERNAME "")
   set(BAREOS_WEBUI_PASSWORD "")
@@ -605,7 +629,7 @@ else()
   set_tests_properties(
     "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:setup"
     PROPERTIES FIXTURES_SETUP "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-fixture"
-               TIMEOUT 240 COST 2.0
+               TIMEOUT 240 COST 2.0 RESOURCE_LOCK webui_vue_setup_resource
   )
   add_systemtest(
     "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:create-backup"
@@ -645,6 +669,7 @@ else()
     PROPERTIES FIXTURES_CLEANUP "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-fixture"
                TIMEOUT 60 COST 1.0
   )
+  math(EXPR BASEPORT "${BASEPORT} + 10")
 
   set(BAREOS_WEBUI_PROFILE "")
   set(BAREOS_WEBUI_USERNAME "")
@@ -658,3 +683,19 @@ endif()
 #
 
 add_subdirectory(tests)
+
+if(ENABLE_WEBUI_VUE_SELENIUM_TEST)
+  if(lmdb)
+    set(FIRST_SYSTEM_TEST accurate-lmdb-stresstest)
+  else()
+    set(FIRST_SYSTEM_TEST accurate-stresstest)
+  endif()
+  add_test(
+    NAME system:systemtest-port-allocation
+    COMMAND
+      "${CMAKE_COMMAND}"
+      "-DSELENIUM_ENV=${tests_dir}/${WEBUI_VUE_SELENIUM_TEST_NAME}/environment"
+      "-DSYSTEM_ENV=${tests_dir}/${FIRST_SYSTEM_TEST}/environment" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-systemtest-ports.cmake"
+  )
+endif()

@@ -26,7 +26,7 @@
     "@playwright/test": "^1.52.0",
     "@quasar/vite-plugin": "^1.7.0",
     "@vitejs/plugin-vue": "^6.0.7",
-    "jsdom": "^26.1.0",
+    "jsdom": "^27.4.0",
     "sass-embedded": "^1.98.0",
     "vite": "^8.1.7",
     "vitest": "^4.1.12"

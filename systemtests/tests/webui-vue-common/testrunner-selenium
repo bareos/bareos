@@ -31,7 +31,9 @@ export TestName
 
 export BAREOS_WEBUI_BASE_URL="${BAREOS_WEBUI_BASE_URL%/}/bareos/"
 
-selenium_log="${tmp}/webui-selenium.out"
+artifact_dir="${current_test_directory}/webui-artifacts"
+mkdir -p "${artifact_dir}"
+selenium_log="${artifact_dir}/webui-selenium.out"
 
 start_test
 

@@ -31,21 +31,41 @@ export TestName
 
 export BAREOS_WEBUI_BASE_URL="${BAREOS_WEBUI_BASE_URL%/}/bareos/"
 
-proxy_log="${tmp}/webui-vue-proxy.out"
-frontend_log="${tmp}/webui-vue-frontend.out"
-playwright_log="${tmp}/webui-vue-playwright.out"
+# Fixture cleanup removes tmp, so keep diagnostics outside it.
+artifact_dir="${current_test_directory}/webui-artifacts"
+mkdir -p "${artifact_dir}"
+proxy_log="${artifact_dir}/webui-vue-proxy.out"
+frontend_log="${artifact_dir}/webui-vue-frontend.out"
+playwright_log="${artifact_dir}/webui-vue-playwright.out"
+playwright_artifacts="${artifact_dir}/playwright-artifacts"
+playwright_args=()
+case "${BAREOS_WEBUI_TEST_MODE:-all}" in
+  profile)
+    playwright_args=(--grep-invert '@profile-independent')
+    ;;
+  independent)
+    playwright_args=(--grep '@profile-independent')
+    playwright_log="${artifact_dir}/webui-vue-playwright-independent.out"
+    playwright_artifacts="${artifact_dir}/playwright-artifacts-independent"
+    ;;
+  all) ;;
+  *)
+    echo "Unknown WebUI test mode: ${BAREOS_WEBUI_TEST_MODE}" >&2
+    exit 1
+    ;;
+esac
 
 start_test
 
 pushd "${CMAKE_SOURCE_DIR}/webui-vue" >/dev/null
 if ! PLAYWRIGHT_BASE_URL="${BAREOS_WEBUI_BASE_URL}" \
-  PLAYWRIGHT_ARTIFACTS_DIR="${tmp}/playwright-artifacts" \
+  PLAYWRIGHT_ARTIFACTS_DIR="${playwright_artifacts}" \
   BAREOS_WEBUI_RESTORE_TEST_FILE="${BackupDirectory}/restore-test-files/000-webui-vue-restore-test.txt" \
   BAREOS_WEBUI_RESTORE_TEST_DESTINATION="${tmp}/webui-vue-restore-output" \
   BAREOS_WEBUI_USERNAME="${BAREOS_WEBUI_USERNAME}" \
   BAREOS_WEBUI_PASSWORD="${BAREOS_WEBUI_PASSWORD}" \
   GOOGLE_CHROME_EXECUTABLE="${GOOGLE_CHROME_EXECUTABLE}" \
-  "${WEBUI_VUE_PLAYWRIGHT_EXECUTABLE}" test --reporter=line \
+  "${WEBUI_VUE_PLAYWRIGHT_EXECUTABLE}" test --reporter=line "${playwright_args[@]}" \
   >"${playwright_log}" 2>&1; then
   set_error "$(cat "${playwright_log}")
 

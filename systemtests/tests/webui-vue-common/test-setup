@@ -34,8 +34,10 @@ export BAREOS_WEBUI_BASE_URL="${BAREOS_WEBUI_BASE_URL%/}/bareos/"
 
 proxy_port="${BAREOS_WEBUI_PROXY_PORT}"
 bundle_dir="${current_test_directory}/webui-vue-dist"
-proxy_log="${tmp}/webui-vue-proxy.out"
-frontend_log="${tmp}/webui-vue-frontend.out"
+artifact_dir="${current_test_directory}/webui-artifacts"
+mkdir -p "${artifact_dir}"
+proxy_log="${artifact_dir}/webui-vue-proxy.out"
+frontend_log="${artifact_dir}/webui-vue-frontend.out"
 proxy_config="${tmp}/bareos-webui-proxy.ini"
 proxy_pid_file="${tmp}/webui-vue-proxy.pid"
 frontend_pid_file="${tmp}/webui-vue-frontend.pid"
@@ -184,12 +186,12 @@ if [[ "${BAREOS_WEBUI_VUE_USE_DIST_FIRST}" = "TRUE" &&
   echo "Using prebuilt webui-vue dist: ${bundle_dir}"
 elif [ -x "${WEBUI_VUE_VITE_EXECUTABLE}" ]; then
   run_logged_command \
-    "${tmp}/webui-vue-generate-version.out" \
+    "${artifact_dir}/webui-vue-generate-version.out" \
     "generate-bareos-version.mjs" \
     "${NODE_EXECUTABLE}" scripts/generate-bareos-version.mjs
 
   run_logged_command \
-    "${tmp}/webui-vue-build.out" \
+    "${artifact_dir}/webui-vue-build.out" \
     "vite build" \
     "${WEBUI_VUE_VITE_EXECUTABLE}" build --outDir "${bundle_dir}"
   echo "Using generated webui-vue test bundle: ${bundle_dir}"

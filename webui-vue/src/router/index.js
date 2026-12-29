@@ -58,7 +58,12 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach(async (to) => {
+export const jobDetailsNavigation = { generation: 0 }
+
+router.beforeEach(async (to, from) => {
+  if (from.name === 'job-details' && to.name === 'job-details' && to.fullPath !== from.fullPath) {
+    jobDetailsNavigation.generation++
+  }
   const auth = useAuthStore()
   const settings = useSettingsStore()
   await auth.restoreSession(false, settings.directorName)
