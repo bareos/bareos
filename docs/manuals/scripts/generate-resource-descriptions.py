@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 #   BAREOS - Backup Archiving REcovery Open Sourced
 #
-#   Copyright (C) 2018-2024 Bareos GmbH & Co. KG
+#   Copyright (C) 2018-2026 Bareos GmbH & Co. KG
 #
 #   This program is Free Software; you can redistribute it and/or
 #   modify it under the terms of version three of the GNU Affero General Public
@@ -74,11 +74,18 @@ class daemonName:
         ):
             return "Console"
         elif string.lower() == "bareos-tray-monitor":
+            # Manual description files are shared with the console.
             return "Console"
 
     @staticmethod
     def getLowShort(string):
         return daemonName.getShort(string).lower()
+
+    @staticmethod
+    def getDocPrefix(string):
+        if string.lower() == "bareos-tray-monitor":
+            return "tray-monitor"
+        return daemonName.getLowShort(string)
 
 
 class BareosConfigurationSchema:
@@ -278,7 +285,8 @@ class BareosConfigurationSchema2Sphinx(BareosConfigurationSchema):
 
             strings = {
                 "program": daemon,
-                "daemon": daemonName.getLowShort(daemon),
+                "daemon": daemonName.getDocPrefix(daemon),
+                "description_daemon": daemonName.getLowShort(daemon),
                 "resource": resourcename.lower(),
                 "directive": directive,
                 "datatype": data["datatype"],
@@ -296,7 +304,7 @@ class BareosConfigurationSchema2Sphinx(BareosConfigurationSchema):
                 # overwrites start_version
                 strings["version"] = "deprecated"
 
-            includefilename = "/manually_added_config_directive_descriptions/{daemon}-{resource}-{directive}.rst.inc".format(
+            includefilename = "/manually_added_config_directive_descriptions/{description_daemon}-{resource}-{directive}.rst.inc".format(
                 **strings
             )
 
@@ -367,7 +375,7 @@ class BareosConfigurationSchema2Sphinx(BareosConfigurationSchema):
                 "mc": "* ",
                 "default": self.getDefaultValue(data),
                 "program": daemon,
-                "daemon": daemonName.getLowShort(daemon),
+                "daemon": daemonName.getDocPrefix(daemon),
                 "resource": resourcename.lower(),
                 "directive": key,
             }

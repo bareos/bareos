@@ -282,7 +282,7 @@ For ease of use (but less secure) when the :command:`vcthumbprint` is not given,
 
 Also since :sinceVersion:`17.2.4: VMware Plugin: transport=nbdssl` another optional plugin option has been added that can be used for trying to force a given transport method. Normally, when no transport method is given, VDDK will negotiate available transport methods and select the best one. For a description of transport methods, see
 
-https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere-sdks-tools/9-0/virtual-disk-development-kit-programming-guide/virtual-disk-interfaces/virtual-disk-transport-methods.html
+https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere-sdks-tools/9-1/virtual-disk-development-kit-programming-guide/virtual-disk-interfaces/virtual-disk-transport-methods.html
 
 When the plugin runs in a VMware virtual machine which has access to datastore where the virtual disks to be backed up reside, VDDK will use the hotadd transport method. On a physical server without SAN access, it will use the NBD transport method, hotadd transport is not available in this case.
 
@@ -400,10 +400,10 @@ this to the VMware Tools config:
    [vmbackup]
    vss.disableAppQuiescing = true
 
-For details see https://knowledge.broadcom.com/external/article?legacyId=2146204
+For details see https://broadcomcms-software.wolkenservicedesk.com/wolken-support/kbsearch/article?legacyId=2146204
 
 It is also possible to disable specific VSS writers with VMware Tools.
-The article https://knowledge.broadcom.com/external/article?legacyId=1031200
+The article https://broadcomcms-software.wolkenservicedesk.com/wolken-support/kbsearch/article?legacyId=1031200
 describes how to check VSS writer errors and how to disable specific VSS
 writers in the VMware Tools configuration.
 

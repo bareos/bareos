@@ -122,7 +122,7 @@ directory. `dist/.build-env` is a test-runner artefact and is listed in
 - All focused tests need to pass before committing.
 - All tests (unit and systemtests) need to pass before pushing.
 - If possible, create constexpression compile-time tests for functions
-- All new functions need to have a test. Either a constexrpession compile-time test or a unit test.
+- All new functions need to have a test. Either a constexrpession compile-time test or a unit test. subdir `./docs/` is excluded from this rule.
 - Use c++20 when creating c++ code
 - Git commit header (subject line) must not exceed 60 chars
 - Git commit body should not have lines longer than 72 chars
