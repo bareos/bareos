@@ -63,20 +63,14 @@ TEST(BackupStartTime, IsAfterTheSecondInWhichTheLastBackupEnded)
 }
 
 TEST(BackupStartTime, DoesNotWaitWhenTheLastBackupEndedEarlier)
-{
-  EXPECT_TRUE(StartsInTheSameSecond("earlier", -1, "earlier"));
-}
+{ EXPECT_TRUE(StartsInTheSameSecond("earlier", -1, "earlier")); }
 
 TEST(BackupStartTime, DoesNotWaitForTheBackupOfAnotherClient)
-{
-  EXPECT_TRUE(StartsInTheSameSecond("client", 0, "other-client"));
-}
+{ EXPECT_TRUE(StartsInTheSameSecond("client", 0, "other-client")); }
 
 // The clock was set back after the last backup ended.
 TEST(BackupStartTime, DoesNotWaitForAnEndTimeInTheFuture)
-{
-  EXPECT_TRUE(StartsInTheSameSecond("future", 3600, "future"));
-}
+{ EXPECT_TRUE(StartsInTheSameSecond("future", 3600, "future")); }
 
 TEST(BackupStartTime, KeepsTheLatestEndTime)
 {
