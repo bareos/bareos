@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - stored: improves message search and readability [PR #2965]
 
+### Fixed
+- checkpoint-cancel-test: Wait for volume-change checkpoint [PR #3009]
+
 ## [25.1.3] - 2026-11-25
 
 ### Changed
@@ -2440,4 +2443,5 @@ If you want to migrate from your manually configured disk autochanger to simply 
 [PR #2945]: https://github.com/bareos/bareos/pull/2945
 [PR #2959]: https://github.com/bareos/bareos/pull/2959
 [PR #2965]: https://github.com/bareos/bareos/pull/2965
+[PR #3009]: https://github.com/bareos/bareos/pull/3009
 [unreleased]: https://github.com/bareos/bareos/tree/master
