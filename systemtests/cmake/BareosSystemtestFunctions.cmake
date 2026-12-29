@@ -642,6 +642,14 @@ macro(prepare_test_python)
 endmacro()
 
 macro(prepare_test test_name test_srcdir test_dir)
+  # Keep BASEPORT for this test's templates while reserving the next block.
+  get_property(BASEPORT GLOBAL PROPERTY SYSTEMTEST_NEXT_BASEPORT)
+  if("${BASEPORT}" STREQUAL "")
+    message(FATAL_ERROR "System test port allocator has not been initialized")
+  endif()
+  math(EXPR next_baseport "${BASEPORT} + 10")
+  set_property(GLOBAL PROPERTY SYSTEMTEST_NEXT_BASEPORT "${next_baseport}")
+
   # base directory for this test
   set(TEST_NAME "${test_name}")
   set(current_test_directory ${PROJECT_BINARY_DIR}/tests/${test_dir})
@@ -1070,9 +1078,8 @@ macro(create_enabled_systemtest prefix test_name test_srcdir test_dir
 )
   set(test_fullname "${prefix}${test_name}")
 
-  message(STATUS "✓ ${test_fullname} (baseport=${BASEPORT})")
-
   prepare_test(${test_name} ${test_srcdir} ${test_dir})
+  message(STATUS "✓ ${test_fullname} (baseport=${BASEPORT})")
   configurefilestosystemtest(
     "systemtests" "tests/${test_dir}" "*" @ONLY "tests/${test_srcdir}"
   )
@@ -1090,12 +1097,6 @@ macro(create_enabled_systemtest prefix test_name test_srcdir test_dir
   )
 
   add_systemtest_from_directory(${tests_dir}/${test_dir} "${test_fullname}")
-  # Increase global BASEPORT variable
-  math(EXPR BASEPORT "${BASEPORT} + 10")
-  set(BASEPORT
-      "${BASEPORT}"
-      PARENT_SCOPE
-  )
 endmacro()
 
 macro(create_systemtest prefix test_subdir)
@@ -1108,8 +1109,6 @@ macro(create_systemtest prefix test_subdir)
   #   * IGNORE_CONFIG_WARNINGS option
   #   * COMMENT "..." (optional)
   #
-  # Made as a macro, not as a function to be able to update BASEPORT.
-  #
   # cmake-format: on
   cmake_parse_arguments(
     ARG "DISABLED;IGNORE_CONFIG_WARNINGS;NO_GRPC" "COMMENT" "" ${ARGN}
@@ -1119,7 +1118,7 @@ macro(create_systemtest prefix test_subdir)
     add_disabled_systemtest(${prefix} ${test_subdir} "${ARG_COMMENT}")
   else()
     if("${test_basename}" IN_LIST TESTS_TO_SKIP)
-      message(STATUS "⛔ ${test_basename} (baseport=${BASEPORT}, SKIPPED)")
+      message(STATUS "⛔ ${test_basename} (SKIPPED)")
       add_disabled_systemtest(${prefix} ${test_subdir} "${ARG_COMMENT}")
     else()
       string(REGEX MATCH "^py3.*-fd" is_fd_python "${test_subdir}")

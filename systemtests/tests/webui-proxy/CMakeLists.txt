@@ -61,8 +61,3 @@ set_tests_properties(
 if(NOT ENABLE_BCONSOLE_PAM_TEST)
   set_tests_properties("${proxy_test_basename}:pam" PROPERTIES DISABLED TRUE)
 endif()
-math(EXPR BASEPORT "${BASEPORT} + 10")
-set(BASEPORT
-    "${BASEPORT}"
-    PARENT_SCOPE
-)

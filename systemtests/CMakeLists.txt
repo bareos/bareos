@@ -251,7 +251,16 @@ set(SYSTEMTEST_TIMEOUT
     CACHE STRING "Timeout for systemtests (in seconds)"
 )
 
-set(BASEPORT 30001)
+set_property(GLOBAL PROPERTY SYSTEMTEST_NEXT_BASEPORT 30001)
+
+add_test(
+  NAME cmake:systemtest-port-allocation
+  COMMAND
+    ${CMAKE_COMMAND} -S
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/port-allocation" -B
+    "${CMAKE_CURRENT_BINARY_DIR}/cmake-tests/port-allocation"
+    "-DSYSTEMTEST_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+)
 
 set(SYSTEMTEST_PREFIX "system:")
 
@@ -530,7 +539,6 @@ else()
       "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:cleanup"
       PROPERTIES RESOURCE_LOCK webui_vue_playwright_resource
     )
-    math(EXPR BASEPORT "${BASEPORT} + 10")
   endforeach()
   set(BAREOS_WEBUI_PROFILE "")
   set(BAREOS_WEBUI_USERNAME "")
@@ -645,8 +653,6 @@ else()
     PROPERTIES FIXTURES_CLEANUP "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}-fixture"
                TIMEOUT 60 COST 1.0
   )
-
-  math(EXPR BASEPORT "${BASEPORT} + 10")
 
   set(BAREOS_WEBUI_PROFILE "")
   set(BAREOS_WEBUI_USERNAME "")
