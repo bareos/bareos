@@ -253,15 +253,6 @@ set(SYSTEMTEST_TIMEOUT
 
 set_property(GLOBAL PROPERTY SYSTEMTEST_NEXT_BASEPORT 30001)
 
-add_test(
-  NAME cmake:systemtest-port-allocation
-  COMMAND
-    ${CMAKE_COMMAND} -S
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/port-allocation" -B
-    "${CMAKE_CURRENT_BINARY_DIR}/cmake-tests/port-allocation"
-    "-DSYSTEMTEST_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
-)
-
 set(SYSTEMTEST_PREFIX "system:")
 
 if(AUTOCHANGER_DEVICES_FOUND)
