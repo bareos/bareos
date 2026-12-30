@@ -62,6 +62,8 @@ if(NOT HAVE_WIN32
    AND NOT client-only
    AND NOT CMAKE_SYSTEM_NAME MATCHES "FreeBSD"
 )
+  add_subdirectory(http)
+  add_subdirectory(websocket)
   add_subdirectory(webui-proxy)
 endif()
 
