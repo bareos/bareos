@@ -79,4 +79,32 @@ describe('WebUI package build identity', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it('builds the WebUI without building the setup frontend', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'bareos-webui-build-'))
+    try {
+      const source = path.join(root, 'webui-vue')
+      const generated = path.join(source, 'src/generated')
+      const modules = path.join(root, 'cmake')
+      const setup = path.join(root, 'bareos-setup-vue')
+      const npm = path.join(root, 'npm')
+      const npmLog = path.join(root, 'npm.log')
+      mkdirSync(generated, { recursive: true })
+      mkdirSync(modules)
+      mkdirSync(setup)
+      cpSync(path.join(webuiRoot, 'build-dist.cmake'), path.join(source, 'build-dist.cmake'))
+      writeFileSync(path.join(generated, 'bareos-version.js.in'), '@BAREOS_FULL_VERSION@')
+      writeFileSync(path.join(modules, 'BareosVersionFromGit.cmake'), 'set(BAREOS_FULL_VERSION "test")\n')
+      writeFileSync(path.join(modules, 'BareosExtractVersionInfo.cmake'), '')
+      writeFileSync(path.join(setup, 'build-dist.cmake'), 'message(FATAL_ERROR "Unexpected setup build")\n')
+      writeFileSync(npm, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$WEBUI_NPM_LOG"\n', { mode: 0o755 })
+
+      execFileSync('cmake', [`-DNPM_EXECUTABLE=${npm}`, '-P', path.join(source, 'build-dist.cmake')], {
+        env: { ...process.env, WEBUI_NPM_LOG: npmLog },
+      })
+      expect(readFileSync(npmLog, 'utf8')).toContain(`run build -- --outDir ${path.join(source, 'dist')}`)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
