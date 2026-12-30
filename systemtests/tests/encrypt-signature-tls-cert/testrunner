@@ -24,6 +24,10 @@ setup_data
 
 start_test
 
+# Only files of at least two network buffers use the parallel pipeline.
+head -c 5000000 /dev/urandom >"${BackupDirectory}/large-random"
+seq 1000000 >"${BackupDirectory}/large-compressed.txt"
+
 cat <<END_OF_DATA >$tmp/bconcmds
 @$out ${NULL_DEV}
 messages
