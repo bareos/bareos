@@ -59,7 +59,8 @@ struct ReadSession {
 struct StoredJcrImpl {
   JobControlRecord* next_dev{}; /**< Next JobControlRecord attached to device */
   JobControlRecord* prev_dev{}; /**< Previous JobControlRecord attached to device */
-  pthread_cond_t job_end_wait = PTHREAD_COND_INITIALIZER;   /**< Wait for Job to end */
+  synchronized<bool> job_ended;         /**< Set when the session ended */
+  std::condition_variable job_end_wait; /**< Wait for Job to end */
   synchronized<bool> client_available;
   std::condition_variable job_start_wait; /**< Wait for Client (FD/SD) to start Job */
   storagedaemon::DeviceControlRecord* read_dcr{}; /**< Device context for reading */
