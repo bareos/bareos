@@ -251,7 +251,7 @@ set(SYSTEMTEST_TIMEOUT
     CACHE STRING "Timeout for systemtests (in seconds)"
 )
 
-set(BASEPORT 30001)
+set_property(GLOBAL PROPERTY SYSTEMTEST_NEXT_BASEPORT 30001)
 
 set(SYSTEMTEST_PREFIX "system:")
 
@@ -530,7 +530,6 @@ else()
       "${WEBUI_VUE_TEST_PREFIX}${TEST_NAME}:cleanup"
       PROPERTIES RESOURCE_LOCK webui_vue_playwright_resource
     )
-    math(EXPR BASEPORT "${BASEPORT} + 10")
   endforeach()
   set(BAREOS_WEBUI_PROFILE "")
   set(BAREOS_WEBUI_USERNAME "")
