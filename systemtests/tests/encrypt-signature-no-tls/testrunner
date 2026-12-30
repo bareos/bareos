@@ -4,7 +4,8 @@ set -o pipefail
 set -u
 #
 # Run a simple backup
-#   then restore it.
+#   then restore it
+#   and extract it with bextract, using the keys of the client or the master.
 #
 TestName="$(basename "$(pwd)")"
 export TestName
@@ -51,4 +52,29 @@ check_for_zombie_jobs storage=File
 
 check_two_logs
 check_restore_diff "${BackupDirectory}"
+
+pki_dir="${PROJECT_SOURCE_DIR}/pki"
+cat "${pki_dir}/master.key" "${pki_dir}/master.cert" >"$tmp/master.pem"
+
+for keypair in "${pki_dir}/fd.pem" "$tmp/master.pem"; do
+  rm -rf "$tmp/bareos-restores"
+  mkdir -p "$tmp/bareos-restores"
+  if ! run_bextract -V TestVolume001 -k "$keypair" FileStorage "$tmp/bareos-restores"; then
+    set_error "bextract with key $keypair failed"
+  fi
+  check_restore_diff "${BackupDirectory}"
+done
+
+# Without a key bextract has to fail and must not leave empty files behind.
+rm -rf "$tmp/bareos-restores"
+mkdir -p "$tmp/bareos-restores"
+if run_bextract -V TestVolume001 FileStorage "$tmp/bareos-restores"; then
+  set_error "bextract without a key did not fail"
+fi
+expect_grep "No decryption key given" "$tmp/bextract.out" \
+  "bextract did not report the missing key"
+if [ -n "$(find "$tmp/bareos-restores" -type f)" ]; then
+  set_error "bextract without a key created files"
+fi
+
 end_test
