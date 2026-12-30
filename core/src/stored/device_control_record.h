@@ -77,7 +77,6 @@ class DeviceControlRecord {
  private:
   VolumeWriteAvailability CheckVolumeUse(bool for_write);
   bool dev_locked_{};              /**< Set if dev already locked */
-  int dev_lock_{};                 /**< Non-zero if rLock already called */
   bool reserved_{};                /**< Set if reserved device */
   bool found_in_use_{};            /**< Set if a volume found in use */
   bool append_volume_busy_{};      /**< Set if appendable volume is busy elsewhere */
@@ -86,7 +85,6 @@ class DeviceControlRecord {
  public:
   JobControlRecord* jcr{};         /**< Pointer to JobControlRecord */
   pthread_mutex_t mutex_ = PTHREAD_MUTEX_INITIALIZER;  /**< Access control */
-  pthread_mutex_t r_mutex = PTHREAD_MUTEX_INITIALIZER; /**< rLock pre-mutex */
   Device* dev{};          /**< Pointer to device */
   DeviceResource* device_resource{};    /**< Pointer to device resource */
   DeviceBlock* block{};            /**< Pointer to current block */
@@ -146,8 +144,6 @@ class DeviceControlRecord {
   bool IsDevLocked() { return dev_locked_; }
   bool IsWriting() const { return will_write_; }
 
-  void IncDevLock() { dev_lock_++; }
-  void DecDevLock() { dev_lock_--; }
   bool FoundInUse() const { return found_in_use_; }
   bool AppendVolumeBusy() const { return append_volume_busy_; }
 
@@ -176,8 +172,6 @@ class DeviceControlRecord {
 
   // Methods in lock.c
   void dblock(int why);
-  void mLock(bool locked);
-  void mUnlock();
 
   // Methods in record.c
   bool WriteRecord();
@@ -192,7 +186,7 @@ class DeviceControlRecord {
   VolumeWriteAvailability Can_i_write_volume();
 
   // Methods in mount.c
-  bool MountNextWriteVolume();
+  bool MountNextWriteVolume(bool current_job_is_writer = false);
   bool MountNextReadVolume();
   void MarkVolumeInError();
   void mark_volume_not_inchanger();
@@ -200,7 +194,7 @@ class DeviceControlRecord {
   bool find_a_volume();
   bool is_eod_valid();
   int CheckVolumeLabel(bool& ask, bool& autochanger);
-  void ReleaseVolume();
+  bool ReleaseVolume();
   void DoSwapping(bool IsWriting);
   bool DoUnload();
   bool DoLoad(bool IsWriting);
