@@ -298,15 +298,15 @@ describe('jobs aggregate helpers', () => {
     })
   })
 
-  it('merges multi-status jobs across multiple directors', async () => {
+  it('queries combined statuses and sorts complete results across directors', async () => {
     const loading = fetchAggregatedJobsPage(
       {
         username: 'admin',
         password: 'secret',
       },
       ['prod-a', 'prod-b'],
-      { page: 1, rowsPerPage: 3 },
-      ['f', 'E']
+      { page: 2, rowsPerPage: 2 },
+      ['f', 'E', 'e']
     )
 
     const socketA = FakeWebSocket.instances[0]
@@ -316,8 +316,8 @@ describe('jobs aggregate helpers', () => {
     socketA.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
     socketB.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
     await vi.waitFor(() => {
-      expect(socketA.sent).toHaveLength(6)
-      expect(socketB.sent).toHaveLength(6)
+      expect(socketA.sent).toHaveLength(3)
+      expect(socketB.sent).toHaveLength(3)
     })
 
     const socketCommands = (socket) => new Map(
@@ -333,30 +333,16 @@ describe('jobs aggregate helpers', () => {
     socketA.onmessage?.({
       data: JSON.stringify({
         type: 'response',
-        id: commandsA.get('list jobs count jobstatus=f'),
-        data: { jobs: [{ count: '1' }] },
-      }),
-    })
-    socketA.onmessage?.({
-      data: JSON.stringify({
-        type: 'response',
-        id: commandsA.get('list jobs count jobstatus=E'),
-        data: { jobs: [{ count: '1' }] },
+        id: commandsA.get('list jobs count jobstatus=f,E,e'),
+        data: { jobs: [{ count: '3' }] },
       }),
     })
 
     socketB.onmessage?.({
       data: JSON.stringify({
         type: 'response',
-        id: commandsB.get('list jobs count jobstatus=f'),
-        data: { jobs: [{ count: '1' }] },
-      }),
-    })
-    socketB.onmessage?.({
-      data: JSON.stringify({
-        type: 'response',
-        id: commandsB.get('list jobs count jobstatus=E'),
-        data: { jobs: [{ count: '1' }] },
+        id: commandsB.get('list jobs count jobstatus=f,E,e'),
+        data: { jobs: [{ count: '3' }] },
       }),
     })
     socketA.onmessage?.({
@@ -377,27 +363,22 @@ describe('jobs aggregate helpers', () => {
         },
       }),
     })
+    await vi.waitFor(() => {
+      expect(socketA.sent).toHaveLength(4)
+      expect(socketB.sent).toHaveLength(4)
+    })
     const jobsCommandsA = socketCommands(socketA)
     const jobsCommandsB = socketCommands(socketB)
 
     socketA.onmessage?.({
       data: JSON.stringify({
         type: 'response',
-        id: jobsCommandsA.get('llist jobs reverse limit=3 offset=0 jobstatus=f'),
+        id: jobsCommandsA.get('llist jobs reverse limit=3 offset=0 jobstatus=f,E,e'),
         data: {
           jobs: [
             { jobid: '31', name: 'failed-a', clientname: 'fd-a', jobstatus: 'f', starttime: '2026-04-29 10:00:00' },
-          ],
-        },
-      }),
-    })
-    socketA.onmessage?.({
-      data: JSON.stringify({
-        type: 'response',
-        id: jobsCommandsA.get('llist jobs reverse limit=3 offset=0 jobstatus=E'),
-        data: {
-          jobs: [
             { jobid: '30', name: 'error-a', clientname: 'fd-a', jobstatus: 'E', starttime: '2026-04-29 09:00:00' },
+            { jobid: '32', name: 'nonfatal-a', clientname: 'fd-a', jobstatus: 'e', starttime: '', endtime: '2026-04-29 14:00:00' },
           ],
         },
       }),
@@ -405,21 +386,12 @@ describe('jobs aggregate helpers', () => {
     socketB.onmessage?.({
       data: JSON.stringify({
         type: 'response',
-        id: jobsCommandsB.get('llist jobs reverse limit=3 offset=0 jobstatus=f'),
+        id: jobsCommandsB.get('llist jobs reverse limit=3 offset=0 jobstatus=f,E,e'),
         data: {
           jobs: [
             { jobid: '41', name: 'failed-b', clientname: 'fd-b', jobstatus: 'f', starttime: '2026-04-29 12:00:00' },
-          ],
-        },
-      }),
-    })
-    socketB.onmessage?.({
-      data: JSON.stringify({
-        type: 'response',
-        id: jobsCommandsB.get('llist jobs reverse limit=3 offset=0 jobstatus=E'),
-        data: {
-          jobs: [
             { jobid: '40', name: 'error-b', clientname: 'fd-b', jobstatus: 'E', starttime: '2026-04-29 11:00:00' },
+            { jobid: '42', name: 'nonfatal-b', clientname: 'fd-b', jobstatus: 'e', starttime: '2026-04-29 13:00:00' },
           ],
         },
       }),
@@ -429,10 +401,111 @@ describe('jobs aggregate helpers', () => {
       jobs: [
         expect.objectContaining({ scopeKey: 'prod-b:41', director: 'prod-b', id: 41, status: 'f' }),
         expect.objectContaining({ scopeKey: 'prod-b:40', director: 'prod-b', id: 40, status: 'E' }),
-        expect.objectContaining({ scopeKey: 'prod-a:31', director: 'prod-a', id: 31, status: 'f' }),
       ],
-      totalJobs: 4,
+      totalJobs: 6,
       directorErrors: [],
+    })
+  })
+
+  it('excludes a director when its count fails even if its list succeeds', async () => {
+    const loading = fetchAggregatedJobsPage(
+      { username: 'admin', password: 'secret' },
+      ['prod-a', 'prod-b'],
+      { page: 1, rowsPerPage: 2 },
+      'T'
+    )
+    const [socketA, socketB] = FakeWebSocket.instances
+    for (const socket of [socketA, socketB]) {
+      socket.open()
+      socket.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
+    }
+    await vi.waitFor(() => {
+      expect(socketA.sent).toHaveLength(4)
+      expect(socketB.sent).toHaveLength(4)
+    })
+
+    for (const [socket, fails] of [[socketA, true], [socketB, false]]) {
+      const commands = new Map(socket.sent.slice(1).map((payload) => {
+        const command = JSON.parse(payload)
+        return [command.command, command.id]
+      }))
+      socket.onmessage?.({ data: JSON.stringify({
+        type: 'response',
+        id: commands.get('llist jobs reverse limit=2 offset=0 jobstatus=T'),
+        data: { jobs: [{ jobid: fails ? '10' : '20', jobstatus: 'T' }] },
+      }) })
+      socket.onmessage?.({ data: JSON.stringify({
+        type: fails ? 'error' : 'response',
+        id: commands.get('list jobs count jobstatus=T'),
+        message: 'Count failed',
+        data: { jobs: [{ count: '1' }] },
+      }) })
+      socket.onmessage?.({ data: JSON.stringify({
+        type: 'response',
+        id: commands.get('status director'),
+        data: { running: [] },
+      }) })
+    }
+
+    await expect(loading).resolves.toEqual({
+      jobs: [expect.objectContaining({ scopeKey: 'prod-b:20' })],
+      totalJobs: 1,
+      directorErrors: [{ director: 'prod-a', message: 'Count failed' }],
+    })
+  })
+
+  it('searches and sorts combined statuses while reporting a failed director', async () => {
+    const loading = fetchAggregatedJobsPage(
+      { username: 'admin', password: 'secret' },
+      ['prod-a', 'prod-b'],
+      { page: 1, rowsPerPage: 1, sortBy: 'name', descending: false },
+      ['E', 'e', 'f', 'T'],
+      '', '', '', '', 'needle'
+    )
+    const [socketA, socketB] = FakeWebSocket.instances
+    for (const socket of [socketA, socketB]) {
+      socket.open()
+      socket.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) })
+    }
+    await vi.waitFor(() => {
+      expect(socketA.sent).toHaveLength(3)
+      expect(socketB.sent).toHaveLength(3)
+    })
+    const commands = (socket) => new Map(socket.sent.slice(1).map((payload) => {
+      const command = JSON.parse(payload)
+      return [command.command, command.id]
+    }))
+    const countCommand = 'list jobs count jobstatus=E,e,f,T'
+    for (const [socket, fails] of [[socketA, false], [socketB, true]]) {
+      const ids = commands(socket)
+      socket.onmessage?.({ data: JSON.stringify({
+        type: fails ? 'error' : 'response',
+        id: ids.get(countCommand),
+        message: 'Count failed',
+        data: { jobs: [{ count: '3' }] },
+      }) })
+      socket.onmessage?.({ data: JSON.stringify({
+        type: 'response',
+        id: ids.get('status director'),
+        data: { running: [] },
+      }) })
+    }
+    await vi.waitFor(() => expect(socketA.sent).toHaveLength(4))
+    expect(socketB.sent).toHaveLength(3)
+    const listCommand = 'llist jobs reverse limit=3 offset=0 jobstatus=E,e,f,T'
+    socketA.onmessage?.({ data: JSON.stringify({
+      type: 'response',
+      id: commands(socketA).get(listCommand),
+      data: { jobs: [
+        { jobid: '1', name: 'needle-z', jobstatus: 'f' },
+        { jobid: '2', name: 'other', jobstatus: 'T' },
+        { jobid: '3', name: 'needle-a', jobstatus: 'E' },
+      ] },
+    }) })
+    await expect(loading).resolves.toEqual({
+      jobs: [expect.objectContaining({ scopeKey: 'prod-a:3', name: 'needle-a' })],
+      totalJobs: 2,
+      directorErrors: [{ director: 'prod-b', message: 'Count failed' }],
     })
   })
 

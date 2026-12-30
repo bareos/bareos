@@ -29,6 +29,9 @@ import {
   buildListJobCommand,
   buildListJobsCommand,
   buildListJobsCountCommand,
+  countJobsByStatus,
+  FAILED_JOB_STATUS_FILTER,
+  failedJobStatuses,
   buildRerunJobCommand,
   buildRunJobCommand,
   buildSetJobEnabledCommand,
@@ -39,8 +42,10 @@ import {
   encodeJobsLevelFilters,
   encodeJobsStatusFilters,
   encodeJobsTypeFilters,
+  expandJobStatusFilters,
   filterJobsBySearch,
   filterJobsTextOptions,
+  groupJobStatusFilters,
   normaliseJobId,
   normaliseJobLevelFilter,
   normaliseJobLevelFilters,
@@ -59,6 +64,7 @@ import {
   resolveJobDetailsDirectorOrigin,
   resolveJobDetailsRestoreOrigin,
   resolveJobDetailsVolumeOrigin,
+  resolveJobStatusInfo,
   resolveJobsClientQuery,
   resolveJobsJobQuery,
   resolveJobsLevelFilters,
@@ -92,11 +98,54 @@ describe('job restore location', () => {
 })
 
 describe('jobs filter helpers', () => {
+  it('groups failure statuses for display and expands them for queries', () => {
+    expect(groupJobStatusFilters(['T', 'f', 'E', 'e', 'W']))
+      .toEqual(['T', FAILED_JOB_STATUS_FILTER, 'W'])
+    expect(expandJobStatusFilters(['T', FAILED_JOB_STATUS_FILTER, 'W']))
+      .toEqual(['T', 'E', 'e', 'f', 'W'])
+    expect(expandJobStatusFilters(['f'])).toEqual(['E', 'e', 'f'])
+    expect(expandJobStatusFilters(['E', 'e', 'f'])).toEqual(['E', 'e', 'f'])
+    expect(expandJobStatusFilters(null)).toEqual([])
+  })
+
   it('accepts supported job status filters only', () => {
     expect(normaliseJobStatusFilter('T')).toBe('T')
     expect(normaliseJobStatusFilter('R')).toBe('R')
+    expect(normaliseJobStatusFilter('e')).toBe('e')
     expect(normaliseJobStatusFilter('successful')).toBe('')
     expect(normaliseJobStatusFilter(undefined)).toBe('')
+  })
+
+  it('counts all failure statuses and preserves their distinct meanings', () => {
+    const jobs = [
+      { status: 'E' },
+      { status: 'e' },
+      { status: 'f' },
+      { status: 'T' },
+      { status: 'W' },
+    ]
+
+    expect(countJobsByStatus(jobs, failedJobStatuses)).toBe(3)
+    expect(failedJobStatuses.map(resolveJobStatusInfo)).toEqual([
+      { label: 'Terminated with errors', color: 'negative', translate: true },
+      { label: 'Non-fatal error', color: 'negative', translate: true },
+      { label: 'Fatal error', color: 'negative', translate: true },
+    ])
+    expect(resolveJobStatusInfo('OK')).toEqual({
+      label: 'OK',
+      color: 'positive',
+      translate: false,
+    })
+    expect(resolveJobStatusInfo('T')).toEqual({
+      label: 'OK',
+      color: 'positive',
+      translate: false,
+    })
+    expect(resolveJobStatusInfo('unknown')).toEqual({
+      label: 'unknown',
+      color: 'grey',
+      translate: false,
+    })
   })
 
   it('accepts supported job level filters only', () => {
@@ -191,9 +240,9 @@ describe('jobs filter helpers', () => {
   })
 
   it('normalizes and encodes multi-status filters', () => {
-    expect(normaliseJobStatusFilters('f,E,f,invalid')).toEqual(['f', 'E'])
+    expect(normaliseJobStatusFilters('f,E,e,f,invalid')).toEqual(['f', 'E', 'e'])
     expect(normaliseJobStatusFilters(['R', 'A', 'R', 'invalid'])).toEqual(['R', 'A'])
-    expect(encodeJobsStatusFilters(['f', 'E', 'f'])).toBe('f,E')
+    expect(encodeJobsStatusFilters(['f', 'E', 'e', 'f'])).toBe('f,E,e')
   })
 
   it('normalizes and encodes multi-level filters', () => {
@@ -297,6 +346,10 @@ describe('jobs filter helpers', () => {
     expect(withJobsStatusFilterQuery({ search: 'Backup' }, ['f', 'E'])).toEqual({
       search: 'Backup',
       status: 'f,E',
+    })
+    expect(withJobsStatusFilterQuery({ search: 'Backup' }, failedJobStatuses)).toEqual({
+      search: 'Backup',
+      status: 'E,e,f',
     })
     expect(withJobsStatusFilterQuery({ search: 'Backup', status: 'T' }, '')).toEqual({
       search: 'Backup',

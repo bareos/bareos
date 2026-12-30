@@ -180,10 +180,11 @@ export async function fetchAggregatedJobsPage(
   const offset = Math.max(0, (page - 1) * rowsPerPage)
   const fetchLimit = offset + rowsPerPage
   const statusFilters = normaliseJobStatusFilters(statusFilter)
-  const filters = statusFilters.length > 0 ? statusFilters : ['']
   const useDefaultSorting = usesDefaultJobsSorting(pagination)
   const normalizedSearchTerm = normaliseJobsSearchTerm(searchTerm)
-  const fetchAllJobs = rowsPerPage === 0 || !useDefaultSorting || normalizedSearchTerm !== ''
+  // Director ordering cannot resolve client-side timestamp fallbacks and ties.
+  const fetchAllJobs = rowsPerPage === 0 || !useDefaultSorting
+    || normalizedSearchTerm !== '' || statusFilters.length > 1
 
   const results = await Promise.allSettled(directors.map(async (director) => {
     const client = await createDirectorCommandClient({
@@ -192,102 +193,65 @@ export async function fetchAggregatedJobsPage(
     })
 
     try {
-      let jobsResults
-      let countResults
+      let jobsResult
+      let countResult
       let directorStatusResult
 
       if (useDefaultSorting && !fetchAllJobs) {
-        [jobsResults, countResults, directorStatusResult] = await Promise.all([
-          Promise.allSettled(filters.map(currentStatusFilter => (
-            client.call(buildListJobsCommand({
-              limit: fetchLimit,
-              offset: 0,
-              statusFilter: currentStatusFilter,
-              levelFilter,
-              typeFilter,
-              jobFilter,
-              clientFilter,
-            }))
-          ))),
-          Promise.allSettled(filters.map(currentStatusFilter => (
-            client.call(buildListJobsCountCommand({
-              statusFilter: currentStatusFilter,
-              levelFilter,
-              typeFilter,
-              jobFilter,
-              clientFilter,
-            }))
-          ))),
+        [jobsResult, countResult, directorStatusResult] = await Promise.all([
+          client.call(buildListJobsCommand({
+            limit: fetchLimit,
+            offset: 0,
+            statusFilter: statusFilters,
+            levelFilter,
+            typeFilter,
+            jobFilter,
+            clientFilter,
+          })),
+          client.call(buildListJobsCountCommand({
+            statusFilter: statusFilters,
+            levelFilter,
+            typeFilter,
+            jobFilter,
+            clientFilter,
+          })),
           Promise.allSettled([client.call('status director')]),
         ])
       } else {
-        [countResults, directorStatusResult] = await Promise.all([
-          Promise.allSettled(filters.map(currentStatusFilter => (
-            client.call(buildListJobsCountCommand({
-              statusFilter: currentStatusFilter,
-              levelFilter,
-              typeFilter,
-              jobFilter,
-              clientFilter,
-            }))
-          ))),
+        [countResult, directorStatusResult] = await Promise.all([
+          client.call(buildListJobsCountCommand({
+            statusFilter: statusFilters,
+            levelFilter,
+            typeFilter,
+            jobFilter,
+            clientFilter,
+          })),
           Promise.allSettled([client.call('status director')]),
         ])
-
-        jobsResults = await Promise.allSettled(filters.map((currentStatusFilter, index) => {
-          const countResult = countResults[index]
-          if (countResult?.status === 'fulfilled') {
-            const count = numberValue(directorCollection(countResult.value?.jobs)[0]?.count)
-            if (count === 0) {
-              return Promise.resolve({ jobs: [] })
-            }
-
-            return client.call(buildListJobsCommand({
-              limit: fetchAllJobs ? count : fetchLimit,
-              offset: 0,
-              statusFilter: currentStatusFilter,
-              levelFilter,
-              typeFilter,
-              jobFilter,
-              clientFilter,
-            }))
-          }
-
-          return client.call(buildListJobsCommand({
-            limit: fetchLimit,
+        const count = numberValue(directorCollection(countResult?.jobs)[0]?.count)
+        jobsResult = count === 0
+          ? { jobs: [] }
+          : await client.call(buildListJobsCommand({
+            limit: count,
             offset: 0,
-            statusFilter: currentStatusFilter,
+            statusFilter: statusFilters,
             levelFilter,
             typeFilter,
             jobFilter,
             clientFilter,
           }))
-        }))
       }
 
-      const rejectedJobsResult = jobsResults.find(result => result.status === 'rejected')
-      if (rejectedJobsResult?.status === 'rejected') {
-        throw rejectedJobsResult.reason
-      }
-
-      const jobs = sortJobsByPagination(overlayRuntimeStatuses(jobsResults.flatMap((result) => (
-        result.status === 'fulfilled'
-          ? decorateJobs(result.value?.jobs, director)
-          : []
-      )), decorateRuntimeJobs(
+      const runtimeJobs = decorateRuntimeJobs(
         directorStatusResult[0]?.status === 'fulfilled'
           ? directorStatusResult[0].value?.running
           : []
-      )), pagination)
-      const count = countResults.reduce((sum, result, index) => (
-        sum + (
-          result.status === 'fulfilled'
-            ? numberValue(directorCollection(result.value?.jobs)[0]?.count)
-            : numberValue(directorCollection(
-              jobsResults[index]?.status === 'fulfilled' ? jobsResults[index].value?.jobs : []
-            ).length)
-        )
-      ), 0)
+      )
+      const jobs = sortJobsByPagination(
+        overlayRuntimeStatuses(decorateJobs(jobsResult?.jobs, director), runtimeJobs),
+        pagination
+      )
+      const count = numberValue(directorCollection(countResult?.jobs)[0]?.count)
 
       return {
         director,
