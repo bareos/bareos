@@ -38,6 +38,8 @@ import socket
 import hashlib
 import re
 import traceback
+import base64
+import http.cookies
 from sys import version_info
 import urllib3
 import requests
@@ -47,9 +49,9 @@ try:
 except ImportError:
     from six.moves import configparser
 
+import pyVmomi
 from pyVim.connect import SmartConnect, Disconnect
-from pyVmomi import vim
-from pyVmomi import vmodl
+from pyVmomi import VmomiSupport, vim, vmodl
 import pyVim.task
 
 # Try import pyVmomi 9.x first and fallback to old method
@@ -57,6 +59,10 @@ try:
     from pyVmomi.VmomiJSONEncoder import VmomiJSONEncoder
 except ImportError:
     from pyVmomi.VmomiSupport import VmomiJSONEncoder
+
+# pyVmomi only base64 encodes values of this type when serializing SOAP
+# requests. Plain bytes would be treated as text and fail to decode.
+from pyVmomi.VmomiSupport import binary
 
 # if OrderedDict is not available from collection (eg. SLES11),
 # the additional package python-ordereddict must be used
@@ -1240,6 +1246,244 @@ class BareosFdPluginVMware(BareosFdPluginBaseclass.BareosFdPluginBaseclass):
         return self.current_object_index
 
 
+class BareosVMwareSPBM(object):
+    """
+    Helper for VMware Storage Policy-Based Management (SPBM).
+
+    SPBM uses a separate endpoint (/pbm/sdk), but the session of the vSphere
+    API connection can be reused. It is required to determine and preserve the
+    storage policies of encrypted VMs and their disks, because an encrypted VM
+    home can only be created with an encryption storage policy.
+    """
+
+    def __init__(self, vadp):
+        self.vadp = vadp
+        self.profile_manager = None
+
+    def reset(self):
+        self.profile_manager = None
+
+    def _get_profile_manager(self):
+        """
+        Return the vSphere Storage Policy (SPBM) ProfileManager.
+
+        PBM is a separate endpoint, but the session established for the
+        vSphere API can be reused by passing its session cookie. Returns None
+        when the Storage Policy API is unavailable.
+        """
+        if not hasattr(pyVmomi, "pbm"):
+            bareosfd.DebugMessage(
+                100,
+                "Storage Policy API (pbm) is not available in this pyVmomi version\n",
+            )
+            return None
+
+        if self.profile_manager is not None:
+            return self.profile_manager
+
+        try:
+            vpxd_stub = self.vadp.si._stub
+            session_cookie = None
+            cookie_match = re.search(
+                r'vmware_soap_session="?([^";]+)"?',
+                getattr(vpxd_stub, "cookie", "") or "",
+            )
+            if cookie_match:
+                session_cookie = cookie_match.group(1)
+
+            http_context = VmomiSupport.GetHttpContext()
+            request_context = VmomiSupport.GetRequestContext()
+            if session_cookie:
+                cookie = http.cookies.SimpleCookie()
+                cookie["vmware_soap_session"] = session_cookie
+                http_context["cookies"] = cookie
+                request_context["vcSessionCookie"] = session_cookie
+
+            ssl_context = None
+            try:
+                ssl_context = vpxd_stub.schemeArgs.get("context")
+            except AttributeError:
+                pass
+            if ssl_context is None and self.vadp.options.get("verifyssl") != "yes":
+                ssl_context = ssl._create_unverified_context()
+
+            # Reuse the host and port of the existing vSphere connection. The
+            # stub host is stored as "host:port" (or "[ipv6]:port").
+            pbm_host = self.vadp.options["vcserver"]
+            pbm_port = 443
+            stub_host = getattr(vpxd_stub, "host", None)
+            if stub_host:
+                if stub_host.startswith("["):
+                    pbm_host = stub_host[1 : stub_host.index("]")]
+                elif ":" in stub_host:
+                    pbm_host = stub_host.rsplit(":", 1)[0]
+                else:
+                    pbm_host = stub_host
+            pbm_port = getattr(vpxd_stub, "port", pbm_port)
+
+            pbm_stub = pyVmomi.SoapStubAdapter(
+                host=pbm_host,
+                port=pbm_port,
+                version="pbm.version.version1",
+                path="/pbm/sdk",
+                poolSize=0,
+                sslContext=ssl_context,
+            )
+            pbm_si = pyVmomi.pbm.ServiceInstance("ServiceInstance", pbm_stub)
+            self.profile_manager = pbm_si.RetrieveContent().profileManager
+            return self.profile_manager
+        except Exception as pbm_exception:
+            bareosfd.DebugMessage(
+                100,
+                "_get_profile_manager(): Failed to connect to the Storage Policy API: %s\n"
+                % str(pbm_exception),
+            )
+            return None
+
+    def _get_associated_profile_id(self, object_type, key):
+        """
+        Get the storage profile associated with a VM or virtual disk.
+        """
+        profile_manager = self._get_profile_manager()
+        if profile_manager is None:
+            return None
+
+        try:
+            entity = pyVmomi.pbm.ServerObjectRef()
+            entity.objectType = object_type
+            entity.key = key
+            profile_ids = profile_manager.QueryAssociatedProfile(entity)
+            if profile_ids:
+                return profile_ids[0].uniqueId
+        except Exception as profile_exception:
+            bareosfd.DebugMessage(
+                100,
+                "_get_associated_profile_id(%s, %s): %s\n"
+                % (object_type, key, str(profile_exception)),
+            )
+
+        return None
+
+    def get_vm_storage_profiles(self, vm):
+        """
+        Get the home and per-disk storage profile IDs of the VM.
+
+        The home profile is required to recreate an encrypted VM, because an
+        encrypted VM home can only be created with an encryption storage
+        policy. The per-disk profiles are used to recreate encrypted disks with
+        the same policy as at backup time.
+        """
+        home_profile_id = None
+        disk_profile_ids = {}
+
+        if vm is None:
+            return home_profile_id, disk_profile_ids
+
+        home_profile_id = self._get_associated_profile_id(
+            "virtualMachine", vm._moId
+        )
+        for device in vm.config.hardware.device:
+            if not isinstance(device, vim.vm.device.VirtualDisk):
+                continue
+            profile_id = self._get_associated_profile_id(
+                "virtualDiskId", "%s:%s" % (vm._moId, device.key)
+            )
+            if profile_id:
+                disk_profile_ids[str(device.key)] = profile_id
+
+        return home_profile_id, disk_profile_ids
+
+    def storage_profile_exists(self, profile_id):
+        """
+        Check whether a storage profile exists on the target vCenter.
+        """
+        profile_manager = self._get_profile_manager()
+        if profile_manager is None:
+            # Without the Storage Policy API the profile cannot be validated,
+            # keep the captured ID and let vCenter decide.
+            return True
+
+        try:
+            profile = pyVmomi.pbm.profile.ProfileId()
+            profile.uniqueId = profile_id
+            return bool(profile_manager.RetrieveContent(profileIds=[profile]))
+        except Exception as profile_exception:
+            bareosfd.DebugMessage(
+                100,
+                "storage_profile_exists(%s): %s\n"
+                % (profile_id, str(profile_exception)),
+            )
+
+        return False
+
+    def find_encryption_storage_profile_id(self):
+        """
+        Find a storage profile that enables VM encryption.
+
+        This is used for backups that were created before the VM storage
+        profile was saved in vm_metadata.json.
+        """
+        profile_manager = self._get_profile_manager()
+        if profile_manager is None:
+            return None
+
+        try:
+            resource_type = pyVmomi.pbm.profile.ResourceType(resourceType="STORAGE")
+            profile_ids = profile_manager.QueryProfile(
+                resourceType=resource_type, profileCategory="REQUIREMENT"
+            )
+            if not profile_ids:
+                return None
+
+            profiles = profile_manager.RetrieveContent(profileIds=profile_ids)
+            # The bundled encryption policy has a well known name. Check it
+            # first so that environments where its capability metadata differs
+            # from the expected encryption capability still work.
+            for profile in profiles:
+                if profile.name == "VM Encryption Policy":
+                    return profile.profileId.uniqueId
+
+            encryption_profiles = [
+                profile
+                for profile in profiles
+                if self._profile_enables_encryption(profile)
+            ]
+            if encryption_profiles:
+                return encryption_profiles[0].profileId.uniqueId
+        except Exception as profile_exception:
+            bareosfd.DebugMessage(
+                100,
+                "find_encryption_storage_profile_id(): %s\n"
+                % str(profile_exception),
+            )
+
+        return None
+
+    def _profile_enables_encryption(self, profile):
+        """
+        Check whether a storage profile contains an encryption capability.
+        """
+        try:
+            sub_profiles = profile.constraints.subProfiles
+        except AttributeError:
+            return False
+
+        for sub_profile in sub_profiles:
+            for capability in sub_profile.capability:
+                namespace = (capability.id.namespace or "").lower()
+                capability_id = capability.id.id or ""
+                if "vmwarevmcrypt" in namespace:
+                    return True
+                if "vmwarevmcrypt" in capability_id.lower():
+                    return True
+                # Built-in vSphere encryption capability used by the default
+                # "VM Encryption Policy".
+                if capability_id == "ad5a249d-cbc2-43af-9366-694d7664fa52":
+                    return True
+
+        return False
+
+
 class BareosVADPWrapper(object):
     """
     VADP specific class.
@@ -1248,6 +1492,7 @@ class BareosVADPWrapper(object):
     def __init__(self):
         self.si = None
         self.si_last_keepalive = None
+        self.spbm = BareosVMwareSPBM(self)
         self.vm = None
         self.create_snap_task = None
         self.create_snap_result = None
@@ -1316,6 +1561,7 @@ class BareosVADPWrapper(object):
             "connect_vmware(): connecting server %s\n" % (self.options["vcserver"]),
         )
 
+        self.spbm.reset()
         retry_no_ssl = False
 
         try:
@@ -1545,7 +1791,8 @@ class BareosVADPWrapper(object):
             % (StringCodec.encode(self.vm.name)),
         )
 
-        self.vmconfig2json()
+        if not self.vmconfig2json():
+            return bareosfd.bRC_Error
         self.check_vmconfig_backup()
 
         bareosfd.DebugMessage(
@@ -1944,6 +2191,9 @@ class BareosVADPWrapper(object):
 
         config_info = json.loads(self.restore_vm_config_json)
 
+        if self.restore_vm_metadata is None and self.restore_vm_metadata_json:
+            self.restore_vm_metadata = json.loads(self.restore_vm_metadata_json)
+
         if self.options.get("restore_datastore"):
             datastore_name = self.options["restore_datastore"]
 
@@ -1953,7 +2203,50 @@ class BareosVADPWrapper(object):
         # prevent from duplicate UUID
         self.check_uuid(config_info)
 
-        transformer = BareosVmConfigInfoToSpec(config_info, vadp=self)
+        vm_profile_id = None
+        disk_profile_ids = {}
+        if self.restore_vm_metadata:
+            vm_profile_id = self.restore_vm_metadata.get("vm_profile_id")
+            disk_profile_ids = self.restore_vm_metadata.get("disk_profile_ids") or {}
+
+        # Encrypted VMs require an encryption storage policy for the VM home.
+        # Backups created before the profile was stored in vm_metadata.json do
+        # not contain it, and a captured profile may not exist on the target
+        # vCenter, so try to find an encryption capable profile in these cases.
+        if config_info.get("keyId"):
+            if vm_profile_id and not self.spbm.storage_profile_exists(vm_profile_id):
+                bareosfd.JobMessage(
+                    bareosfd.M_WARNING,
+                    "Storage profile %s used by the backed up VM does not exist "
+                    "on the target vCenter, searching for an encryption profile\n"
+                    % vm_profile_id,
+                )
+                vm_profile_id = None
+            if not vm_profile_id:
+                vm_profile_id = self.spbm.find_encryption_storage_profile_id()
+                if vm_profile_id:
+                    bareosfd.JobMessage(
+                        bareosfd.M_INFO,
+                        "Using storage profile %s for encrypted VM %s\n"
+                        % (
+                            vm_profile_id,
+                            StringCodec.encode(self.options["vmname"]),
+                        ),
+                    )
+                else:
+                    bareosfd.JobMessage(
+                        bareosfd.M_WARNING,
+                        "Could not determine an encryption storage profile for VM %s, "
+                        "encrypted disks may not be restorable\n"
+                        % StringCodec.encode(self.options["vmname"]),
+                    )
+
+        transformer = BareosVmConfigInfoToSpec(
+            config_info,
+            vadp=self,
+            vm_profile_id=vm_profile_id,
+            disk_profile_ids=disk_profile_ids,
+        )
         used_datastore_names = transformer.get_datastore_names()
         if len(used_datastore_names) > 1:
             bareosfd.DebugMessage(
@@ -2674,8 +2967,39 @@ class BareosVADPWrapper(object):
         # it's only the reference. Here the name is needed.
         vm_metadata = {}
         vm_metadata["esx_host_name"] = self.create_snap_result.vm.runtime.host.name
+        # Encrypted VMs can only be recreated with an encryption storage policy
+        # applied to the VM home and to encrypted disks. Store the profiles used
+        # at backup time so they can be restored exactly. If the encryption
+        # storage policy cannot be retrieved, the backup must fail, because the
+        # encrypted VM would not be restorable.
+        if getattr(self.create_snap_result.config, "keyId", None):
+            try:
+                vm_profile_id, disk_profile_ids = self.spbm.get_vm_storage_profiles(
+                    self.vm
+                )
+            except Exception as profile_exception:
+                bareosfd.JobMessage(
+                    bareosfd.M_FATAL,
+                    "Failed to get storage profiles for encrypted VM %s: %s\n"
+                    % (
+                        StringCodec.encode(self.options["vmname"]),
+                        str(profile_exception),
+                    ),
+                )
+                return False
+            if not vm_profile_id:
+                bareosfd.JobMessage(
+                    bareosfd.M_FATAL,
+                    "Could not retrieve encryption storage policy for encrypted VM %s\n"
+                    % StringCodec.encode(self.options["vmname"]),
+                )
+                return False
+            vm_metadata["vm_profile_id"] = vm_profile_id
+            if disk_profile_ids:
+                vm_metadata["disk_profile_ids"] = disk_profile_ids
         self.vm_metadata_json = json.dumps(vm_metadata)
         self.files_to_backup.append("%s/%s" % (self.backup_path, "vm_metadata.json"))
+        return True
 
     def check_vmconfig_backup(self):
         """
@@ -3801,7 +4125,22 @@ class BareosVmConfigInfoToSpec(object):
     into VirtualMachineConfigSpec(vim.vm.ConfigSpec)
     """
 
-    def __init__(self, config_info, vadp=None):
+    def __init__(
+        self,
+        config_info,
+        vadp=None,
+        vm_profile_id=None,
+        disk_profile_ids=None,
+    ):
+        # The restore objects normally contain a serialized
+        # VirtualMachineConfigInfo. Accept a serialized VirtualMachine as well,
+        # so that metadata captured from the VM itself can be used directly.
+        if (
+            isinstance(config_info, dict)
+            and config_info.get("_vimtype") == "vim.VirtualMachine"
+            and isinstance(config_info.get("config"), dict)
+        ):
+            config_info = config_info["config"]
         self.config_info = config_info
         self.datastore_rex = re.compile(r"\[(.+?)\]")
         self.backing_filename_snapshot_rex = re.compile(r"(-\d{6})\.vmdk$")
@@ -3811,6 +4150,8 @@ class BareosVmConfigInfoToSpec(object):
         self.new_target_vm_name = None
         self.disk_device_change_delayed = []
         self.config_spec_delayed = None
+        self.vm_profile_id = vm_profile_id
+        self.disk_profile_ids = disk_profile_ids or {}
         self.vadp = vadp
 
     def transform(self, target_datastore_name=None, target_vm_name=None):
@@ -3833,6 +4174,15 @@ class BareosVmConfigInfoToSpec(object):
         config_spec.cpuFeatureMask = self._transform_cpuFeatureMask()
         config_spec.cpuHotAddEnabled = self.config_info["cpuHotAddEnabled"]
         config_spec.cpuHotRemoveEnabled = self.config_info["cpuHotRemoveEnabled"]
+        # Encrypted VMs (including VMs with a vTPM) must be created with their
+        # original crypto key so that the VM home, and with it the vTPM state,
+        # can be restored. The matching encryption.bundle is restored through
+        # extraConfig below.
+        config_spec.crypto = self._transform_crypto_spec(self.config_info.get("keyId"))
+        if self.config_info.get("keyId") and self.vm_profile_id:
+            # The VM home can only be created encrypted when an encryption
+            # storage policy is assigned to it at creation time.
+            config_spec.vmProfile = self._transform_profile_spec(self.vm_profile_id)
         config_spec.deviceChange = self._transform_devices()
         config_spec.extraConfig = self._transform_extraConfig()
         config_spec.files = self._transform_files()
@@ -4108,6 +4458,20 @@ class BareosVmConfigInfoToSpec(object):
                 # are.
                 add_device = None
                 add_disk_device_delayed = self._transform_virtual_disk(device)
+                # The crypto key is inherited from the VM home only if the disk was
+                # not encrypted separately. Preserve a disk specific key so that
+                # encrypted disks are recreated with the same key as at backup time.
+                device_spec.backing = self._transform_backing_spec(
+                    device["backing"].get("keyId")
+                )
+                if device["backing"].get("keyId"):
+                    disk_profile_id = self.disk_profile_ids.get(str(device["key"]))
+                    if not disk_profile_id:
+                        disk_profile_id = self.vm_profile_id
+                    if disk_profile_id:
+                        device_spec.profile = self._transform_profile_spec(
+                            disk_profile_id
+                        )
             elif device["_vimtype"] in virtual_ethernet_cards:
                 add_device = self._transform_virtual_ethernet_card(device)
             elif device["_vimtype"] == "vim.vm.device.VirtualFloppy":
@@ -4120,6 +4484,8 @@ class BareosVmConfigInfoToSpec(object):
                 add_device = self._transform_virtual_usb(device)
             elif device["_vimtype"] == "vim.vm.device.VirtualSerialPort":
                 add_device = self._transform_virtual_serial_port(device)
+            elif device["_vimtype"] == "vim.vm.device.VirtualTPM":
+                add_device = self._transform_virtual_tpm(device)
             else:
                 raise RuntimeError(
                     "Error: Unknown Device Type %s" % (device["_vimtype"])
@@ -4433,6 +4799,72 @@ class BareosVmConfigInfoToSpec(object):
 
         return add_device
 
+    def _transform_virtual_tpm(self, device):
+        add_device = vim.vm.device.VirtualTPM()
+        add_device.key = device["key"] * -1
+        if device.get("deviceInfo"):
+            add_device.deviceInfo = vim.Description()
+            add_device.deviceInfo.label = device["deviceInfo"].get("label")
+            add_device.deviceInfo.summary = device["deviceInfo"].get("summary")
+        # The endorsement key certificates belong to the vTPM identity. They
+        # must be passed when recreating the device, otherwise vCenter would
+        # generate a new identity for the vTPM. The vTPM state itself is stored
+        # in the NVRAM file, which is restored separately.
+        add_device.endorsementKeyCertificate = [
+            binary(base64.b64decode(value))
+            for value in (device.get("endorsementKeyCertificate") or [])
+        ]
+        add_device.endorsementKeyCertificateSigningRequest = [
+            binary(base64.b64decode(value))
+            for value in (
+                device.get("endorsementKeyCertificateSigningRequest") or []
+            )
+        ]
+
+        return add_device
+
+    def _transform_profile_spec(self, profile_id):
+        if not profile_id:
+            return None
+
+        profile_spec = vim.vm.DefinedProfileSpec()
+        profile_spec.profileId = profile_id
+
+        return [profile_spec]
+
+    def _transform_crypto_key_id(self, key_id_info):
+        if not key_id_info:
+            return None
+
+        crypto_key_id = vim.encryption.CryptoKeyId()
+        crypto_key_id.keyId = key_id_info["keyId"]
+        if key_id_info.get("providerId"):
+            key_provider_id = vim.encryption.KeyProviderId()
+            key_provider_id.id = key_id_info["providerId"]["id"]
+            crypto_key_id.providerId = key_provider_id
+
+        return crypto_key_id
+
+    def _transform_crypto_spec(self, key_id_info):
+        crypto_key_id = self._transform_crypto_key_id(key_id_info)
+        if crypto_key_id is None:
+            return None
+
+        crypto_spec = vim.encryption.CryptoSpecEncrypt()
+        crypto_spec.cryptoKeyId = crypto_key_id
+
+        return crypto_spec
+
+    def _transform_backing_spec(self, key_id_info):
+        crypto_spec = self._transform_crypto_spec(key_id_info)
+        if crypto_spec is None:
+            return None
+
+        backing_spec = vim.vm.device.VirtualDeviceSpec.BackingSpec()
+        backing_spec.crypto = crypto_spec
+
+        return backing_spec
+
     def _transform_virtual_disk(self, device):
         target_datastore_name = None
         add_device = vim.vm.device.VirtualDisk()
@@ -4531,7 +4963,9 @@ class BareosVmConfigInfoToSpec(object):
             add_device.backing.digestEnabled = device["backing"]["digestEnabled"]
             add_device.backing.diskMode = device["backing"]["diskMode"]
             add_device.backing.eagerlyScrub = device["backing"]["eagerlyScrub"]
-            # add_device.backing.keyId = device["backing"]["keyId"]
+            add_device.backing.keyId = self._transform_crypto_key_id(
+                device["backing"].get("keyId")
+            )
             add_device.backing.sharing = device["backing"]["sharing"]
             add_device.backing.thinProvisioned = device["backing"]["thinProvisioned"]
             # add_device.backing.uuid = device["backing"]["uuid"]
