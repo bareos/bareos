@@ -22,6 +22,12 @@ JobName=backup-bareos-fd
 # Fill ${BackupDirectory} with data.
 setup_data
 
+# The last packet of these files is smaller than a cipher block.
+for remainder in 1 11; do
+  head -c "$((2 * 256 * 1024 + remainder))" /dev/urandom \
+    >"${BackupDirectory}/short-last-packet-${remainder}"
+done
+
 start_test
 
 cat <<END_OF_DATA >$tmp/bconcmds
