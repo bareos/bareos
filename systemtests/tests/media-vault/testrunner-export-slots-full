@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+
+#   BAREOS® - Backup Archiving REcovery Open Sourced
+#
+#   Copyright (C) 2026-2026 Bareos GmbH & Co. KG
+#
+#   This program is Free Software; you can redistribute it and/or
+#   modify it under the terms of version three of the GNU Affero General Public
+#   License as published by the Free Software Foundation and included
+#   in the file LICENSE.
+#
+#   This program is distributed in the hope that it will be useful, but
+#   WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+#   Affero General Public License for more details.
+#
+#   You should have received a copy of the GNU Affero General Public License
+#   along with this program; if not, write to the Free Software
+#   Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+#   02110-1301, USA.
+
+set -e
+set -o pipefail
+set -u
+
+TestName="$(basename "$(pwd)")"
+export TestName
+
+# shellcheck source=../../environment.in
+. ./environment
+
+# shellcheck source=../../scripts/functions
+. "${BAREOS_SCRIPTS_DIR}"/functions
+
+# Test media_vault.py when all export slots are full. The director must reject
+# the export command and media_vault.py must report the warnings returned by
+# the director instead of pretending that volumes were exported.
+
+start_test
+
+runner_tmp="${tmp}/testrunner-export-slots-full"
+changer_tmp="${tmp}/media-vault"
+mkdir -p "${runner_tmp}"
+rm -rf "${runner_tmp:?}"/*
+
+# Label the three storage slots and turn them into old, full volumes so that
+# media_vault.py considers them as candidates for export.
+cat <<END_OF_DATA >"${tmp}/bconcmds"
+@$out ${runner_tmp}/label.out
+messages
+label barcodes drive=0 pool=Tapes storage=File yes
+@$out ${runner_tmp}/release.out
+release alldrives
+@$out ${runner_tmp}/update-media.out
+.sql query="UPDATE media SET volstatus='Full', lastwritten=now() - interval '2 days', volbytes=1073741824 WHERE volumename IN ('MV0001','MV0002','MV0003');"
+END_OF_DATA
+
+run_bconsole
+
+expect_grep "Catalog record for Volume.*Slot 1 successfully created." \
+  "${runner_tmp}/label.out" "volume in slot 1 was not labeled"
+expect_grep "Catalog record for Volume.*Slot 2 successfully created." \
+  "${runner_tmp}/label.out" "volume in slot 2 was not labeled"
+expect_grep "Catalog record for Volume.*Slot 3 successfully created." \
+  "${runner_tmp}/label.out" "volume in slot 3 was not labeled"
+expect_grep "OK label" "${runner_tmp}/label.out" \
+  "volumes were not labeled correctly"
+
+# Import/export slots 4, 5 and 6 are full and must remain full.
+expect_grep '^I:4:F:MVIMP1$' "${changer_tmp}/mtx-inventory.txt" \
+  "import/export slot 4 should be full"
+expect_grep '^I:5:F:MVIMP2$' "${changer_tmp}/mtx-inventory.txt" \
+  "import/export slot 5 should be full"
+expect_grep '^I:6:F:MVIMP3$' "${changer_tmp}/mtx-inventory.txt" \
+  "import/export slot 6 should be full"
+
+media_vault_output="${runner_tmp}/media_vault.out"
+set +e
+"${PYTHON_EXECUTABLE}" \
+  "${CMAKE_SOURCE_DIR}/contrib/misc/media_vault/media_vault.py" \
+  --config "${PWD}/media_vault.ini" >"${media_vault_output}" 2>&1
+media_vault_rc=$?
+set -e
+
+echo "media_vault.py exited with status ${media_vault_rc}"
+cat "${media_vault_output}"
+
+if [ "${media_vault_rc}" -ne 1 ]; then
+  set_error "media_vault.py should fail with exit code 1 when export slots are full, got ${media_vault_rc}"
+fi
+
+expect_grep "3 candidate(s) volume(s) found" "${media_vault_output}" \
+  "media_vault.py did not find the three candidate volumes"
+expect_grep "MV0001" "${media_vault_output}" \
+  "media_vault.py report does not contain MV0001"
+expect_grep "MV0002" "${media_vault_output}" \
+  "media_vault.py report does not contain MV0002"
+expect_grep "MV0003" "${media_vault_output}" \
+  "media_vault.py report does not contain MV0003"
+expect_grep "Error/Warnings occurs during volumes export" "${media_vault_output}" \
+  "media_vault.py did not report the export warnings"
+expect_grep "Deselecting slot 4 doesn't have wanted status." "${media_vault_output}" \
+  "media_vault.py report is missing the warning for slot 4"
+expect_grep "Deselecting slot 5 doesn't have wanted status." "${media_vault_output}" \
+  "media_vault.py report is missing the warning for slot 5"
+expect_grep "Deselecting slot 6 doesn't have wanted status." "${media_vault_output}" \
+  "media_vault.py report is missing the warning for slot 6"
+expect_grep "Not enough free export slots available to export 3 volumes" \
+  "${media_vault_output}" \
+  "media_vault.py report is missing the not enough export slots warning"
+expect_not_grep "Successfully exported volumes" "${media_vault_output}" \
+  "media_vault.py must not report exported volumes when the export failed"
+expect_not_grep "Traceback (most recent call last)" "${media_vault_output}" \
+  "media_vault.py raised an unhandled exception"
+
+# No volume may have been moved and the autochanger must not have been asked
+# to transfer a volume.
+expect_grep '^S:1:F:MV0001$' "${changer_tmp}/mtx-inventory.txt" \
+  "volume MV0001 was unexpectedly moved"
+expect_grep '^S:2:F:MV0002$' "${changer_tmp}/mtx-inventory.txt" \
+  "volume MV0002 was unexpectedly moved"
+expect_grep '^S:3:F:MV0003$' "${changer_tmp}/mtx-inventory.txt" \
+  "volume MV0003 was unexpectedly moved"
+expect_grep '^I:4:F:MVIMP1$' "${changer_tmp}/mtx-inventory.txt" \
+  "import/export slot 4 changed"
+expect_grep '^I:5:F:MVIMP2$' "${changer_tmp}/mtx-inventory.txt" \
+  "import/export slot 5 changed"
+expect_grep '^I:6:F:MVIMP3$' "${changer_tmp}/mtx-inventory.txt" \
+  "import/export slot 6 changed"
+expect_not_grep "transfer" "${changer_tmp}/mtx-changer.out" \
+  "mtx-changer should not have been called with a transfer command"
+
+end_test
