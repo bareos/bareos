@@ -207,7 +207,6 @@ static inline bool DoNativeRestoreBootstrap(JobControlRecord* jcr)
     // Send the bootstrap file -- what Volumes/files to restore
     bool success = false;
     if (SendBootstrapFile(jcr, sd, info)) {
-      Bmicrosleep(2, 0);
       if (response(jcr, sd, OKbootstrap, "Bootstrap", DISPLAY_ERROR)) {
         success = true;
       }
