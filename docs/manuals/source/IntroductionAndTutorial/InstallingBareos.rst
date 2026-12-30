@@ -21,9 +21,9 @@ Preferred option: install with bareos-setup
 The :command:`bareos-setup` tool is intended for installing a Bareos server on a supported Linux distribution. It is available as a web based wizard and as a terminal UI (TUI).
 
 The tool can configure either the Bareos Community or the Bareos Subscription
-repository, whether the bundle was downloaded from the Community repository
-or through the short URL. Subscription repositories require valid credentials.
-For evaluation access, see https://www.bareos.com/try/.
+repository, whether the bundle was downloaded directly or through the short
+URL. Subscription repositories require valid credentials. For evaluation
+access, see https://www.bareos.com/try/.
 
 The bundle automatically selects the executable for the host architecture:
 x86-64 or ARM64. A bundle may contain only one of these architectures; it
@@ -36,11 +36,9 @@ The bundle is signed; its detached signature,
 
 .. admonition:: Alternative download location
 
-   If the short URL is unavailable, try the :file:`bareos-setup/` directory
-   in the `current Community repository <https://download.bareos.org/current/bareos-setup/>`_.
-   Each Bareos repository has a top-level :file:`bareos-setup/` subdirectory:
-   the bundle is available at ``<repository-root>/bareos-setup/bareos-setup.run``
-   and its detached signature is alongside it as :file:`bareos-setup.run.asc`.
+   If the short URL is unavailable, download the bundle directly from
+   https://download.bareos.org/setup/bareos-setup.run. Its detached signature
+   is available at https://download.bareos.org/setup/bareos-setup.run.asc.
 
 .. admonition:: Optional signature verification
 
