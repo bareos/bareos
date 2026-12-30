@@ -30,7 +30,7 @@ if(ENABLE_GRPC)
   set(_grpc_gcc_no_error_cpp "$<$<CXX_COMPILER_ID:GNU>:-Wno-error=cpp>")
 
   set(PROTO_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/proto")
-  make_directory(${PROTO_OUTPUT_DIR})
+  file(MAKE_DIRECTORY ${PROTO_OUTPUT_DIR})
   # Proto file
   function(target_add_proto_sources target)
     set(protosrcs)
@@ -86,6 +86,12 @@ if(ENABLE_GRPC)
     "proto/common.proto"
   )
   target_compile_options(grpc-proto PUBLIC ${_grpc_gcc_no_error_cpp})
+  # With sanitizers, the protobuf headers enable the new message globals layout,
+  # while the system libprotobuf is typically not built with sanitizers. Opt out
+  # to keep the ABI consistent.
+  target_compile_definitions(
+    grpc-proto PUBLIC PROTOBUF_MESSAGE_GLOBALS_TEMPORARY_OPTOUT
+  )
   target_link_libraries(
     grpc-proto PUBLIC gRPC::grpc++_reflection gRPC::grpc++
                       protobuf::libprotobuf
@@ -93,7 +99,7 @@ if(ENABLE_GRPC)
 
   bareos_add_plugin(grpc-fd)
   target_sources(grpc-fd PRIVATE grpc.cc grpc_impl.cc bareos_api.cc)
-  target_link_libraries(grpc-fd Bareos::Lib fmt::fmt grpc-proto)
+  target_link_libraries(grpc-fd Bareos::Lib grpc-proto)
   install(
     TARGETS grpc-fd
     DESTINATION ${plugindir}
@@ -103,7 +109,7 @@ if(ENABLE_GRPC)
   add_executable(
     grpc-test-module test_module/test_module.cc test_module/plugin_service.cc
   )
-  target_link_libraries(grpc-test-module fmt::fmt grpc-proto)
+  target_link_libraries(grpc-test-module grpc-proto)
   install(
     TARGETS grpc-test-module
     DESTINATION ${plugindir}/grpc
@@ -117,8 +123,7 @@ if(ENABLE_GRPC)
   target_link_libraries(
     # we need to link to python3, because otherwise we will not be able to load
     # python-fd.so
-    bareos-grpc-fd-plugin-bridge fmt::fmt grpc-proto Python3::Module
-    ${CMAKE_DL_LIBS}
+    bareos-grpc-fd-plugin-bridge grpc-proto Python3::Module ${CMAKE_DL_LIBS}
   )
   install(
     TARGETS bareos-grpc-fd-plugin-bridge

@@ -44,6 +44,19 @@ case "$1" in
         OPTIONS="${OPTIONS} -p ${BAREOS_PIDFILE}"
       fi
 
+      # The system gRPC/protobuf libraries are built without sanitizers, which
+      # triggers false container-overflow reports in the gRPC plugin. Apply
+      # the workaround only to the FD of gRPC tests and respect an explicit
+      # caller setting.
+      if [ "${BAREOS_SYSTEMTEST_USES_GRPC:-0}" = "1" ]; then
+        case ":${ASAN_OPTIONS:-}:" in
+          *[[:space:]:]detect_container_overflow=*) ;;
+          *)
+            export ASAN_OPTIONS="${ASAN_OPTIONS:+${ASAN_OPTIONS}:}detect_container_overflow=0"
+            ;;
+        esac
+      fi
+
       if [ "x${VALGRIND_FD}" = "x1" ]; then
         valgrind --leak-check=full ${BAREOS_FILEDAEMON_BINARY} -v $2 $3 ${OPTIONS}
       else

@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2024-2025 Bareos GmbH & Co. KG
+   Copyright (C) 2024-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -28,7 +28,7 @@
 #include "bareos.grpc.pb.h"
 #include "bareos.pb.h"
 
-#include <fmt/format.h>
+#include <format>
 
 namespace bc = bareos::core;
 namespace bco = bareos::common;
@@ -106,10 +106,10 @@ struct Type {
 
 template <typename... Args>
 constexpr void DebugLog(Severity severity,
-                        fmt::format_string<Args...> fmt,
+                        std::format_string<Args...> fmt,
                         Args&&... args)
 {
-  auto formatted = fmt::format(fmt, std::forward<Args>(args)...);
+  auto formatted = std::format(fmt, std::forward<Args>(args)...);
 
   DebugMessage(severity.severity, formatted, severity.line, severity.file,
                severity.function);
@@ -117,10 +117,10 @@ constexpr void DebugLog(Severity severity,
 
 template <typename... Args>
 constexpr void JobLog(Type type,
-                      fmt::format_string<Args...> fmt,
+                      std::format_string<Args...> fmt,
                       Args&&... args)
 {
-  auto formatted = fmt::format(fmt, std::forward<Args>(args)...);
+  auto formatted = std::format(fmt, std::forward<Args>(args)...);
 
   JobMessage(type.type, type.line, type.file, type.function, formatted);
 }

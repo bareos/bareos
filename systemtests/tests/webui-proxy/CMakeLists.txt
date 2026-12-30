@@ -39,6 +39,7 @@ configurefilestosystemtest(
 configurefilestosystemtest(
   "systemtests" "tests/webui-proxy" "*" @ONLY "tests/webui-proxy"
 )
+set(BAREOS_SYSTEMTEST_USES_GRPC 0)
 configure_file(
   "${PROJECT_SOURCE_DIR}/environment.in"
   "${current_test_directory}/environment" @ONLY

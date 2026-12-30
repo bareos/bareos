@@ -81,7 +81,7 @@ target_sources(
           wait.cc
 )
 
-target_link_libraries(bareossd PRIVATE Bareos::Lib fmt::fmt)
+target_link_libraries(bareossd PRIVATE Bareos::Lib)
 set_target_properties(
   bareossd PROPERTIES VERSION "${BAREOS_NUMERIC_VERSION}"
                       SOVERSION "${BAREOS_VERSION_MAJOR}"

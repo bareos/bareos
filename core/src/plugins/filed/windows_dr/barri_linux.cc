@@ -19,6 +19,7 @@
    02110-1301, USA.
 */
 
+#include <climits>
 #include <cuchar>
 
 #include "logger.h"
@@ -31,9 +32,7 @@ bool trace = false;
 
 template <typename... T>
 void err_msg(libbareos::format_string<T...> fmt, T&&... args)
-{
-  std::cerr << libbareos::format(fmt, std::forward<T>(args)...) << '\n';
-}
+{ std::cerr << libbareos::format(fmt, std::forward<T>(args)...) << '\n'; }
 
 std::string guid_to_string(guid id)
 {
@@ -92,9 +91,7 @@ class ListContents : public GenericHandler {
   ListContents(GenericLogger* logger) : log{logger} {}
 
   void BeginRestore(std::size_t num_disks) override
-  {
-    log->Info("Contains {} Disks", num_disks);
-  }
+  { log->Info("Contains {} Disks", num_disks); }
   void EndRestore() override {}
   void BeginDisk(disk_info info) override
   {
@@ -105,18 +102,14 @@ class ListContents : public GenericHandler {
   void EndDisk() override { disk_idx_ += 1; }
 
   void BeginMbrTable(const partition_info_mbr&) override
-  {
-    log->Info(" Mbr Table:");
-  }
+  { log->Info(" Mbr Table:"); }
   void BeginGptTable(const partition_info_gpt& gpt) override
   {
     log->Info(" Gpt Table:");
     log->Info("  - Max Partition Count = {}", gpt.MaxPartitionCount);
   }
   void BeginRawTable(const partition_info_raw&) override
-  {
-    log->Info(" Raw Table:");
-  }
+  { log->Info(" Raw Table:"); }
   void MbrEntry(const part_table_entry& entry,
                 const part_table_entry_mbr_data& data) override
   {

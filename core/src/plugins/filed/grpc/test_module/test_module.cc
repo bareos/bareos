@@ -29,7 +29,7 @@
 #include <grpcpp/create_channel_posix.h>
 #include <grpcpp/server_posix.h>
 
-#include <fmt/format.h>
+#include <format>
 #include <condition_variable>
 #include <future>
 #include <clocale>
@@ -44,9 +44,7 @@ struct grpc_connection {
   std::vector<std::unique_ptr<grpc::Service>> services;
 
   void connect(int sockfd)
-  {
-    grpc::AddInsecureChannelFromFd(server.get(), sockfd);
-  }
+  { grpc::AddInsecureChannelFromFd(server.get(), sockfd); }
 
   grpc_connection(std::unique_ptr<bc::Core::Stub> stub_,
                   std::unique_ptr<grpc::Server> server_,
@@ -66,9 +64,7 @@ struct connection_builder {
   std::vector<std::unique_ptr<grpc::Service>> services;
 
   template <typename... Args> connection_builder(Args&&... args)
-  {
-    (services.emplace_back(std::forward<Args>(args)), ...);
-  }
+  { (services.emplace_back(std::forward<Args>(args)), ...); }
 
   connection_builder& connect_client(int sockfd)
   {
@@ -86,8 +82,7 @@ struct connection_builder {
 
       opt_server = builder.BuildAndStart();
     } catch (const std::exception& e) {
-      std::cerr << fmt::format(FMT_STRING("could not start server: Err={}"),
-                               e.what())
+      std::cerr << std::format("could not start server: Err={}", e.what())
                 << std::endl;
       opt_server.reset();
     } catch (...) {
@@ -362,11 +357,11 @@ void HandleConnection(int server_sock, int client_sock, int io_sock)
    * requests, as these requests will use the global con variable! */
   con->connect(server_sock);
 
-  DebugLog(100, FMT_STRING("waiting for server to finish ..."));
+  DebugLog(100, "waiting for server to finish ...");
 
   barrier.wait();
 
-  DebugLog(100, FMT_STRING("grpc server finished: closing connections"));
+  DebugLog(100, "grpc server finished: closing connections");
   con.reset();
 }
 

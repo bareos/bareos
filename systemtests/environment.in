@@ -46,6 +46,14 @@ tmpsrc=${PROJECT_BINARY_DIR}/tmpsrc
 
 DBTYPE=${DBTYPE:-postgresql}
 
+# avoid problems in containers with sanitizers
+# see https://github.com/google/sanitizers/issues/1322
+export ASAN_OPTIONS="${ASAN_OPTIONS:+${ASAN_OPTIONS}:}intercept_tls_get_addr=0"
+
+# Mark systemtests that exercise the gRPC plugin. Only the file daemon of
+# these tests needs the protobuf/gRPC sanitizer workaround applied.
+export BAREOS_SYSTEMTEST_USES_GRPC=@BAREOS_SYSTEMTEST_USES_GRPC@
+
 archivedir=@archivedir@
 logdir=@logdir@
 

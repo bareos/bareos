@@ -27,7 +27,7 @@ local_db_stop_server() {
     ${POSTGRES_BIN_PATH}/pg_ctl  --silent --pgdata=data stop || :
   fi
   tries=10
-  while ${POSTGRES_BIN_PATH}/psql --host="$1" --list > /dev/null 2>&1; do
+  while ${POSTGRES_BIN_PATH}/psql --no-psqlrc --host="$1" --list > /dev/null 2>&1; do
     echo " -- $tries -- "
     [ $((tries-=1)) -eq 0 ] && {
       echo "Could not stop postgres server"
@@ -80,12 +80,12 @@ local_db_start_server() {
 
 local_db_create_superuser_role() {
   if [ $UID -eq 0 ]; then
-    su postgres -c "${POSTGRES_BIN_PATH}/psql -h \"$1\" -d postgres -c 'CREATE ROLE root WITH SUPERUSER CREATEDB CREATEROLE REPLICATION LOGIN'"
-    su postgres -c "${POSTGRES_BIN_PATH}/psql -h \"$1\" -d postgres -c 'CREATE DATABASE root WITH OWNER root'"
+    su postgres -c "${POSTGRES_BIN_PATH}/psql --no-psqlrc -h \"$1\" -d postgres -c 'CREATE ROLE root WITH SUPERUSER CREATEDB CREATEROLE REPLICATION LOGIN'"
+    su postgres -c "${POSTGRES_BIN_PATH}/psql --no-psqlrc -h \"$1\" -d postgres -c 'CREATE DATABASE root WITH OWNER root'"
   else
     # create role and db root for podman test.
-    ${POSTGRES_BIN_PATH}/psql -h "$1" -d postgres -c 'CREATE ROLE root WITH SUPERUSER CREATEDB CREATEROLE REPLICATION LOGIN'
-    ${POSTGRES_BIN_PATH}/psql -h "$1" -d postgres -c 'CREATE DATABASE root WITH OWNER root'
+    ${POSTGRES_BIN_PATH}/psql --no-psqlrc -h "$1" -d postgres -c 'CREATE ROLE root WITH SUPERUSER CREATEDB CREATEROLE REPLICATION LOGIN'
+    ${POSTGRES_BIN_PATH}/psql --no-psqlrc -h "$1" -d postgres -c 'CREATE DATABASE root WITH OWNER root'
   fi
 }
 
@@ -119,10 +119,10 @@ setup_local_db() {
 
 setup_local_tablespace() {
   if [ $UID -eq 0 ]; then
-    su postgres -c "${POSTGRES_BIN_PATH}/psql -h \"$1\" -d postgres -c \"CREATE TABLESPACE table_space LOCATION '$(pwd)/table_space';\""
-    su postgres -c "${POSTGRES_BIN_PATH}/psql -h \"$1\" -d postgres -c \"CREATE TABLESPACE index_space LOCATION '$(pwd)/index_space';\""
+    su postgres -c "${POSTGRES_BIN_PATH}/psql --no-psqlrc -h \"$1\" -d postgres -c \"CREATE TABLESPACE table_space LOCATION '$(pwd)/table_space';\""
+    su postgres -c "${POSTGRES_BIN_PATH}/psql --no-psqlrc -h \"$1\" -d postgres -c \"CREATE TABLESPACE index_space LOCATION '$(pwd)/index_space';\""
   else
-    ${POSTGRES_BIN_PATH}/psql -h "$1" -d postgres -c "CREATE TABLESPACE table_space LOCATION '$(pwd)/table_space';"
-    ${POSTGRES_BIN_PATH}/psql -h "$1" -d postgres -c "CREATE TABLESPACE index_space LOCATION '$(pwd)/index_space';"
+    ${POSTGRES_BIN_PATH}/psql --no-psqlrc -h "$1" -d postgres -c "CREATE TABLESPACE table_space LOCATION '$(pwd)/table_space';"
+    ${POSTGRES_BIN_PATH}/psql --no-psqlrc -h "$1" -d postgres -c "CREATE TABLESPACE index_space LOCATION '$(pwd)/index_space';"
   fi
 }

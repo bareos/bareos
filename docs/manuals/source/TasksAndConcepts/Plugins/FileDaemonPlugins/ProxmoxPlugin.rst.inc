@@ -62,7 +62,7 @@ install the |fd| and other required packages:
    
    Installing dependencies:
      bareos-common      bareos-filedaemon-python-plugins-common  gawk      libmpfr6       libsigsegv2
-     bareos-filedaemon  bareos-filedaemon-python3-plugin         libfmt10  libpython3.13  python3-dateutil
+     bareos-filedaemon  bareos-filedaemon-python3-plugin         libpython3.13  python3-dateutil
    
    Suggested packages:
      gawk-doc

@@ -22,7 +22,7 @@
 #include "lib/hello.h"
 #include "include/version_numbers.h"
 #include "lib/util.h"
-#include <fmt/format.h>
+#include <format>
 #include "include/version_hex.h"
 
 struct bashed_printer {
@@ -30,10 +30,10 @@ struct bashed_printer {
 };
 
 template <>
-struct fmt::formatter<bashed_printer> : fmt::formatter<std::string_view> {
-  constexpr auto parse(fmt::format_parse_context& ctx) { return ctx.begin(); }
+struct std::formatter<bashed_printer> : std::formatter<std::string_view> {
+  constexpr auto parse(std::format_parse_context& ctx) { return ctx.begin(); }
 
-  auto format(const bashed_printer& s, fmt::format_context& ctx) const
+  auto format(const bashed_printer& s, std::format_context& ctx) const
   {
     auto out = ctx.out();
 
@@ -49,7 +49,7 @@ std::string hello_formatter<Type::Director, Type::Storage>::format(
     std::string_view name)
 {
   auto& version = kBareosVersion;
-  return fmt::format("Hello Director {} calling Version=\"{}.{}.{}\"\n",
+  return std::format("Hello Director {} calling Version=\"{}.{}.{}\"\n",
                      bashed_printer{name}, version.Major, version.Minor,
                      version.Patch);
 }
@@ -57,7 +57,7 @@ std::string hello_formatter<Type::Director, Type::Client>::format(
     std::string_view name)
 {
   auto& version = kBareosVersion;
-  return fmt::format("Hello Director {} calling Version=\"{}.{}.{}\"\n",
+  return std::format("Hello Director {} calling Version=\"{}.{}.{}\"\n",
                      bashed_printer{name}, version.Major, version.Minor,
                      version.Patch);
 }
@@ -66,7 +66,7 @@ std::string hello_formatter<Type::Storage, Type::Storage>::format(
     std::string_view name)
 {
   auto& version = kBareosVersion;
-  return fmt::format("Hello Start Storage Job {} Version=\"{}.{}.{}\"\n",
+  return std::format("Hello Start Storage Job {} Version=\"{}.{}.{}\"\n",
                      bashed_printer{name}, version.Major, version.Minor,
                      version.Patch);
 }
@@ -74,7 +74,7 @@ std::string hello_formatter<Type::Storage, Type::Client>::format(
     std::string_view name)
 {
   auto& version = kBareosVersion;
-  return fmt::format(
+  return std::format(
       "Hello Storage calling Start Job {} Version=\"{}.{}.{}\"\n",
       bashed_printer{name}, version.Major, version.Minor, version.Patch);
 }
@@ -83,7 +83,7 @@ std::string hello_formatter<Type::Client, Type::Storage>::format(
     std::string_view name)
 {
   auto& version = kBareosVersion;
-  return fmt::format("Hello Start Job {} Version=\"{}.{}.{}\"\n",
+  return std::format("Hello Start Job {} Version=\"{}.{}.{}\"\n",
                      bashed_printer{name}, version.Major, version.Minor,
                      version.Patch);
 }
@@ -91,7 +91,7 @@ std::string hello_formatter<Type::Client, Type::Director>::format(
     std::string_view name)
 {
   auto& version = kBareosVersion;
-  return fmt::format(
+  return std::format(
       "Hello Client {} FdProtocolVersion=54 calling Version=\"{}.{}.{}\"\n",
       bashed_printer{name}, version.Major, version.Minor, version.Patch);
 }
@@ -100,7 +100,7 @@ std::string hello_formatter<Type::Console, Type::Director>::format(
     std::string_view name)
 {
   auto& version = kBareosVersion;
-  return fmt::format("Hello {} calling version {} Version=\"{}.{}.{}\"\n",
+  return std::format("Hello {} calling version {} Version=\"{}.{}.{}\"\n",
                      bashed_printer{name}, kBareosVersionStrings.Full,
                      version.Major, version.Minor, version.Patch);
 }

@@ -44,15 +44,6 @@ CPMAddPackage(
 )
 
 CPMAddPackage(
-  NAME fmt
-  VERSION 6.2.1
-  GITHUB_REPOSITORY fmtlib/fmt
-  GIT_TAG 11.0.2
-  EXCLUDE_FROM_ALL YES
-  OPTIONS "BUILD_SHARED_LIBS OFF"
-)
-
-CPMAddPackage(
   NAME Microsoft.GSL
   VERSION "4.0.0"
   GITHUB_REPOSITORY "microsoft/GSL"
