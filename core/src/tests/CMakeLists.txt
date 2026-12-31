@@ -516,6 +516,10 @@ if(NOT HAVE_BIG_ENDIAN)
   )
 endif()
 
+bareos_add_test(
+  store_bsock_wait_test LINK_LIBRARIES Bareos::Lib GTest::gtest_main
+)
+
 bareos_add_test(thread_list LINK_LIBRARIES Bareos::Lib GTest::gtest_main)
 
 bareos_add_test(

@@ -49,6 +49,8 @@
 #include "lib/jcr.h"
 
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <string_view>
 
 struct job_callback_item;
@@ -79,6 +81,8 @@ typedef void(JCR_free_HANDLER)(JobControlRecord* jcr);
 class JobControlRecord {
  private:
   std::mutex mutex_; /**< Jcr mutex */
+  std::mutex store_bsock_mutex_; /**< Guards publication of store_bsock */
+  std::condition_variable store_bsock_cv_; /**< Signalled when published */
   std::atomic<int32_t> use_count_{};                   /**< Use count */
   std::atomic<int32_t> JobStatus_{}; /**< ready, running, blocked, terminated */
   int32_t JobType_{};            /**< Backup, restore, verify ... */
@@ -156,6 +160,20 @@ class JobControlRecord {
   void SetKillable(bool killable);               /**< in lib/jcr.c */
   bool IsKillable() const { return my_thread_killable_; }
   void UpdateJobStats();
+  /** Publish a fully configured Storage daemon socket and wake waiters.
+   * Implemented in lib/jcr.cc. */
+  void PublishStoreBsock(BareosSocket* sd);
+  /** Return the current Storage daemon socket, synchronized with the
+   * publisher. Implemented in lib/jcr.cc. */
+  BareosSocket* GetStoreBsock();
+  /** Terminate a published Storage socket (if any) and wake waiters; used when
+   * the job is cancelled. Implemented in lib/jcr.cc. */
+  void CancelStoreBsock();
+  /** Wait (poll) until store_bsock becomes non-null, the job is canceled or
+   * timeout_sec elapses. Returns the Storage daemon socket or nullptr. Used by
+   * the File daemon in passive client mode, where the inbound Storage daemon
+   * connection is accepted asynchronously. Implemented in lib/jcr.cc. */
+  BareosSocket* WaitForStoreBsock(utime_t timeout_sec = 30);
 
   dlink<JobControlRecord> link;                     /**< JobControlRecord chain link */
   pthread_t my_thread_id{};       /**< Id of thread controlling jcr */
