@@ -1,7 +1,7 @@
 /*
    BAREOS® - Backup Archiving REcovery Open Sourced
 
-   Copyright (C) 2018-2024 Bareos GmbH & Co. KG
+   Copyright (C) 2018-2026 Bareos GmbH & Co. KG
 
    This program is Free Software; you can redistribute it and/or
    modify it under the terms of version three of the GNU Affero General Public
@@ -25,7 +25,9 @@
 class JobControlRecord;
 
 #include "cats/cats.h"
+#include <ctime>
 #include <mutex>
+#include <string>
 
 namespace directordaemon {
 
@@ -38,6 +40,9 @@ bool AllowDuplicateJob(JobControlRecord* jcr);
 void SetJcrDefaults(JobControlRecord* jcr, JobResource* job);
 void CreateUniqueJobName(JobControlRecord* jcr, const char* base_name);
 void UpdateJobEndRecord(JobControlRecord* jcr);
+void SetLastBackupEndTime(const std::string& client, time_t end_time);
+time_t GetBackupStartTime(const std::string& client);
+time_t GetJobStartTime(JobControlRecord* jcr);
 bool GetOrCreateClientRecord(JobControlRecord* jcr);
 bool GetOrCreateFilesetRecord(JobControlRecord* jcr);
 DBId_t GetOrCreatePoolRecord(JobControlRecord* jcr, char* pool_name);
