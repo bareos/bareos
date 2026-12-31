@@ -1,6 +1,10 @@
 Messages {
   Name = Standard
   Description = "Reasonable message delivery -- send most everything to email address and to the console."
+  # Use the same bsmtp mock as the Daemon messages resource (see Daemon.conf)
+  # and exercise all director job codes for job messages as well.
+  mailcommand = "@systemtest_shell@ @scriptdir@/printme @logdir@/bareos-messages.log -h @smtp_host@ -s \"f=%f h=%h p=%p w=%w x=%x C=%C D=%D V=%V O=%O N=%N\" %r"
+  mail = @job_email@ = all, !skipped, !saved, !audit
   console = all, !skipped, !saved, !audit
   append = "@logdir@/bareos.log" = all, !skipped, !saved, !audit
   catalog = all, !skipped, !saved, !audit

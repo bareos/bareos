@@ -677,7 +677,7 @@ json_t* json_datatype_header(const int type, const char* typeclass)
 }
 
 json_t* json_datatype(const int type)
-{
+{ 
   return json_datatype_header(type, NULL);
 }
 
@@ -3082,33 +3082,35 @@ std::optional<std::string> job_code_callback_director(JobControlRecord* jcr,
 
   switch (param[0]) {
     case 'f':
-      if (jcr->dir_impl->res.fileset) {
+      if (jcr && jcr->dir_impl && jcr->dir_impl->res.fileset) {
         return jcr->dir_impl->res.fileset->resource_name_;
       }
       break;
     case 'h':
-      if (jcr->dir_impl->res.client) {
+      if (jcr && jcr->dir_impl && jcr->dir_impl->res.client) {
         return jcr->dir_impl->res.client->address;
       }
       break;
     case 'p':
-      if (jcr->dir_impl->res.pool) {
+      if (jcr && jcr->dir_impl && jcr->dir_impl->res.pool) {
         return jcr->dir_impl->res.pool->resource_name_;
       }
       break;
     case 'w':
-      if (jcr->dir_impl->res.write_storage) {
+      if (jcr && jcr->dir_impl && jcr->dir_impl->res.write_storage) {
         return jcr->dir_impl->res.write_storage->resource_name_;
       }
       break;
     case 'x':
-      return jcr->dir_impl->spool_data ? yes : no;
+      if (jcr && jcr->dir_impl) { return jcr->dir_impl->spool_data ? yes : no; }
+      break;
     case 'C':
-      return jcr->dir_impl->cloned ? yes : no;
+      if (jcr && jcr->dir_impl) { return jcr->dir_impl->cloned ? yes : no; }
+      break;
     case 'D':
       return my_name;
     case 'V':
-      if (jcr) {
+      if (jcr && jcr->dir_impl) {
         /* If this is a migration/copy we need the volume name from the
          * mig_jcr. */
         if (jcr->dir_impl->mig_jcr) { jcr = jcr->dir_impl->mig_jcr; }

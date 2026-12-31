@@ -1,0 +1,122 @@
+#!/bin/bash
+#   BAREOS® - Backup Archiving REcovery Open Sourced
+#
+#   Copyright (C) 2023-2026 Bareos GmbH & Co. KG
+#
+#   This program is Free Software; you can redistribute it and/or
+#   modify it under the terms of version three of the GNU Affero General Public
+#   License as published by the Free Software Foundation and included
+#   in the file LICENSE.
+#
+#   This program is distributed in the hope that it will be useful, but
+#   WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+#   Affero General Public License for more details.
+#
+#   You should have received a copy of the GNU Affero General Public License
+#   along with this program; if not, write to the Free Software
+#   Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+#   02110-1301, USA.
+
+#
+# Regression test for issue#3008.
+#
+# A daemon message (one dispatched without a JobControlRecord) delivered by
+# mail used to crash the director: job_code_callback_director() dereferenced
+# jcr->dir_impl even when jcr was nullptr, for director-only job codes. See the
+# mailcommand in etc/bareos/bareos-dir.d/messages/Daemon.conf, which uses all
+# of them on purpose.
+#
+# This test runs one backup to label a volume, then purges and truncates that
+# volume to generate daemon messages ("Labeled new Volume ...",
+# "Sending relabel command ...", "The volume ... has been truncated."). The
+# final "reload" flushes the daemon message queue through the Daemon messages
+# resource's mailcommand: without the fix the director crashes there, with the
+# fix it survives and the daemon messages are still delivered.
+#
+set -e
+set -o pipefail
+set -u
+TestName="$(basename "$(pwd)")"
+export TestName
+
+#shellcheck source=../../environment.in
+. ./environment
+
+#shellcheck source=../../scripts/functions
+. "${BAREOS_SCRIPTS_DIR}"/functions
+
+start_test
+
+backupjob="backup-bareos-fd"
+daemonmsg_pool="daemonmsg"
+daemonmsg_backuplog="${tmp}/daemonmsg-backuplog.out"
+daemonmsg_purgelog="${tmp}/daemonmsg-purgelog.out"
+
+rm -f "${daemonmsg_backuplog}" "${daemonmsg_purgelog}"
+
+# Run a Full backup to a dedicated pool so that a new volume is labelled.
+cat <<END_OF_DATA >"${tmp}/bconcmds"
+@$out ${daemonmsg_backuplog}
+run job=${backupjob} level=Full pool=${daemonmsg_pool} yes
+wait
+@sleep 2
+messages
+quit
+END_OF_DATA
+
+run_bconsole
+
+volume_tobe_purged=$(grep "Labeled new Volume" "${daemonmsg_backuplog}" | sed -n -e 's/^.*Labeled new Volume "//p' | sed -n -e 's/" on device .*//p')
+
+expect_grep "Labeled new Volume \"${volume_tobe_purged}\" on device \"FileStorage\" (storage)." \
+  "${daemonmsg_backuplog}" \
+  "New volume was not found!"
+
+# Purge and truncate the volume to generate daemon messages, then reload. The
+# "reload" flushes the daemon message queue through the mailcommand, which is
+# where issue#3008 crashed the director. Do not let a possible bconsole error
+# abort the script here: the liveness check below is the authoritative test.
+cat <<END_OF_DATA >"$tmp/bconcmds"
+@$out ${daemonmsg_purgelog}
+purge volume=${volume_tobe_purged} yes
+wait
+messages
+truncate volstatus=Purged pool=${daemonmsg_pool} yes
+wait
+reload
+messages
+quit
+END_OF_DATA
+
+run_bconsole || true
+
+expect_grep "There are no more Jobs associated with Volume \"${volume_tobe_purged}\". Marking it purged." \
+  "${daemonmsg_purgelog}" \
+  "Volume was not purged!"
+
+expect_grep "Sending relabel command from \"${volume_tobe_purged}\" to \"${volume_tobe_purged}\"" \
+  "${daemonmsg_purgelog}" \
+  "No relabel on Volume!"
+
+expect_grep "The volume '${volume_tobe_purged}' has been truncated." \
+  "${daemonmsg_purgelog}" \
+  "Volume was not truncated!"
+
+# The "reload" command above flushes the daemon message queue through the
+# Daemon messages resource's mailcommand. Without the issue#3008 fix the
+# director crashed while expanding the job codes; verify it is still running.
+if ! "${BAREOS_SCRIPTS_DIR}/bareos-ctl-dir" status; then
+  set_error "Bareos Director is not running after reload!"
+fi
+
+# The reload also ran the bsmtp mock (printme) with the expanded job codes in
+# the subject line. For a daemon message (jcr == nullptr) the director must
+# expand %D to the director name, %V/%O/%N to *None*, and leave the remaining
+# director-only codes (%f %h %p %w %x %C) as-is (std::nullopt). This proves
+# every director-specific code is still guarded against a null jcr.
+expect_grep "f=%f h=%h p=%p w=%w x=%x C=%C D=bareos-dir V=\*None\* O=\*None\* N=\*None\*" \
+  "${logdir}/bareos-messages.log" \
+  "Daemon message job codes were not expanded by the mail mock"
+
+end_test

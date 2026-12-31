@@ -86,6 +86,16 @@ if(${CMAKE_SYSTEM_NAME} MATCHES "Windows")
   endif()
 endif()
 
+# Absolute path to a POSIX shell. On Windows the native daemons invoke the
+# mailcommand via cmd.exe, which cannot run a POSIX script directly, so we use
+# the Cygwin bash.exe found above. On Unix /bin/sh is always available. It is
+# used e.g. as the interpreter of the bsmtp mock of the bareos-basic test.
+if(BASH_EXE)
+  set(systemtest_shell "${BASH_EXE}")
+else()
+  set(systemtest_shell "/bin/sh")
+endif()
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(BareosTargetTools)
 include(BareosSystemtestFunctions)

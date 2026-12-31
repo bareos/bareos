@@ -45,6 +45,9 @@ macro(create_systemtests_directory)
   configurefilestosystemtest(
     "systemtests" "scripts" "invalidate_tapes.sh" @ONLY ""
   )
+  # printme.in must not be substituted: its comments contain CMake-style
+  # @variable@ placeholders that document how to reuse the mock.
+  configurefilestosystemtest("systemtests" "scripts" "printme.in" COPYONLY "")
   file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/systemtests/tls/minio/)
 
   configurefilestosystemtest("core" "scripts" "*.in" @ONLY "")
@@ -248,10 +251,18 @@ if(${CMAKE_SYSTEM_NAME} MATCHES "Windows")
         file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/${dirname}/${DIR_NAME})
       endif()
       if(${CURRENT_FILE} MATCHES ".in$")
-        configure_file(
-          ${CURRENT_FILE} ${PROJECT_BINARY_DIR}/${dirname}/${TARGET_FILE}
-          ${configure_option} NEWLINE_STYLE UNIX
-        )
+        # CMake does not allow COPYONLY together with NEWLINE_STYLE.
+        if("${configure_option}" STREQUAL "COPYONLY")
+          configure_file(
+            ${CURRENT_FILE} ${PROJECT_BINARY_DIR}/${dirname}/${TARGET_FILE}
+            COPYONLY
+          )
+        else()
+          configure_file(
+            ${CURRENT_FILE} ${PROJECT_BINARY_DIR}/${dirname}/${TARGET_FILE}
+            ${configure_option} NEWLINE_STYLE UNIX
+          )
+        endif()
       else()
         file(CREATE_LINK ${CURRENT_FILE}
              ${PROJECT_BINARY_DIR}/${dirname}/${TARGET_FILE} SYMBOLIC
