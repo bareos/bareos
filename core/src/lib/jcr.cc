@@ -70,9 +70,7 @@ static void JcrTimeoutCheck(watchdog_t* self);
 std::atomic<std::size_t> num_jobs_run;
 
 std::size_t NumJobsRun()
-{
-  return num_jobs_run.load(std::memory_order_relaxed);
-}
+{ return num_jobs_run.load(std::memory_order_relaxed); }
 
 static std::vector<std::weak_ptr<JobControlRecord>> job_control_record_cache;
 static dlist<JobControlRecord>* job_control_record_chain = nullptr;
@@ -875,6 +873,48 @@ void JobControlRecord::UpdateJobStats()
   AverageRate = JobBytes / totalruntime;
   LastJobBytes = JobBytes;
   last_time = now;
+}
+
+void JobControlRecord::PublishStoreBsock(BareosSocket* sd)
+{
+  {
+    std::lock_guard lk(store_bsock_mutex_);
+    store_bsock = sd;
+  }
+  store_bsock_cv_.notify_all();
+}
+
+BareosSocket* JobControlRecord::GetStoreBsock()
+{
+  std::lock_guard lk(store_bsock_mutex_);
+  return store_bsock;
+}
+
+void JobControlRecord::CancelStoreBsock()
+{
+  {
+    std::lock_guard lk(store_bsock_mutex_);
+    if (store_bsock) {
+      store_bsock->SetTimedOut();
+      store_bsock->SetTerminated();
+    }
+  }
+  store_bsock_cv_.notify_all();
+}
+
+BareosSocket* JobControlRecord::WaitForStoreBsock(utime_t timeout_sec)
+{
+  const auto deadline
+      = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_sec);
+  std::unique_lock lk(store_bsock_mutex_);
+
+  store_bsock_cv_.wait_until(lk, deadline, [this]() {
+    return store_bsock != nullptr || IsJobCanceled();
+  });
+
+  // A cancelled job must never observe a Storage socket, even if it was
+  // published concurrently with the cancellation.
+  return IsJobCanceled() ? nullptr : store_bsock;
 }
 
 // Return number of Jobs

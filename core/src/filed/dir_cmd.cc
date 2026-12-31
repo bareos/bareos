@@ -705,10 +705,7 @@ static bool CancelCmd(JobControlRecord* jcr)
       if (cjcr->PrepareCancel()) {
         GeneratePluginEvent(cjcr, bEventCancelCommand, nullptr);
         cjcr->setJobStatusWithPriorityCheck(JS_Canceled);
-        if (cjcr->store_bsock) {
-          cjcr->store_bsock->SetTimedOut();
-          cjcr->store_bsock->SetTerminated();
-        }
+        cjcr->CancelStoreBsock();
         cjcr->MyThreadSendSignal(kTimeoutSignal);
         cjcr->CancelFinished();
       }
@@ -1680,7 +1677,7 @@ static bool BackupCmd(JobControlRecord* jcr)
   int SDJobStatus = 0;
   int32_t FileIndex;
   BareosSocket* dir = jcr->dir_bsock;
-  BareosSocket* sd = jcr->store_bsock;
+  BareosSocket* sd = jcr->GetStoreBsock();
   crypto_cipher_t cipher = CRYPTO_CIPHER_NONE;
 
   /* See if we are in restore only mode then we don't allow a backup to be
@@ -1747,6 +1744,13 @@ static bool BackupCmd(JobControlRecord* jcr)
   jcr->setJobType(JT_BACKUP);
   Dmsg1(100, "begin backup ff=%p\n", jcr->fd_impl->ff);
 
+  if (sd == nullptr) {
+    // In passive client mode the Storage daemon dials the File daemon, and the
+    // resulting socket is stored by the socket-server thread. That assignment
+    // is asynchronous relative to this command, so briefly wait for
+    // jcr->store_bsock to appear before giving up.
+    sd = jcr->WaitForStoreBsock();
+  }
   if (sd == nullptr) {
     Jmsg(jcr, M_FATAL, 0, T_("Cannot contact Storage daemon\n"));
     dir->fsend(BADcmd, "backup");
@@ -1944,7 +1948,7 @@ static bool VerifyCmd(JobControlRecord* jcr)
 {
   char level[100];
   BareosSocket* dir = jcr->dir_bsock;
-  BareosSocket* sd = jcr->store_bsock;
+  BareosSocket* sd = jcr->GetStoreBsock();
 
   // See if we are allowed to run verify cmds.
   if (!ValidateCommand(
@@ -1991,6 +1995,9 @@ static bool VerifyCmd(JobControlRecord* jcr)
       break;
     case L_VERIFY_VOLUME_TO_CATALOG: {
       if (!OpenSdReadSession(jcr)) { return false; }
+      // OpenSdReadSession() may have waited for the Storage daemon socket to be
+      // stored, so refresh the local pointer before using it further below.
+      sd = jcr->GetStoreBsock();
       auto send_hb = MakeDirHeartbeat(jcr);
       DoVerifyVolume(jcr);
       send_hb.reset();
@@ -2060,7 +2067,7 @@ static BareosSocket* connect_to_director(JobControlRecord* jcr,
 static bool RestoreCmd(JobControlRecord* jcr)
 {
   BareosSocket* dir = jcr->dir_bsock;
-  BareosSocket* sd = jcr->store_bsock;
+  BareosSocket* sd = jcr->GetStoreBsock();
   POOLMEM* args;
   bool use_regexwhere = false;
   bool retval;
@@ -2147,6 +2154,9 @@ static bool RestoreCmd(JobControlRecord* jcr)
     jcr->setJobStatusWithPriorityCheck(JS_ErrorTerminated);
     goto bail_out;
   }
+  // OpenSdReadSession() may have waited for the Storage daemon socket to be
+  // stored, so refresh the local pointer before using it further below.
+  sd = jcr->GetStoreBsock();
 
   jcr->setJobStatusWithPriorityCheck(JS_Running);
 
@@ -2259,8 +2269,15 @@ static bool EndRestoreCmd(JobControlRecord* jcr)
 
 static bool OpenSdReadSession(JobControlRecord* jcr)
 {
-  BareosSocket* sd = jcr->store_bsock;
+  BareosSocket* sd = jcr->GetStoreBsock();
 
+  if (!sd) {
+    // In passive client mode the Storage daemon dials the File daemon, and the
+    // resulting socket is stored by the socket-server thread. That assignment
+    // is asynchronous relative to the restore/verify command, so briefly wait
+    // for jcr->store_bsock to appear before giving up.
+    sd = jcr->WaitForStoreBsock();
+  }
   if (!sd) {
     Jmsg(jcr, M_FATAL, 0, T_("Improper calling sequence.\n"));
     return false;

@@ -39,8 +39,7 @@ static int debuglevel = 100;
 
 void* handle_stored_connection(BareosSocket* sd, JobControlRecord* jcr)
 {
-  jcr->store_bsock = sd;
-  jcr->store_bsock->SetJcr(jcr);
+  sd->SetJcr(jcr);
 
   if (!jcr->max_bandwidth) {
     if (jcr->fd_impl->director->max_bandwidth_per_job) {
@@ -54,6 +53,10 @@ void* handle_stored_connection(BareosSocket* sd, JobControlRecord* jcr)
   if (me->allow_bw_bursting) { sd->SetBwlimitBursting(); }
   Dmsg0(debuglevel, "setting bandwidth to %" PRId64 "%s\n", jcr->max_bandwidth,
         me->allow_bw_bursting ? " (with bursting)" : "");
+
+  // Publish the fully configured socket so a concurrent waiter only observes
+  // it once SetJcr/SetBwlimit/SetBwlimitBursting have been applied.
+  jcr->PublishStoreBsock(sd);
 
   FreeJcr(jcr);
 
