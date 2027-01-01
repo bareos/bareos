@@ -68,27 +68,15 @@ END_OF_DATA
 
   slowjobid=$(grep 'Job queued. JobId=' "$backup_log" | sed -n -e 's/^.*JobId=//p')
 
-  if [ "$daemon" == "fd" ]; then
-    echo "Killing the FD"
-    pkill -KILL -f "${BAREOS_FILEDAEMON_BINARY}"
-    sleep 3
-    "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-fd start
+  daemon_pid=$(cat "${BAREOS_PIDFILE_PREFIX}${daemon}.pid")
+  if [[ ! "$daemon_pid" =~ ^[0-9]+$ ]] || [ "$daemon_pid" -le 1 ]; then
+    echo "ERROR: Invalid PID for $daemon: $daemon_pid" >&2
+    exit 1
   fi
-
-  if [ "$daemon" == "sd" ]; then
-
-    echo "Killing the SD"
-    pkill -KILL -f "${BAREOS_STORAGEDAEMON_BINARY}"
-    sleep 3
-    "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-sd start
-  fi
-  if [ "$daemon" == "dir" ]; then
-
-    echo "Killing the DIR"
-    pkill -KILL -f "${BAREOS_DIRECTOR_BINARY}"
-    sleep 3
-    "${BAREOS_SCRIPTS_DIR}"/bareos-ctl-dir start
-  fi
+  echo "Killing the $daemon"
+  kill -KILL "$daemon_pid"
+  sleep 3
+  "${BAREOS_SCRIPTS_DIR}/bareos-ctl-${daemon}" start
 
   cat <<END_OF_DATA >"$tmp/bconcmds"
 @$out $backup_log
