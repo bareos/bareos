@@ -484,6 +484,8 @@ public:
                             boffset_t offset,
                             int whence) = 0;
   virtual bool d_truncate(DeviceControlRecord* dcr) = 0;
+  // Cut off the volume behind offset; only some byte addressed backends can.
+  virtual bool TruncateAt(DeviceControlRecord*, boffset_t) { return false; }
   virtual bool d_flush(DeviceControlRecord*) { return true; };
 
     // Locking and blocking calls

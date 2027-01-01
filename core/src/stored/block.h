@@ -30,6 +30,7 @@
 namespace storagedaemon {
 
 class Device; /* for forward reference */
+class DeviceControlRecord;
 
 #define MAX_BLOCK_LENGTH 20000000 /**< this is a sort of sanity check */
 #define DEFAULT_BLOCK_SIZE                                 \
@@ -118,6 +119,7 @@ void InitBlockWrite(DeviceBlock* block);
 void EmptyBlock(DeviceBlock* block);
 void FreeBlock(DeviceBlock* block);
 void PrintBlockReadErrors(JobControlRecord* jcr, DeviceBlock* block);
+bool WriteFileMark(DeviceControlRecord* dcr);
 void SerBlockHeader(DeviceBlock* block);
 
 } /* namespace storagedaemon */

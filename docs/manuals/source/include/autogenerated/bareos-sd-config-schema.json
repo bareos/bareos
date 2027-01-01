@@ -314,6 +314,14 @@
           "default_value": "0",
           "equals": true
         },
+        "CheckpointAtFileMark": {
+          "datatype": "BOOLEAN",
+          "code": 0,
+          "default_value": "No",
+          "equals": true,
+          "versions": "27.0.0-",
+          "description": "Do a checkpoint each time a backup wrote a file mark, also when it changes the volume and, with data spooling, after each despooling, which then ends with a file mark. Data in front of a file mark is safe on tape, so an interrupted job can be resumed from the last one."
+        },
         "MaximumNetworkBufferSize": {
           "datatype": "PINT32",
           "code": 0,

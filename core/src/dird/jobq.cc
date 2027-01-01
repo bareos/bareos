@@ -574,6 +574,10 @@ static bool RescheduleJob(JobControlRecord* jcr, jobq_t* jq, jobq_item_t* je)
 
   // Reschedule the job if requested and possible
 
+  /* A resumed job keeps its JobId; if it fails again, it is resumed again
+   * by hand. */
+  if (jcr->rerunning) { return false; }
+
   // Basic condition is that more reschedule times remain
   if (jcr->dir_impl->res.job->RescheduleTimes == 0
       || jcr->dir_impl->reschedule_count

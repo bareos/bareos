@@ -1,0 +1,12 @@
+Console {
+  Name = resume-restricted
+  Description = "May resume, but not use the pool of the slow jobs."
+  Password = "@dir_password@"
+  Command ACL = resume, run, quit
+  Job ACL = *all*
+  Client ACL = *all*
+  FileSet ACL = *all*
+  Pool ACL = Full
+  Storage ACL = *all*
+  Catalog ACL = *all*
+}

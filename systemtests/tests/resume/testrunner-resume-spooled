@@ -1,0 +1,58 @@
+#!/bin/bash
+set -e
+set -o pipefail
+set -u
+#
+# With data spooling and checkpoints at file marks, each despooling ends with
+# a file mark and puts the despooled files into the catalog. Cancel the job in
+# its second spooling pass and resume it.
+#
+TestName="$(basename "$(pwd)")"
+export TestName
+
+#shellcheck source=../../environment.in
+. ./environment
+
+#shellcheck source=../../scripts/functions
+. "${BAREOS_SCRIPTS_DIR}"/functions
+#shellcheck source=functions
+. functions
+
+start_test
+
+backup_log=${runner_tmp}/backup.out
+resume_log=${runner_tmp}/resume.out
+restore_log=${runner_tmp}/restore.out
+restore_directory=${runner_tmp}/restore
+
+slowjob="slow-spooled-backup-bareos-fd"
+
+setup_runner_data
+start_slow_backup "${backup_log}" pool=ResumeFull
+wait_for_message 'Despooled data is closed by a file mark, doing checkpoint'
+# cancel while the second pass spools
+wait_for_message 'Spooling data again'
+cancel_job "${jobid}" "${backup_log}"
+despoolings=$(count_messages 'Despooled data is closed by a file mark')
+if [[ ${despoolings} -ne 1 ]]; then
+  echo "Canceled after ${despoolings} despoolings, not in the second pass" >&2
+  estat=1
+fi
+
+sql "SELECT 'saved=' || count(*) FROM File WHERE JobId=${jobid} AND FileIndex>0" \
+  "${runner_tmp}/saved.out" >/dev/null
+if ! grep -q '^| saved=[1-9]' "${runner_tmp}/saved.out"; then
+  echo "The catalog knows no file of the canceled job" >&2
+  estat=1
+fi
+
+resume_job "${jobid}" "${resume_log}"
+check_resumed_job "${jobid}" "${resume_log}"
+expect_not_grep "Keeping 0 files" "${resume_log}" \
+  "Resumed job kept nothing of the first despooling."
+
+restore_current "${restore_log}" "${restore_directory}"
+check_restore_diff "${data}" "${restore_directory}"
+
+check_for_zombie_jobs storage=File2
+end_test

@@ -71,6 +71,8 @@ inline constexpr const char Update_jobrecord[]
       "\n";
 inline constexpr const char Delete_nulljobmediarecord[]
     = "CatReq Job=%127s DeleteNullJobmediaRecords jobid=%u\n";
+inline constexpr const char Other_jobs_wrote_from[]
+    = "CatReq Job=%127s OtherJobsWroteFrom MediaId=%lld File=%u Block=%u\n";
 
 // Responses sent to Storage daemon
 inline constexpr const char OK_media[]
@@ -83,6 +85,8 @@ inline constexpr const char OK_media[]
       " MaxBlocksize=%" PRIu32 "\n";
 inline constexpr const char OK_create[] = "1000 OK CreateJobMedia\n";
 inline constexpr const char OK_delete[] = "1000 OK DeleteNullJobmediaRecords\n";
+inline constexpr const char OK_other_jobs_wrote_from[]
+    = "1000 OK OtherJobsWroteFrom found=%d\n";
 
 /*
  * Handle catalog request
@@ -128,6 +132,8 @@ void CatalogRequest(JobControlRecord* jcr, BareosSocket* bs)
   utime_t VolFirstWritten;
   utime_t VolLastWritten;
   std::uint32_t jobid;
+  int64_t other_media_id;
+  uint32_t other_file, other_block;
 
   // Request to find next appendable Volume for this Job
   Dmsg1(100, "catreq %s", bs->msg);
@@ -276,6 +282,12 @@ void CatalogRequest(JobControlRecord* jcr, BareosSocket* bs)
       mr.set_label_date = true;
       if (mr.InitialWrite == 0) { mr.InitialWrite = jcr->start_time; }
       Dmsg2(400, "label=%d labeldate=%" PRItime "\n", label, mr.LabelDate);
+    } else if (jcr->dir_impl->resume_volume_may_shrink
+               && mr.MediaId == jcr->dir_impl->resume_media_id) {
+      /* A resumed job may have cut off the volume it continues on behind
+       * the safe part. The storage daemon reports that right after mounting
+       * it, only then its size may go down. */
+      jcr->dir_impl->resume_volume_may_shrink = false;
     } else {
       // Sanity check for VolFiles to be increasing
       if (sdmr.VolFiles < mr.VolFiles) {
@@ -424,6 +436,18 @@ void CatalogRequest(JobControlRecord* jcr, BareosSocket* bs)
       bs->fsend(T_("1992 DeleteNullJobMediaRecords error\n"));
     } else {
       bs->fsend(OK_delete);
+    }
+  } else if (bsscanf(bs->msg, Other_jobs_wrote_from, &Job, &other_media_id,
+                     &other_file, &other_block)
+             == 4) {
+    // A resumed job asks before it writes behind its safe position.
+    bool found = true;
+    if (DbLocker _{jcr->db}; !jcr->db->OtherJobsWroteFrom(
+            jcr, other_media_id, jcr->JobId, other_file, other_block, found)) {
+      Jmsg(jcr, M_ERROR, 0, "%s", jcr->db->strerror());
+      bs->fsend(T_("1992 OtherJobsWroteFrom error\n"));
+    } else {
+      bs->fsend(OK_other_jobs_wrote_from, found ? 1 : 0);
     }
   } else {
     omsg = GetMemory(bs->message_length + 1);

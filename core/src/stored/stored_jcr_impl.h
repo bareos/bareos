@@ -29,6 +29,9 @@
 #include "lib/thread_util.h"
 #include "stored/device_wait_policy.h"
 #include "stored/reserve.h"
+#include "stored/dev.h"
+
+#include <optional>
 
 template <typename T> class alist;
 
@@ -87,6 +90,12 @@ struct StoredJcrImpl {
   std::vector<std::string> reserve_msgs{};          /**< Reserve fail messages */
   bool acquired_storage{};        /**< Did we acquire our reserved storage already or not */
   bool PreferMountedVols{};       /**< Prefer mounted vols rather than new */
+  int64_t resume_media_id{};      /**< Volume a resumed job continues on, 0: none */
+  uint32_t resume_file{};         /**< Position on that volume to continue at */
+  uint32_t resume_block{};
+  /* Kind of device the director was told about. Only this kind may continue
+   * at the resume position, the catalog was trimmed for it. */
+  std::optional<storagedaemon::SeekMode> resume_seek_mode{};
   bool insert_jobmedia_records{}; /**< Need to insert job media records */
   uint64_t RemainingQuota{};      /**< Available bytes to use as quota */
 

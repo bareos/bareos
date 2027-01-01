@@ -1,0 +1,8 @@
+Storage {
+  Name = File2
+  Address = @hostname@
+  Password = "@sd_password@"
+  Device = FileStorage2
+  Media Type = File2
+  Port = @sd_port@
+}

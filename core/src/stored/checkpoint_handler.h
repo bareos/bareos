@@ -39,6 +39,7 @@ class CheckpointHandler {
   void DoBackupCheckpoint(JobControlRecord* jcr);
   void DoTimedCheckpoint(JobControlRecord* jcr);
   void DoVolumeChangeBackupCheckpoint(JobControlRecord* jcr);
+  void DoFileMarkCheckpoint(JobControlRecord* jcr);
   void SetReadyForCheckpoint() { ready_for_checkpoint_ = true; }
   bool IsReadyForCheckpoint() const { return ready_for_checkpoint_; }
 
