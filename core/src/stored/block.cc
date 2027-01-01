@@ -542,26 +542,57 @@ static bool DoNewFileBookkeeping(DeviceControlRecord* dcr)
   return true;
 }
 
-/**
- * Write a file mark behind the data written so far and do the bookkeeping
- * for the new file, as when the maximum file size is reached.
- */
-bool WriteFileMark(DeviceControlRecord* dcr)
+/* Write a file mark and do the bookkeeping for the new file. Sets volume_full
+ * if it did not fit on the volume, but the volume could still be closed by its
+ * final file mark, so that all data written to it is safe. */
+static bool WriteFileMarkToDev(DeviceControlRecord* dcr, bool& volume_full)
 {
   Device* dev = dcr->dev;
+  JobControlRecord* jcr = dcr->jcr;
 
+  volume_full = false;
   dev->file_size = 0;
   if (!dev->weof(1)) {
-    Jmsg(dcr->jcr, M_FATAL, 0, T_("Unable to write EOF. ERR=%s\n"),
-         dev->bstrerror());
-    TerminateWritingVolume(dcr);
-    dev->dev_errno = ENOSPC;
+    const bool end_of_medium
+        = dev->dev_errno == ENOSPC && !jcr->IsJobCanceled();
+    const std::string error = dev->bstrerror();
+    if (end_of_medium) {
+      Jmsg(jcr, M_INFO, 0,
+           T_("End of Volume \"%s\" at %u:%u on device %s. The file mark did "
+              "not fit.\n"),
+           dev->getVolCatName(), dev->file, dev->block_num, dev->print_name());
+    }
+    volume_full = TerminateWritingVolume(dcr) && end_of_medium;
+    if (!volume_full) {
+      Jmsg(jcr, M_FATAL, 0, T_("Unable to write EOF. ERR=%s\n"), error.c_str());
+    }
     return false;
   }
   if (!WriteAnsiIbmLabels(dcr, ANSI_EOF_LABEL, dev->VolHdr.VolumeName)) {
     return false;
   }
   return DoNewFileBookkeeping(dcr);
+}
+
+/**
+ * Write a file mark behind the data written so far and do the bookkeeping
+ * for the new file, as when the maximum file size is reached. At the end of
+ * the volume the job continues on the next one, as after a block that did not
+ * fit. The block of the dcr must be written already.
+ *
+ * Returns: true  if a file mark follows the data written so far
+ *          false on error
+ */
+bool WriteFileMark(DeviceControlRecord* dcr)
+{
+  Device* dev = dcr->dev;
+  bool volume_full;
+
+  if (!dcr->IsDevLocked()) { dev->rLock(); }
+  bool ok = WriteFileMarkToDev(dcr, volume_full);
+  if (volume_full) { ok = FixupDeviceBlockWriteError(dcr); }
+  if (!dcr->IsDevLocked()) { dev->Unlock(); }
+  return ok;
 }
 
 #ifdef DEBUG_BLOCK_CHECKSUM
